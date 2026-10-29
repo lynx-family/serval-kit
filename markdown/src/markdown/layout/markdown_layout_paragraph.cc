@@ -45,24 +45,30 @@ MarkdownLayoutNode::LayoutResult MarkdownLayoutParagraph::OnLayout(
   if (context_ != nullptr) {
     auto* text_layout = context_->GetTextLayout();
     if (text_layout != nullptr) {
-      tttext::TTTextContext tt_context;
-      tt_context.SetLastLineCanOverflow(text_overflow_ ==
-                                        MarkdownTextOverflow::kClip);
+      text_context_.Reset();
+      text_context_.SetHarmonyShaperForceLowAPI(
+          context_->IsHarmonyShaperForceLowAPI());
+      text_context_.SetLastLineCanOverflow(text_overflow_ ==
+                                           MarkdownTextOverflow::kClip);
       layout_region_ = std::make_unique<tttext::LayoutRegion>(
           params.width - inner_left - inner_right,
           params.height - inner_top - inner_bottom, params.width_mode,
           params.height_mode);
-      const auto current_para_max_lines =
-          paragraph_->GetParagraphStyle().GetMaxLines();
+      auto& paragraph_style = paragraph_->GetParagraphStyle();
+      const auto original_style = paragraph_style;
+      const auto current_para_max_lines = original_style.GetMaxLines();
+      if (text_overflow_ == MarkdownTextOverflow::kClip) {
+        paragraph_style.SetEllipsis("");
+      }
       bool use_global_max_line = false;
       if (params.max_lines >= 0 &&
           static_cast<uint32_t>(params.max_lines) <= current_para_max_lines) {
-        paragraph_->GetParagraphStyle().SetMaxLines(params.max_lines);
+        paragraph_style.SetMaxLines(params.max_lines);
         use_global_max_line = true;
       }
       auto layout_result = text_layout->LayoutEx(
-          paragraph_.get(), layout_region_.get(), tt_context);
-      paragraph_->GetParagraphStyle().SetMaxLines(current_para_max_lines);
+          paragraph_.get(), layout_region_.get(), text_context_);
+      paragraph_style = original_style;
 
       if (layout_region_->IsEmpty()) {
         result.baseline = inner_top;
@@ -86,6 +92,13 @@ MarkdownLayoutNode::LayoutResult MarkdownLayoutParagraph::OnLayout(
   }
   if (layout_region_ == nullptr) {
     return {.overflow = false, .truncated = false};
+  }
+  if (layout_region_->IsEmpty() ||
+      (text_overflow_ == MarkdownTextOverflow::kEllipsis &&
+       layout_region_->GetLayoutedHeight() >
+           params.height - inner_top - inner_bottom)) {
+    layout_region_ = nullptr;
+    return {.overflow = true, .truncated = false};
   }
 
   if (!full_filled && last_line_align_ != MarkdownTextAlign::kUndefined) {
@@ -197,7 +210,13 @@ void MarkdownLayoutParagraph::DrawTypewriterCursor(tttext::TextLine* line,
 }
 
 bool MarkdownLayoutParagraph::ForceAddTruncation() {
-  if (layout_region_ == nullptr || layout_region_->IsEmpty()) {
+  if (text_overflow_ != MarkdownTextOverflow::kEllipsis ||
+      layout_region_ == nullptr || layout_region_->IsEmpty()) {
+    return false;
+  }
+  const auto& paragraph_style = paragraph_->GetParagraphStyle();
+  if (paragraph_style.GetEllipsis().empty() &&
+      paragraph_style.GetEllipsisDelegate() == nullptr) {
     return false;
   }
   auto* line = layout_region_->GetLine(layout_region_->GetLineCount() - 1);
@@ -207,7 +226,7 @@ bool MarkdownLayoutParagraph::ForceAddTruncation() {
   const float width_before =
       MarkdownPlatform::GetMdLayoutRegionWidth(layout_region_.get());
   line->StripByEllipsis(nullptr);
-  layout_region_->UpdateLayoutedSize(line, tttext::TTTextContext());
+  layout_region_->UpdateLayoutedSize(line, text_context_);
   const float width_after =
       MarkdownPlatform::GetMdLayoutRegionWidth(layout_region_.get());
   layout_result_.width += std::max(0.f, width_after - width_before);
@@ -256,8 +275,10 @@ Range MarkdownLayoutParagraph::GetCharRangeByPoint(PointF point,
   point -= region_offset_;
   const int32_t line_index = FindLineByY(point.y_);
   const auto* line = layout_region_->GetLine(static_cast<uint32_t>(line_index));
-  auto char_pos = static_cast<int32_t>(line->GetStartCharPos() +
-                                       line->GetCharPosByCoordinateX(point.x_));
+  const auto char_pos_in_line = std::min(
+      line->GetCharPosByCoordinateX(point.x_), line->GetCharCount() - 1);
+  const auto char_pos =
+      static_cast<int32_t>(line->GetStartCharPos() + char_pos_in_line);
   if (type == CharRangeType::kSentence) {
     auto content_string =
         paragraph_->GetContentString(0, paragraph_->GetCharCount());

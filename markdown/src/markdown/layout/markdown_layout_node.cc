@@ -185,7 +185,10 @@ MarkdownLayoutNode::LayoutResult MarkdownLayoutNode::LayoutChildren(
     };
   }
 
-  LayoutResult layout_result;
+  LayoutResult layout_result{
+      .width = offset_left + offset_right,
+      .height = offset_top + offset_bottom,
+  };
   float previous_left = offset_left;
   const float content_right = params.width - offset_right;
 
@@ -265,9 +268,8 @@ MarkdownLayoutNode::LayoutResult MarkdownLayoutNode::LayoutChildren(
 
   if (layout_result.overflow && !layout_result.truncated) {
     layout_result_ = layout_result;
-    if (ForceAddTruncation()) {
-      layout_result_.truncated = true;
-    }
+    ForceAddTruncation();
+    layout_result_.truncated = !layout_children_.empty();
     layout_result = layout_result_;
   }
 
@@ -287,9 +289,9 @@ bool MarkdownLayoutNode::ForceAddTruncation() {
     if (layout_child->ForceAddTruncation()) {
       float new_width = layout_child->layout_result_.width;
       auto& margins = layout_child->margins_;
+      layout_child->layout_rect_.SetWidth(new_width);
       if (layout_main_axis_ == LayoutMainAxis::kHorizontal) {
         layout_result_.width += new_width - old_width;
-        layout_child->layout_rect_.SetWidth(new_width);
         for (size_t j = i; j < layout_children_.size(); ++j) {
           auto* after_layout_child = layout_children_[j];
           after_layout_child->layout_rect_.SetLeft(
@@ -301,9 +303,11 @@ bool MarkdownLayoutNode::ForceAddTruncation() {
             std::max(layout_result_.width,
                      layout_child->layout_rect_.GetRight() + margins.right_ +
                          paddings_.right_ + borders_.right_.width_);
-        layout_child->layout_rect_.SetWidth(new_width);
       }
       return true;
+    }
+    if (layout_child->GetCharCount() > 0) {
+      return false;
     }
   }
   return false;

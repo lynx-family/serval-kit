@@ -502,10 +502,45 @@ TEST(MarkdownLayoutNodeTest, ForceAddTruncationSearchesLastLaidOutChildFirst) {
   parent.AppendChild(&child3);
   parent.Layout({.width = 100, .height = 35});
 
+  EXPECT_EQ(child2.ForceAddTruncationCallCount(), 1);
   EXPECT_TRUE(parent.CallForceAddTruncation());
   EXPECT_EQ(child3.ForceAddTruncationCallCount(), 0);
-  EXPECT_EQ(child2.ForceAddTruncationCallCount(), 1);
+  EXPECT_EQ(child2.ForceAddTruncationCallCount(), 2);
   EXPECT_EQ(child1.ForceAddTruncationCallCount(), 0);
+}
+
+TEST(MarkdownLayoutNodeTest, TruncationWidthPropagatesThroughNestedBoxes) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownLayoutNode root(context.get());
+  MarkdownLayoutNode group(context.get());
+  MarkdownLayoutParagraph paragraph(context.get(), MakeParagraph("a"));
+  MarkdownLayoutParagraph hidden(context.get(), MakeParagraph("hidden"));
+  paragraph.GetParagraph()->GetParagraphStyle().SetEllipsis(
+      std::make_shared<TestMarker>(30, 8, 6));
+  paragraph.SetTextOverflow(MarkdownTextOverflow::kEllipsis);
+
+  const auto border = MakeBorderSide(MarkdownBorderType::kSolid, 0xff123456, 1);
+  root.SetPaddings({8, 0, 9, 0});
+  root.SetBorders({border, border, border, border});
+  group.SetMargins({4, 0, 5, 0});
+  group.SetPaddings({2, 0, 3, 0});
+  group.SetBorders({border, border, border, border});
+  paragraph.SetMargins({6, 0, 7, 0});
+  group.AppendChild(&paragraph);
+  root.AppendChild(&group);
+  root.AppendChild(&hidden);
+
+  const auto result = root.Layout({.width = 200,
+                                   .width_mode = tttext::LayoutMode::kAtMost,
+                                   .height = 200,
+                                   .max_lines = 1});
+
+  EXPECT_TRUE(result.overflow);
+  EXPECT_TRUE(result.truncated);
+  EXPECT_FALSE(hidden.HasLayout());
+  EXPECT_FLOAT_EQ(paragraph.GetLayoutRect().GetWidth(), 40);
+  EXPECT_FLOAT_EQ(group.GetLayoutRect().GetWidth(), 60);
+  EXPECT_FLOAT_EQ(result.width, 88);
 }
 
 TEST(MarkdownLayoutNodeTest, RenderAndHitTestUseChildLocalCoordinates) {
@@ -637,6 +672,37 @@ TEST(MarkdownLayoutParagraphTest, LayoutSelectionContentAndRender) {
   paragraph.Render(
       {.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
   EXPECT_GT(canvas.GetJson().Size(), 0u);
+}
+
+TEST(MarkdownLayoutParagraphTest, CharHitPastWrappedLineEndStaysOnCurrentLine) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownLayoutParagraph paragraph(context.get(), MakeParagraph("abcdefghij"));
+  paragraph.SetPaddings({2, 3, 4, 0});
+  auto result = paragraph.Layout({.width = 56, .height = 100});
+  paragraph.Align({.absolute_position = {10, 20}, .absolute_char_pos = 7});
+
+  std::vector<int32_t> line_ends;
+  paragraph.GetLineEndCharIndices(&line_ends);
+  ASSERT_GT(line_ends.size(), 1u);
+
+  int32_t line_start = 7;
+  for (const auto line_end : line_ends) {
+    SCOPED_TRACE(line_end);
+    std::vector<RectF> rects;
+    paragraph.GetSelectionRectByCharPos(
+        &rects, line_start, line_end,
+        MarkdownLayoutNode::RectType::kLineBounding,
+        MarkdownLayoutNode::RectCoordinate::kAbsolute);
+    ASSERT_EQ(rects.size(), 1u);
+
+    const PointF point{result.width + 1,
+                       (rects[0].GetTop() + rects[0].GetBottom()) / 2 - 20};
+    const auto range = paragraph.GetCharRangeByPoint(
+        point, MarkdownLayoutNode::CharRangeType::kChar);
+    EXPECT_EQ(range.start_, line_end - 1);
+    EXPECT_EQ(range.end_, line_end);
+    line_start = line_end;
+  }
 }
 
 TEST(MarkdownLayoutListItemTest, MarkerOccupiesLeadingColumn) {

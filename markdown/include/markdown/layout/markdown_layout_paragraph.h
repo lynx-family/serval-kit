@@ -41,7 +41,8 @@ class MarkdownLayoutParagraph : public MarkdownLayoutNode {
                            int32_t char_pos_end) override;
   void GetLineEndCharIndices(std::vector<int32_t>* result) override;
   int32_t FindLineByY(float y) const;
-  static std::pair<int32_t, int32_t> ExpandToSentence(std::string_view content, int32_t index) ;
+  static std::pair<int32_t, int32_t> ExpandToSentence(std::string_view content,
+                                                      int32_t index);
 
  protected:
   LayoutResult OnLayout(LayoutParams params) override;
@@ -53,6 +54,8 @@ class MarkdownLayoutParagraph : public MarkdownLayoutNode {
 
   std::unique_ptr<tttext::Paragraph> paragraph_;
   std::unique_ptr<tttext::LayoutRegion> layout_region_;
+  // Text shaping can also happen when ellipsis is appended after layout.
+  tttext::TTTextContext text_context_;
   PointF region_offset_;
   MarkdownTextOverflow text_overflow_{MarkdownTextOverflow::kClip};
   MarkdownTextAlign last_line_align_{MarkdownTextAlign::kUndefined};

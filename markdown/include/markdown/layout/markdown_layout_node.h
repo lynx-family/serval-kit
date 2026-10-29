@@ -35,6 +35,7 @@ class MarkdownLayoutNode : protected MarkdownNode {
     int32_t char_count{0};
     int32_t line_count{0};
     bool overflow{false};
+    // Overflowing content retained in this node, including clipped content.
     bool truncated{false};
   };
   struct AlignParams {

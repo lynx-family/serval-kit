@@ -32,7 +32,8 @@ class MarkdownLayoutTableCell : public MarkdownLayoutNode {
     has_definite_width_ = true;
   }
   void ApplyTableCellHeight(float height);
-  void GetContentByCharPos(std::string* result, int32_t char_pos_start, int32_t char_pos_end) override;
+  void GetContentByCharPos(std::string* result, int32_t char_pos_start,
+                           int32_t char_pos_end) override;
 
  protected:
   LayoutResult OnLayout(LayoutParams params) override;
@@ -51,8 +52,10 @@ class MarkdownLayoutTableRow : public MarkdownLayoutNode {
   void UpdateColumnDefiniteWidth(const std::vector<float>& widths) const;
   void UpdateCellHeight() const;
   void GetLineEndCharIndices(std::vector<int32_t>* result) override;
-  void GetContentByCharPos(std::string* result, int32_t char_pos_start, int32_t char_pos_end) override;
-protected:
+  void GetContentByCharPos(std::string* result, int32_t char_pos_start,
+                           int32_t char_pos_end) override;
+
+ protected:
   LayoutResult OnLayout(LayoutParams params) override;
 };
 
@@ -64,6 +67,7 @@ class MarkdownLayoutTable : public MarkdownLayoutNode {
   int32_t GetRowCount() const { return GetChildCount(); }
   int32_t GetColumnCount() const { return column_count_; }
 
+  // Applies at table boundaries; cell paragraphs keep their own policy.
   void SetTextOverflow(MarkdownTextOverflow overflow) {
     text_overflow_ = overflow;
   }
@@ -96,6 +100,7 @@ class MarkdownLayoutTable : public MarkdownLayoutNode {
  protected:
   LayoutResult OnLayout(LayoutParams params) override;
   void OnRender(RenderParams params) override;
+  bool ForceAddTruncation() override;
   float ComputeRenderBottom(const RenderParams& params) const;
 
   void DrawTableBackground(const RenderParams& params, float height) const;

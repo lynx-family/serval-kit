@@ -248,6 +248,11 @@ MarkdownLayoutNode::LayoutResult MarkdownLayoutTable::OnLayout(
   return result;
 }
 
+bool MarkdownLayoutTable::ForceAddTruncation() {
+  return text_overflow_ == MarkdownTextOverflow::kEllipsis &&
+         MarkdownLayoutNode::ForceAddTruncation();
+}
+
 void MarkdownLayoutTable::OnRender(RenderParams params) {
   if (params.canvas == nullptr || visible_row_count_ <= 0) {
     return;
