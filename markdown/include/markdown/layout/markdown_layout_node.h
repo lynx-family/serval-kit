@@ -55,6 +55,7 @@ class MarkdownLayoutNode : protected MarkdownNode {
     float max_height{0};
     PointF cursor_position{};
   };
+  // Selection rects are clipped; bounding rects retain the full geometry.
   enum class RectType { kSelection, kLineBounding, kCharBounding };
   enum class RectCoordinate { kAbsolute, kRelative };
   enum class CharRangeType { kChar, kWord, kSentence, kParagraph };
@@ -89,6 +90,22 @@ class MarkdownLayoutNode : protected MarkdownNode {
   LayoutMainAxis GetLayoutMainAxis() const { return layout_main_axis_; }
   void SetLayoutMainAxis(LayoutMainAxis axis) { layout_main_axis_ = axis; }
   void EnableCollapseMargin(bool enable);
+
+  // Scrollable content is laid out without a width limit and clipped to the
+  // available size. Offsets range from GetMinScrollXOffset() to zero.
+  void SetScrollX(bool enable);
+  bool ScrollX() const { return scroll_x_; }
+  float GetScrollXOffset() const { return scroll_x_offset_; }
+  float GetMinScrollXOffset() const;
+  // Call after layout/alignment; changing the offset realigns descendants.
+  bool SetScrollXOffset(float offset);
+  void SetClipToBounds(bool clip) { clip_to_bounds_ = clip; }
+  bool ClipToBounds() const { return scroll_x_ || clip_to_bounds_; }
+  // Content and viewport rects are local. The visible rect requires Align()
+  // and includes clipping by ancestor viewports in absolute coordinates.
+  RectF GetContentRect() const;
+  RectF GetViewportRect() const;
+  RectF GetVisibleRect() const;
 
   LayoutResult Layout(LayoutParams params);
   void Align(AlignParams params);
@@ -127,12 +144,18 @@ class MarkdownLayoutNode : protected MarkdownNode {
   void DrawBorder(const RenderParams& params) const;
   void DrawChildren(RenderParams params) const;
   float GetBorderRadius() const;
+  void RenderContent(RenderParams params);
+  PointF ToContentPoint(PointF point) const;
+  RectF ClipRectToViewports(RectF rect) const;
 
   MarkdownContext* context_;
+  // Viewport constraints before measuring scrollable content.
+  LayoutParams layout_params_;
+  // Content dimensions; Layout() returns dimensions constrained to the viewport.
   LayoutResult layout_result_;
   std::vector<MarkdownLayoutNode*> layout_children_;
 
-  // rect relative parent
+  // Viewport rect relative to the parent's content origin.
   RectF layout_rect_{0, 0, 0, 0};
   bool has_layout_{false};
 
@@ -145,6 +168,9 @@ class MarkdownLayoutNode : protected MarkdownNode {
   Background background_;
   LayoutMainAxis layout_main_axis_{LayoutMainAxis::kVertical};
   bool collapse_margin_{true};
+  bool scroll_x_{false};
+  bool clip_to_bounds_{false};
+  float scroll_x_offset_{0};
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_NODE_H_

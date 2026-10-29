@@ -272,7 +272,7 @@ Range MarkdownLayoutParagraph::GetCharRangeByPoint(PointF point,
   if (type == CharRangeType::kParagraph) {
     return {absolute_char_pos_, absolute_char_pos_ + layout_result_.char_count};
   }
-  point -= region_offset_;
+  point = ToContentPoint(point) - region_offset_;
   const int32_t line_index = FindLineByY(point.y_);
   const auto* line = layout_region_->GetLine(static_cast<uint32_t>(line_index));
   const auto char_pos_in_line = std::min(
@@ -375,10 +375,8 @@ void MarkdownLayoutParagraph::GetSelectionRectByCharPos(
   }
   char_pos_start -= absolute_char_pos_;
   char_pos_end -= absolute_char_pos_;
-  PointF offset = absolute_position_ + region_offset_;
-  if (coordinate == RectCoordinate::kRelative) {
-    offset = {0, 0};
-  }
+  const PointF offset =
+      absolute_position_ + PointF{GetScrollXOffset(), 0} + region_offset_;
   for (uint32_t index = 0; index < layout_region_->GetLineCount(); index++) {
     auto* line = layout_region_->GetLine(index);
     if (static_cast<int32_t>(line->GetEndCharPos()) <= char_pos_start) {
@@ -397,14 +395,25 @@ void MarkdownLayoutParagraph::GetSelectionRectByCharPos(
     if (width <= 0 || height <= 0) {
       continue;
     }
+    RectF selection_rect;
     if (type == RectType::kSelection || type == RectType::kLineBounding) {
-      result->emplace_back(RectF::MakeLTRB(
+      selection_rect = RectF::MakeLTRB(
           left + offset.x_, line->GetLineTop() + offset.y_,
-          left + width + offset.x_, line->GetLineBottom() + offset.y_));
+          left + width + offset.x_, line->GetLineBottom() + offset.y_);
     } else {
-      result->emplace_back(
-          RectF::MakeLTWH(left + offset.x_, top + offset.y_, width, height));
+      selection_rect =
+          RectF::MakeLTWH(left + offset.x_, top + offset.y_, width, height);
     }
+    if (type == RectType::kSelection) {
+      selection_rect = ClipRectToViewports(selection_rect);
+    }
+    if (selection_rect.IsEmpty()) {
+      continue;
+    }
+    if (coordinate == RectCoordinate::kRelative) {
+      selection_rect.Offset(-offset.x_, -offset.y_);
+    }
+    result->emplace_back(selection_rect);
   }
 }
 

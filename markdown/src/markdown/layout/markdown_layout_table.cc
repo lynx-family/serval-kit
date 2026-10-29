@@ -28,8 +28,12 @@ MarkdownLayoutTableCell::~MarkdownLayoutTableCell() = default;
 MarkdownLayoutNode::LayoutResult MarkdownLayoutTableCell::OnLayout(
     LayoutParams params) {
   if (has_definite_width_) {
-    params.width = definite_width_;
-    params.width_mode = tttext::LayoutMode::kDefinite;
+    layout_params_.width = definite_width_;
+    layout_params_.width_mode = tttext::LayoutMode::kDefinite;
+    if (!ScrollX()) {
+      params.width = definite_width_;
+      params.width_mode = tttext::LayoutMode::kDefinite;
+    }
   }
   auto result = MarkdownLayoutNode::OnLayout(params);
   if (params.width_mode == tttext::LayoutMode::kDefinite) {
@@ -55,7 +59,7 @@ void MarkdownLayoutTableCell::ApplyTableCellHeight(float height) {
     layout_result_.baseline += offset;
   }
   layout_result_.height = height;
-  layout_rect_.SetHeight(height);
+  layout_rect_.SetHeight(GetViewportRect().GetHeight());
 }
 
 void MarkdownLayoutTableCell::GetContentByCharPos(std::string* result,
