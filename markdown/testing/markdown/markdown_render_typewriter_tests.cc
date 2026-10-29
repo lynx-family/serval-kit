@@ -11,6 +11,8 @@
 #include "gtest/gtest.h"
 #include "markdown/element/markdown_drawable.h"
 #include "markdown/layout/markdown_layout_table.h"
+#include "markdown/render/markdown_render_node.h"
+#include "testing/markdown/markdown_render_test_utils.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
@@ -48,21 +50,22 @@ class TypewriterCursor : public MarkdownDrawable {
   float width_;
 };
 
-class MarkdownLayoutTypewriterTest : public ::testing::Test {
+class MarkdownRenderTypewriterTest : public ::testing::Test {
  protected:
   MarkdownLayoutNode::LayoutResult Layout(MarkdownLayoutNode* node,
                                           float width = 200) {
+    render_.Reset();
     auto result = node->Layout({.width = width,
                                 .height = 200,
                                 .height_mode = tttext::LayoutMode::kAtMost});
-    node->Align({});
+    render_.Take(node, {});
     return result;
   }
 
   std::string Render(MarkdownLayoutNode* node, int32_t char_count,
                      MarkdownDrawable* cursor = nullptr) {
     canvas_.StartPaint();
-    node->Render(
+    render_.Get(node)->Render(
         {.canvas = &canvas_, .max_char_count = char_count, .cursor = cursor});
     canvas_.EndPaint();
     std::string text;
@@ -81,13 +84,14 @@ class MarkdownLayoutTypewriterTest : public ::testing::Test {
     return batch[batch.Size() - 1]["rect"];
   }
 
+  testing::RenderTreeForTest render_;
   std::shared_ptr<MarkdownContext> context_ =
       testing::CreateTestMarkdownSharedContext();
   testing::MockMarkdownResourceLoader loader_;
   testing::MockMarkdownCanvas canvas_{&loader_};
 };
 
-TEST_F(MarkdownLayoutTypewriterTest, RevealsUnicodeCharactersAcrossFrames) {
+TEST_F(MarkdownRenderTypewriterTest, RevealsUnicodeCharactersAcrossFrames) {
   MarkdownLayoutParagraph paragraph(context_.get(), MakeText("你好abc"));
   Layout(&paragraph);
   const std::vector<std::string> frames = {"",      "你",     "你好",
@@ -100,7 +104,7 @@ TEST_F(MarkdownLayoutTypewriterTest, RevealsUnicodeCharactersAcrossFrames) {
   EXPECT_EQ(Render(&paragraph, 1), "你");
 }
 
-TEST_F(MarkdownLayoutTypewriterTest, SpendsBudgetAcrossLinesAndParagraphs) {
+TEST_F(MarkdownRenderTypewriterTest, SpendsBudgetAcrossLinesAndParagraphs) {
   MarkdownLayoutNode root(context_.get());
   MarkdownLayoutParagraph first(context_.get(), MakeText("abcd"));
   MarkdownLayoutParagraph second(context_.get(), MakeText("XYZ"));
@@ -115,14 +119,15 @@ TEST_F(MarkdownLayoutTypewriterTest, SpendsBudgetAcrossLinesAndParagraphs) {
   }
 }
 
-TEST_F(MarkdownLayoutTypewriterTest, HidesUnstartedParagraphBackground) {
+TEST_F(MarkdownRenderTypewriterTest, HidesUnstartedParagraphBackground) {
   MarkdownLayoutNode root(context_.get());
   MarkdownLayoutParagraph first(context_.get(), MakeText("ab"));
   MarkdownLayoutParagraph second(context_.get(), MakeText("cd"));
-  second.SetBackground({static_cast<int32_t>(0xff123456), nullptr});
   root.AppendChild(&first);
   root.AppendChild(&second);
   Layout(&root);
+  render_.Get(&second)->SetBackground(
+      {static_cast<int32_t>(0xff123456), nullptr});
   EXPECT_EQ(Render(&root, 0), "");
   EXPECT_TRUE(canvas_.GetJson().Empty());
   EXPECT_EQ(Render(&root, 2), "ab");
@@ -133,7 +138,7 @@ TEST_F(MarkdownLayoutTypewriterTest, HidesUnstartedParagraphBackground) {
   }
 }
 
-TEST_F(MarkdownLayoutTypewriterTest, DrawsOneCursorThroughNestedParagraphs) {
+TEST_F(MarkdownRenderTypewriterTest, DrawsOneCursorThroughNestedParagraphs) {
   MarkdownLayoutNode root(context_.get());
   MarkdownLayoutNode group(context_.get());
   MarkdownLayoutParagraph first(context_.get(), MakeText("ab"));
@@ -168,7 +173,7 @@ TEST_F(MarkdownLayoutTypewriterTest, DrawsOneCursorThroughNestedParagraphs) {
                   second.GetLayoutRect().GetTop() + 6);
 }
 
-TEST_F(MarkdownLayoutTypewriterTest, PositionsCursorAtNextLineCharacter) {
+TEST_F(MarkdownRenderTypewriterTest, PositionsCursorAtNextLineCharacter) {
   MarkdownLayoutParagraph paragraph(context_.get(), MakeText("abcd"));
   paragraph.SetPaddings({2, 3, 2, 0});
   Layout(&paragraph, 24);
@@ -176,15 +181,16 @@ TEST_F(MarkdownLayoutTypewriterTest, PositionsCursorAtNextLineCharacter) {
   EXPECT_EQ(Render(&paragraph, 2, &cursor), "ab");
   ASSERT_EQ(cursor.draw_count, 1);
   std::vector<RectF> rects;
-  paragraph.GetSelectionRectByCharPos(
-      &rects, 2, 3, MarkdownLayoutNode::RectType::kCharBounding,
-      MarkdownLayoutNode::RectCoordinate::kAbsolute);
+  render_.Get(&paragraph)
+      ->GetSelectionRectByCharPos(
+          &rects, 2, 3, MarkdownRenderNode::RectType::kCharBounding,
+          MarkdownRenderNode::RectCoordinate::kAbsolute);
   ASSERT_EQ(rects.size(), 1u);
   EXPECT_FLOAT_EQ(LastRect()["left"].GetFloat(), rects[0].GetLeft());
   EXPECT_FLOAT_EQ(LastRect()["top"].GetFloat(), rects[0].GetTop() + 6);
 }
 
-TEST_F(MarkdownLayoutTypewriterTest, KeepsWideCursorAtNextCharacter) {
+TEST_F(MarkdownRenderTypewriterTest, KeepsWideCursorAtNextCharacter) {
   MarkdownLayoutParagraph paragraph(context_.get(), MakeText("ab"));
   Layout(&paragraph, 20);
   TypewriterCursor cursor(16);
@@ -194,7 +200,7 @@ TEST_F(MarkdownLayoutTypewriterTest, KeepsWideCursorAtNextCharacter) {
   EXPECT_FLOAT_EQ(LastRect()["top"].GetFloat(), 6);
 }
 
-TEST_F(MarkdownLayoutTypewriterTest, KeepsCompletedCursorAfterLastCharacter) {
+TEST_F(MarkdownRenderTypewriterTest, KeepsCompletedCursorAfterLastCharacter) {
   MarkdownLayoutParagraph paragraph(context_.get(), MakeText("ab"));
   Layout(&paragraph, 20);
   TypewriterCursor cursor;
@@ -208,7 +214,7 @@ TEST_F(MarkdownLayoutTypewriterTest, KeepsCompletedCursorAfterLastCharacter) {
   }
 }
 
-TEST_F(MarkdownLayoutTypewriterTest, RevealsOnlyStartedTableRows) {
+TEST_F(MarkdownRenderTypewriterTest, RevealsOnlyStartedTableRows) {
   MarkdownLayoutTable table(context_.get());
   MarkdownLayoutTableRow rows[] = {MarkdownLayoutTableRow(context_.get()),
                                    MarkdownLayoutTableRow(context_.get()),

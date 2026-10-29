@@ -10,6 +10,8 @@
 #include "gtest/gtest.h"
 #include "markdown/element/markdown_drawable.h"
 #include "markdown/layout/markdown_layout_table.h"
+#include "markdown/render/markdown_render_node.h"
+#include "testing/markdown/markdown_render_test_utils.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
@@ -48,20 +50,21 @@ class MarkdownLayoutTruncationTest : public ::testing::Test {
       MarkdownLayoutNode* node, int32_t max_lines = 100, float width = 200,
       float height = 200,
       tttext::LayoutMode height_mode = tttext::LayoutMode::kAtMost) {
+    render_.Reset();
     const auto result = node->Layout({.width = width,
                                       .width_mode = tttext::LayoutMode::kAtMost,
                                       .height = height,
                                       .height_mode = height_mode,
                                       .max_lines = max_lines});
-    node->Align({});
+    render_.Take(node, {});
     return result;
   }
 
   std::string Render(MarkdownLayoutNode* node) {
     canvas_.StartPaint();
-    node->Render({.canvas = &canvas_,
-                  .max_char_count = node->GetCharCount(),
-                  .cursor = nullptr});
+    render_.Get(node)->Render({.canvas = &canvas_,
+                               .max_char_count = node->GetCharCount(),
+                               .cursor = nullptr});
     canvas_.EndPaint();
     std::string text;
     for (const auto& batch : canvas_.GetJson().GetArray()) {
@@ -74,6 +77,7 @@ class MarkdownLayoutTruncationTest : public ::testing::Test {
     return text;
   }
 
+  testing::RenderTreeForTest render_;
   std::shared_ptr<MarkdownContext> context_ =
       testing::CreateTestMarkdownSharedContext();
   testing::MockMarkdownResourceLoader loader_;

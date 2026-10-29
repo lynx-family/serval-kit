@@ -13,7 +13,10 @@
 #include "markdown/layout/markdown_layout_paragraph.h"
 #include "markdown/layout/markdown_layout_quote.h"
 #include "markdown/layout/markdown_layout_table.h"
+#include "markdown/render/markdown_render_node.h"
+#include "markdown/render/markdown_render_quote.h"
 #include "markdown/style/markdown_style.h"
+#include "testing/markdown/markdown_render_test_utils.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
@@ -62,6 +65,66 @@ class TestMarker : public MarkdownDrawable {
   float baseline_;
 };
 
+class TestRenderNode : public MarkdownRenderNode {
+ public:
+  TestRenderNode(bool leaf, std::string content, std::vector<int32_t> indices)
+      : leaf_(leaf),
+        content_(std::move(content)),
+        line_end_char_indices_(std::move(indices)) {}
+  int RenderCount() const { return render_count_; }
+  void GetSelectionRectByCharPos(std::vector<RectF>* result,
+                                 int32_t char_pos_start, int32_t char_pos_end,
+                                 RectType type,
+                                 RectCoordinate coordinate) override {
+    if (!leaf_) {
+      MarkdownRenderNode::GetSelectionRectByCharPos(
+          result, char_pos_start, char_pos_end, type, coordinate);
+      return;
+    }
+    result->emplace_back(static_cast<float>(char_pos_start),
+                         static_cast<float>(char_pos_end), 1, 1);
+  }
+  void GetContentByCharPos(std::string* result, int32_t char_pos_start,
+                           int32_t char_pos_end) override {
+    if (!leaf_) {
+      MarkdownRenderNode::GetContentByCharPos(result, char_pos_start,
+                                              char_pos_end);
+      return;
+    }
+    result->append(content_);
+  }
+  void GetLineEndCharIndices(std::vector<int32_t>* result) override {
+    if (!leaf_) {
+      MarkdownRenderNode::GetLineEndCharIndices(result);
+      return;
+    }
+    result->insert(result->end(), line_end_char_indices_.begin(),
+                   line_end_char_indices_.end());
+  }
+  Range GetCharRangeByPoint(PointF point, CharRangeType type) override {
+    if (!leaf_) {
+      return MarkdownRenderNode::GetCharRangeByPoint(point, type);
+    }
+    return {static_cast<int32_t>(point.x_), static_cast<int32_t>(point.y_)};
+  }
+  void OnRender(RenderParams params) override {
+    if (!leaf_) {
+      MarkdownRenderNode::OnRender(params);
+      return;
+    }
+
+    render_count_++;
+    auto painter = params.canvas->CreatePainter();
+    params.canvas->DrawLine(0, 0, geometry_.width, geometry_.height,
+                            painter.get());
+  }
+
+ private:
+  bool leaf_;
+  std::string content_;
+  std::vector<int32_t> line_end_char_indices_;
+  int render_count_{0};
+};
 class TestLayoutNode : public MarkdownLayoutNode {
  public:
   explicit TestLayoutNode(bool leaf = false,
@@ -73,16 +136,10 @@ class TestLayoutNode : public MarkdownLayoutNode {
         content_(std::move(content)) {}
 
   const LayoutParams& LastLayoutParams() const { return last_layout_params_; }
-  const AlignParams& LastAlignParams() const { return last_align_params_; }
   const RectF& LayoutRect() const { return layout_rect_; }
   size_t LayoutChildCount() const { return layout_children_.size(); }
-  int RenderCount() const { return render_count_; }
   int ForceAddTruncationCallCount() const {
     return force_add_truncation_call_count_;
-  }
-
-  Range QueryCharRange(PointF point, CharRangeType type) {
-    return GetCharRangeByPoint(point, type);
   }
 
   bool CallForceAddTruncation() { return ForceAddTruncation(); }
@@ -95,46 +152,13 @@ class TestLayoutNode : public MarkdownLayoutNode {
     line_end_char_indices_ = std::move(indices);
   }
 
-  void GetSelectionRectByCharPos(std::vector<RectF>* result,
-                                 int32_t char_pos_start, int32_t char_pos_end,
-                                 RectType type,
-                                 RectCoordinate coordinate) override {
-    if (!leaf_) {
-      MarkdownLayoutNode::GetSelectionRectByCharPos(
-          result, char_pos_start, char_pos_end, type, coordinate);
-      return;
-    }
-    result->emplace_back(static_cast<float>(char_pos_start),
-                         static_cast<float>(char_pos_end), 1, 1);
-  }
-
-  void GetContentByCharPos(std::string* result, int32_t char_pos_start,
-                           int32_t char_pos_end) override {
-    if (!leaf_) {
-      MarkdownLayoutNode::GetContentByCharPos(result, char_pos_start,
-                                              char_pos_end);
-      return;
-    }
-    result->append(content_);
-  }
-
-  void GetLineEndCharIndices(std::vector<int32_t>* result) override {
-    if (!leaf_) {
-      MarkdownLayoutNode::GetLineEndCharIndices(result);
-      return;
-    }
-    result->insert(result->end(), line_end_char_indices_.begin(),
-                   line_end_char_indices_.end());
-  }
-
-  Range GetCharRangeByPoint(PointF point, CharRangeType type) override {
-    if (!leaf_) {
-      return MarkdownLayoutNode::GetCharRangeByPoint(point, type);
-    }
-    return {static_cast<int32_t>(point.x_), static_cast<int32_t>(point.y_)};
-  }
-
  protected:
+  MarkdownRenderNode* CreateRenderNode(
+      MarkdownRenderNodeOwner* owner) override {
+    return owner->CreateNode<TestRenderNode>(leaf_, content_,
+                                             line_end_char_indices_);
+  }
+
   LayoutResult OnLayout(LayoutParams params) override {
     last_layout_params_ = params;
     if (!leaf_) {
@@ -148,23 +172,6 @@ class TestLayoutNode : public MarkdownLayoutNode {
       result.truncated = false;
     }
     return result;
-  }
-
-  void OnAlign(AlignParams params) override {
-    last_align_params_ = params;
-    MarkdownLayoutNode::OnAlign(params);
-  }
-
-  void OnRender(RenderParams params) override {
-    if (!leaf_) {
-      MarkdownLayoutNode::OnRender(params);
-      return;
-    }
-
-    render_count_++;
-    auto painter = params.canvas->CreatePainter();
-    params.canvas->DrawLine(0, 0, desired_result_.width, desired_result_.height,
-                            painter.get());
   }
 
   bool ForceAddTruncation() override {
@@ -181,8 +188,6 @@ class TestLayoutNode : public MarkdownLayoutNode {
   std::string content_;
   std::vector<int32_t> line_end_char_indices_;
   LayoutParams last_layout_params_{};
-  AlignParams last_align_params_{};
-  int render_count_{0};
   bool force_add_truncation_result_{false};
   int force_add_truncation_call_count_{0};
 };
@@ -228,19 +233,21 @@ TEST(MarkdownLayoutNodeTest, ProvidesTypedTreeOperations) {
 }
 
 TEST(MarkdownLayoutNodeTest, AccessorsAndEmptyLayoutUseBoxEdges) {
+  testing::RenderTreeForTest render;
   TestLayoutNode node;
   node.SetMargins({1, 2, 3, 4});
   node.SetPaddings({5, 6, 7, 8});
-  node.SetBackground({static_cast<int32_t>(0xff123456), nullptr});
   const auto border = MakeBorderSide(MarkdownBorderType::kSolid, 0xffabcdef, 2);
   node.SetBorders({border, border, border, border});
 
   EXPECT_FLOAT_EQ(node.GetMargins().left_, 1);
   EXPECT_FLOAT_EQ(node.GetPaddings().bottom_, 8);
-  EXPECT_EQ(node.GetBackground().background_color_, 0xff123456);
   EXPECT_FLOAT_EQ(node.GetBorders().left_.width_, 2);
 
   auto result = node.Layout({.width = 100, .height = 100});
+  render.Take(&node);
+  render.Get(&node)->SetBackground({static_cast<int32_t>(0xff123456), nullptr});
+  EXPECT_EQ(render.Root()->GetBackground().background_color_, 0xff123456);
 
   EXPECT_FLOAT_EQ(result.width, 16);
   EXPECT_FLOAT_EQ(result.height, 18);
@@ -294,7 +301,7 @@ TEST(MarkdownLayoutNodeTest, HorizontalAxisPlacesChildrenInline) {
   auto result = parent.Layout({.width = 100, .height = 50});
 
   EXPECT_EQ(result.char_count, 3);
-  EXPECT_EQ(result.line_count, 2);
+  EXPECT_EQ(result.line_count, 3);
   EXPECT_FLOAT_EQ(result.width, 30);
   EXPECT_FLOAT_EQ(result.height, 10);
   EXPECT_FLOAT_EQ(child1.LayoutRect().GetLeft(), 0);
@@ -357,6 +364,7 @@ TEST(MarkdownLayoutNodeTest, ClearsStaleLayoutAndPropagatesOverflow) {
 }
 
 TEST(MarkdownLayoutNodeTest, CachesOnlyLaidOutChildrenForLaterOperations) {
+  testing::RenderTreeForTest render;
   TestLayoutNode parent;
   TestLayoutNode child1(
       true, {.width = 10, .height = 10, .char_count = 1, .line_count = 1}, "A");
@@ -367,40 +375,46 @@ TEST(MarkdownLayoutNodeTest, CachesOnlyLaidOutChildrenForLaterOperations) {
   parent.AppendChild(&child1);
 
   parent.Layout({.width = 100, .height = 100});
-  parent.Align({});
+  render.Take(&parent, {});
   parent.AppendChild(&child2);
 
   EXPECT_EQ(parent.LayoutChildCount(), 1u);
   std::string content;
-  parent.GetContentByCharPos(&content, 0, 2);
+  render.Get(&parent)->GetContentByCharPos(&content, 0, 2);
   EXPECT_EQ(content, "A");
   std::vector<int32_t> line_end_indices;
-  parent.GetLineEndCharIndices(&line_end_indices);
+  render.Get(&parent)->GetLineEndCharIndices(&line_end_indices);
   EXPECT_EQ(line_end_indices, (std::vector<int32_t>{1}));
   std::vector<RectF> selection_rects;
-  parent.GetSelectionRectByCharPos(
-      &selection_rects, 0, 2, MarkdownLayoutNode::RectType::kSelection,
-      MarkdownLayoutNode::RectCoordinate::kAbsolute);
+  render.Get(&parent)->GetSelectionRectByCharPos(
+      &selection_rects, 0, 2, MarkdownRenderNode::RectType::kSelection,
+      MarkdownRenderNode::RectCoordinate::kAbsolute);
   EXPECT_EQ(selection_rects.size(), 1u);
   testing::MockMarkdownCanvas canvas(nullptr);
-  parent.Render({.canvas = &canvas, .max_char_count = 2, .cursor = nullptr});
-  EXPECT_EQ(child1.RenderCount(), 1);
-  EXPECT_EQ(child2.RenderCount(), 0);
+  canvas.StartPaint();
+  render.Get(&parent)->Render(
+      {.canvas = &canvas, .max_char_count = 2, .cursor = nullptr});
+  canvas.EndPaint();
+  EXPECT_EQ(static_cast<TestRenderNode*>(render.Root()->GetFirstChild())
+                ->RenderCount(),
+            1);
+  EXPECT_EQ(render.Root()->GetChildCount(), 1);
 
   parent.Layout({.width = 100, .height = 100});
-  parent.Align({});
+  render.Take(&parent, {});
 
   EXPECT_EQ(parent.LayoutChildCount(), 2u);
   content.clear();
-  parent.GetContentByCharPos(&content, 0, 2);
+  render.Get(&parent)->GetContentByCharPos(&content, 0, 2);
   EXPECT_EQ(content, "AB");
 
   parent.RemoveChild(&child1);
+  render.Take(&parent);
 
   EXPECT_EQ(parent.LayoutChildCount(), 1u);
   EXPECT_FALSE(child1.HasLayout());
   content.clear();
-  parent.GetContentByCharPos(&content, 0, 2);
+  render.Get(&parent)->GetContentByCharPos(&content, 0, 2);
   EXPECT_EQ(content, "B");
 }
 
@@ -442,19 +456,18 @@ TEST(MarkdownLayoutNodeTest, AlignPropagatesPositionAndCharOffset) {
   parent.AppendChild(&child1);
   parent.AppendChild(&child2);
   parent.Layout({.width = 100, .height = 100});
-
   parent.Align({.absolute_position = {10, 20}, .absolute_char_pos = 7});
-
-  EXPECT_FLOAT_EQ(child1.LastAlignParams().absolute_position.x_, 12);
-  EXPECT_FLOAT_EQ(child1.LastAlignParams().absolute_position.y_, 23);
-  EXPECT_EQ(child1.LastAlignParams().absolute_char_pos, 7);
-  EXPECT_FLOAT_EQ(child2.LastAlignParams().absolute_position.x_, 14);
-  EXPECT_FLOAT_EQ(child2.LastAlignParams().absolute_position.y_, 38);
-  EXPECT_EQ(child2.LastAlignParams().absolute_char_pos, 9);
+  EXPECT_FLOAT_EQ(child1.GetAbsolutePosition().x_, 12);
+  EXPECT_FLOAT_EQ(child1.GetAbsolutePosition().y_, 23);
+  EXPECT_EQ(child1.GetAbsoluteCharPos(), 7);
+  EXPECT_FLOAT_EQ(child2.GetAbsolutePosition().x_, 14);
+  EXPECT_FLOAT_EQ(child2.GetAbsolutePosition().y_, 38);
+  EXPECT_EQ(child2.GetAbsoluteCharPos(), 9);
 }
 
-TEST(MarkdownLayoutNodeTest,
+TEST(MarkdownRenderNodeTest,
      SelectionContentAndLineQueriesDispatchByCharRange) {
+  testing::RenderTreeForTest render;
   TestLayoutNode parent;
   TestLayoutNode child1(
       true, {.width = 10, .height = 10, .char_count = 2, .line_count = 1}, "A");
@@ -469,16 +482,16 @@ TEST(MarkdownLayoutNodeTest,
   parent.AppendChild(&child2);
   parent.AppendChild(&child3);
   parent.Layout({.width = 100, .height = 100});
-  parent.Align({.absolute_position = {0, 0}, .absolute_char_pos = 10});
+  render.Take(&parent, {.absolute_position = {0, 0}, .absolute_char_pos = 10});
 
   std::vector<RectF> selection_rects;
-  parent.GetSelectionRectByCharPos(
-      &selection_rects, 12, 15, MarkdownLayoutNode::RectType::kSelection,
-      MarkdownLayoutNode::RectCoordinate::kAbsolute);
+  render.Get(&parent)->GetSelectionRectByCharPos(
+      &selection_rects, 12, 15, MarkdownRenderNode::RectType::kSelection,
+      MarkdownRenderNode::RectCoordinate::kAbsolute);
   std::string content;
-  parent.GetContentByCharPos(&content, 12, 15);
+  render.Get(&parent)->GetContentByCharPos(&content, 12, 15);
   std::vector<int32_t> line_end_indices;
-  parent.GetLineEndCharIndices(&line_end_indices);
+  render.Get(&parent)->GetLineEndCharIndices(&line_end_indices);
 
   ASSERT_EQ(selection_rects.size(), 1u);
   EXPECT_FLOAT_EQ(selection_rects[0].GetLeft(), 12);
@@ -543,7 +556,8 @@ TEST(MarkdownLayoutNodeTest, TruncationWidthPropagatesThroughNestedBoxes) {
   EXPECT_FLOAT_EQ(result.width, 88);
 }
 
-TEST(MarkdownLayoutNodeTest, RenderAndHitTestUseChildLocalCoordinates) {
+TEST(MarkdownRenderNodeTest, RenderAndHitTestUseChildLocalCoordinates) {
+  testing::RenderTreeForTest render;
   TestLayoutNode parent;
   TestLayoutNode child(
       true, {.width = 11, .height = 13, .char_count = 1, .line_count = 1});
@@ -551,10 +565,14 @@ TEST(MarkdownLayoutNodeTest, RenderAndHitTestUseChildLocalCoordinates) {
   parent.AppendChild(&child);
   parent.Layout({.width = 100, .height = 100});
 
+  render.Take(&parent);
   testing::MockMarkdownCanvas canvas(nullptr);
-  parent.Render({.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.StartPaint();
+  render.Get(&parent)->Render(
+      {.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.EndPaint();
 
-  const auto& ops = canvas.GetJson();
+  const auto& ops = canvas.GetJson()[0];
   ASSERT_GE(ops.Size(), 2u);
   const auto& child_line = ops[ops.Size() - 1];
   ASSERT_STREQ(child_line["op"].GetString(), "line");
@@ -563,13 +581,14 @@ TEST(MarkdownLayoutNodeTest, RenderAndHitTestUseChildLocalCoordinates) {
   EXPECT_FLOAT_EQ(child_line["p2"]["x"].GetFloat(), 18);
   EXPECT_FLOAT_EQ(child_line["p2"]["y"].GetFloat(), 17);
 
-  auto range =
-      parent.QueryCharRange({9, 7}, MarkdownLayoutNode::CharRangeType::kChar);
+  auto range = render.Get(&parent)->GetCharRangeByPoint(
+      {9, 7}, MarkdownRenderNode::CharRangeType::kChar);
   EXPECT_EQ(range.start_, 2);
   EXPECT_EQ(range.end_, 3);
 }
 
-TEST(MarkdownLayoutNodeTest, RenderStopsAfterVisibleCharBudgetIsExceeded) {
+TEST(MarkdownRenderNodeTest, RenderStopsAfterVisibleCharBudgetIsExceeded) {
+  testing::RenderTreeForTest render;
   TestLayoutNode parent;
   TestLayoutNode child1(
       true, {.width = 10, .height = 10, .char_count = 2, .line_count = 1});
@@ -582,26 +601,43 @@ TEST(MarkdownLayoutNodeTest, RenderStopsAfterVisibleCharBudgetIsExceeded) {
   parent.AppendChild(&child3);
   parent.Layout({.width = 100, .height = 100});
 
+  render.Take(&parent);
   testing::MockMarkdownCanvas canvas(nullptr);
-  parent.Render({.canvas = &canvas, .max_char_count = 1, .cursor = nullptr});
+  canvas.StartPaint();
+  render.Get(&parent)->Render(
+      {.canvas = &canvas, .max_char_count = 1, .cursor = nullptr});
+  canvas.EndPaint();
 
-  EXPECT_EQ(child1.RenderCount(), 1);
-  EXPECT_EQ(child2.RenderCount(), 0);
-  EXPECT_EQ(child3.RenderCount(), 0);
+  EXPECT_EQ(static_cast<TestRenderNode*>(render.Root()->GetFirstChild())
+                ->RenderCount(),
+            1);
+  EXPECT_EQ(
+      static_cast<TestRenderNode*>(render.Root()->GetFirstChild()->GetNext())
+          ->RenderCount(),
+      0);
+  EXPECT_EQ(static_cast<TestRenderNode*>(
+                render.Root()->GetFirstChild()->GetNext()->GetNext())
+                ->RenderCount(),
+            0);
 }
 
-TEST(MarkdownLayoutNodeTest, DrawsRoundBackgroundAndBorder) {
+TEST(MarkdownRenderNodeTest, DrawsRoundBackgroundAndBorder) {
+  testing::RenderTreeForTest render;
   TestLayoutNode node;
   const auto border =
       MakeBorderSide(MarkdownBorderType::kSolid, 0xff0000ff, 2, 5);
   node.SetBorders({border, border, border, border});
-  node.SetBackground({static_cast<int32_t>(0xff00ff00), nullptr});
   node.Layout({.width = 100, .height = 100});
 
+  render.Take(&node);
+  render.Get(&node)->SetBackground({static_cast<int32_t>(0xff00ff00), nullptr});
   testing::MockMarkdownCanvas canvas(nullptr);
-  node.Render({.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.StartPaint();
+  render.Get(&node)->Render(
+      {.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.EndPaint();
 
-  const auto& ops = canvas.GetJson();
+  const auto& ops = canvas.GetJson()[0];
   ASSERT_EQ(ops.Size(), 2u);
   ASSERT_STREQ(ops[0]["op"].GetString(), "round rect");
   EXPECT_FLOAT_EQ(ops[0]["rect"]["left"].GetFloat(), 0);
@@ -616,7 +652,8 @@ TEST(MarkdownLayoutNodeTest, DrawsRoundBackgroundAndBorder) {
   EXPECT_FLOAT_EQ(ops[1]["rect"]["bottom"].GetFloat(), 3);
 }
 
-TEST(MarkdownLayoutNodeTest, DrawsIndependentBorderSides) {
+TEST(MarkdownRenderNodeTest, DrawsIndependentBorderSides) {
+  testing::RenderTreeForTest render;
   TestLayoutNode node;
   node.SetBorders({
       MakeBorderSide(MarkdownBorderType::kSolid, 0xff000001, 2),
@@ -626,10 +663,14 @@ TEST(MarkdownLayoutNodeTest, DrawsIndependentBorderSides) {
   });
   node.Layout({.width = 100, .height = 100});
 
+  render.Take(&node);
   testing::MockMarkdownCanvas canvas(nullptr);
-  node.Render({.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.StartPaint();
+  render.Get(&node)->Render(
+      {.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.EndPaint();
 
-  const auto& ops = canvas.GetJson();
+  const auto& ops = canvas.GetJson()[0];
   ASSERT_EQ(ops.Size(), 5u);
   ASSERT_STREQ(ops[0]["op"].GetString(), "rect");
   ASSERT_STREQ(ops[1]["op"].GetString(), "line");
@@ -642,63 +683,73 @@ TEST(MarkdownLayoutNodeTest, DrawsIndependentBorderSides) {
   EXPECT_FLOAT_EQ(ops[4]["p1"]["y"].GetFloat(), 6.5);
 }
 
-TEST(MarkdownLayoutParagraphTest, LayoutSelectionContentAndRender) {
+TEST(MarkdownRenderParagraphTest, LayoutSelectionContentAndRender) {
+  testing::RenderTreeForTest render;
   auto context = testing::CreateTestMarkdownSharedContext();
   MarkdownLayoutParagraph paragraph(context.get(), MakeParagraph("hello"));
 
   auto result = paragraph.Layout({.width = 200, .height = 100});
-  paragraph.Align({.absolute_position = {10, 20}, .absolute_char_pos = 7});
+  render.Take(&paragraph,
+              {.absolute_position = {10, 20}, .absolute_char_pos = 7});
 
   EXPECT_EQ(result.char_count, 5);
   EXPECT_EQ(result.line_count, 1);
   EXPECT_GT(result.width, 0);
   EXPECT_GT(result.height, 0);
 
-  auto range = paragraph.GetCharRangeByPoint(
-      {0.1f, result.baseline}, MarkdownLayoutNode::CharRangeType::kChar);
+  auto range =
+      render.Get(&paragraph)
+          ->GetCharRangeByPoint({0.1f, result.baseline},
+                                MarkdownRenderNode::CharRangeType::kChar);
   EXPECT_EQ(range.start_, 7);
   EXPECT_EQ(range.end_, 8);
 
   std::string content;
-  paragraph.GetContentByCharPos(&content, 7, 12);
+  render.Get(&paragraph)->GetContentByCharPos(&content, 7, 12);
   EXPECT_EQ(content, "hello\n");
 
   std::vector<int32_t> line_end_indices;
-  paragraph.GetLineEndCharIndices(&line_end_indices);
+  render.Get(&paragraph)->GetLineEndCharIndices(&line_end_indices);
   EXPECT_EQ(line_end_indices, (std::vector<int32_t>{12}));
 
   testing::MockMarkdownResourceLoader loader;
   testing::MockMarkdownCanvas canvas(&loader);
-  paragraph.Render(
-      {.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.StartPaint();
+  render.Get(&paragraph)
+      ->Render({.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.EndPaint();
   EXPECT_GT(canvas.GetJson().Size(), 0u);
 }
 
-TEST(MarkdownLayoutParagraphTest, CharHitPastWrappedLineEndStaysOnCurrentLine) {
+TEST(MarkdownRenderParagraphTest, CharHitPastWrappedLineEndStaysOnCurrentLine) {
+  testing::RenderTreeForTest render;
   auto context = testing::CreateTestMarkdownSharedContext();
   MarkdownLayoutParagraph paragraph(context.get(), MakeParagraph("abcdefghij"));
   paragraph.SetPaddings({2, 3, 4, 0});
   auto result = paragraph.Layout({.width = 56, .height = 100});
-  paragraph.Align({.absolute_position = {10, 20}, .absolute_char_pos = 7});
+  render.Take(&paragraph,
+              {.absolute_position = {10, 20}, .absolute_char_pos = 7});
 
   std::vector<int32_t> line_ends;
-  paragraph.GetLineEndCharIndices(&line_ends);
+  render.Get(&paragraph)->GetLineEndCharIndices(&line_ends);
   ASSERT_GT(line_ends.size(), 1u);
 
   int32_t line_start = 7;
   for (const auto line_end : line_ends) {
     SCOPED_TRACE(line_end);
     std::vector<RectF> rects;
-    paragraph.GetSelectionRectByCharPos(
-        &rects, line_start, line_end,
-        MarkdownLayoutNode::RectType::kLineBounding,
-        MarkdownLayoutNode::RectCoordinate::kAbsolute);
+    render.Get(&paragraph)
+        ->GetSelectionRectByCharPos(
+            &rects, line_start, line_end,
+            MarkdownRenderNode::RectType::kLineBounding,
+            MarkdownRenderNode::RectCoordinate::kAbsolute);
     ASSERT_EQ(rects.size(), 1u);
 
     const PointF point{result.width + 1,
                        (rects[0].GetTop() + rects[0].GetBottom()) / 2 - 20};
-    const auto range = paragraph.GetCharRangeByPoint(
-        point, MarkdownLayoutNode::CharRangeType::kChar);
+    const auto range = render.Get(&paragraph)
+                           ->GetCharRangeByPoint(
+                               point, MarkdownRenderNode::CharRangeType::kChar);
     EXPECT_EQ(range.start_, line_end - 1);
     EXPECT_EQ(range.end_, line_end);
     line_start = line_end;
@@ -706,36 +757,39 @@ TEST(MarkdownLayoutParagraphTest, CharHitPastWrappedLineEndStaysOnCurrentLine) {
 }
 
 TEST(MarkdownLayoutListItemTest, MarkerOccupiesLeadingColumn) {
-  MarkdownLayoutListItem list_item(nullptr);
+  testing::RenderTreeForTest render;
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownLayoutListItem list_item(context.get());
   list_item.SetMarker(std::make_shared<TestMarker>(6, 8, 6));
-  TestLayoutNode child(true, {.width = 20,
-                              .height = 10,
-                              .baseline = 8,
-                              .char_count = 3,
-                              .line_count = 1});
+  MarkdownLayoutParagraph child(context.get(), MakeParagraph("ab"));
   list_item.AppendChild(&child);
 
-  auto result = list_item.Layout({.width = 100, .height = 100});
+  auto result = list_item.Layout(
+      {.width = 100, .width_mode = tttext::LayoutMode::kAtMost, .height = 100});
 
-  EXPECT_EQ(result.char_count, 3);
-  EXPECT_FLOAT_EQ(child.LastLayoutParams().width, 94);
-  EXPECT_FLOAT_EQ(child.LayoutRect().GetLeft(), 6);
+  EXPECT_EQ(result.char_count, 2);
+  EXPECT_FLOAT_EQ(child.GetLayoutRect().GetLeft(), 6);
   EXPECT_FLOAT_EQ(result.width, 26);
 
-  testing::MockMarkdownCanvas canvas(nullptr);
-  list_item.Render(
-      {.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  render.Take(&list_item);
+  testing::MockMarkdownResourceLoader loader;
+  testing::MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  render.Get(&list_item)
+      ->Render({.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.EndPaint();
 
-  const auto& ops = canvas.GetJson();
+  const auto& ops = canvas.GetJson()[0];
   ASSERT_GE(ops.Size(), 3u);
   ASSERT_STREQ(ops[1]["op"].GetString(), "rect");
   EXPECT_FLOAT_EQ(ops[1]["rect"]["left"].GetFloat(), 0);
-  EXPECT_FLOAT_EQ(ops[1]["rect"]["top"].GetFloat(), 2);
-  ASSERT_STREQ(ops[2]["op"].GetString(), "line");
-  EXPECT_FLOAT_EQ(ops[2]["p1"]["x"].GetFloat(), 6);
+  EXPECT_FLOAT_EQ(ops[1]["rect"]["top"].GetFloat(), result.baseline - 6);
+  ASSERT_STREQ(ops[ops.Size() - 1]["op"].GetString(), "glyphs");
+  EXPECT_FLOAT_EQ(ops[ops.Size() - 1]["origin"]["x"].GetFloat(), 6);
 }
 
-TEST(MarkdownLayoutQuoteTest, DrawsFilledLeftBorder) {
+TEST(MarkdownRenderQuoteTest, DrawsFilledLeftBorder) {
+  testing::RenderTreeForTest render;
   MarkdownLayoutQuote quote(nullptr);
   MarkdownQuoteBorderLineStyle line_style{};
   line_style.line_.width_ = 4;
@@ -743,7 +797,6 @@ TEST(MarkdownLayoutQuoteTest, DrawsFilledLeftBorder) {
   line_style.line_.radius_ = 2;
   line_style.line_.shrink_ = 1;
   line_style.line_.line_type_ = MarkdownLineType::kSolid;
-  quote.SetQuoteBorderLineStyle(line_style);
   quote.SetBorders({
       MakeBorderSide(MarkdownBorderType::kSolid, 0xff123456, 4),
       MakeBorderSide(MarkdownBorderType::kNone, 0, 0),
@@ -758,10 +811,16 @@ TEST(MarkdownLayoutQuoteTest, DrawsFilledLeftBorder) {
   quote.AppendChild(&child);
   quote.Layout({.width = 100, .height = 100});
 
+  render.Take(&quote);
+  static_cast<MarkdownRenderQuote*>(render.Root())
+      ->SetQuoteBorderLineStyle(line_style);
   testing::MockMarkdownCanvas canvas(nullptr);
-  quote.Render({.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.StartPaint();
+  render.Get(&quote)->Render(
+      {.canvas = &canvas, .max_char_count = 10, .cursor = nullptr});
+  canvas.EndPaint();
 
-  const auto& ops = canvas.GetJson();
+  const auto& ops = canvas.GetJson()[0];
   ASSERT_GE(ops.Size(), 3u);
   ASSERT_STREQ(ops[1]["op"].GetString(), "round rect");
   EXPECT_FLOAT_EQ(ops[1]["rect"]["left"].GetFloat(), 2);

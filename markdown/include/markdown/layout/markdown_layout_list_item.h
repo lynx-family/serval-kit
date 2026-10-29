@@ -28,7 +28,7 @@ class MarkdownLayoutListItem : public MarkdownLayoutNode {
 
  protected:
   LayoutResult OnLayout(LayoutParams params) override;
-  void OnRender(RenderParams params) override;
+  MarkdownRenderNode* CreateRenderNode(MarkdownRenderNodeOwner* owner) override;
 
  private:
   std::shared_ptr<MarkdownDrawable> marker_;

@@ -12,6 +12,8 @@
 #include "markdown/element/markdown_drawable.h"
 #include "markdown/layout/markdown_layout_paragraph.h"
 #include "markdown/layout/markdown_layout_table.h"
+#include "markdown/render/markdown_render_node.h"
+#include "testing/markdown/markdown_render_test_utils.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
@@ -41,48 +43,50 @@ class ScrollDrawable : public MarkdownDrawable {
   }
 };
 
-class MarkdownLayoutScrollTest : public ::testing::Test {
+class MarkdownRenderScrollTest : public ::testing::Test {
  protected:
   MarkdownLayoutNode::LayoutResult Layout(
       MarkdownLayoutNode* node, float width = 40, float height = 200,
       int32_t max_lines = 100,
       tttext::LayoutMode width_mode = tttext::LayoutMode::kAtMost) {
+    render_.Reset();
     const auto result =
         node->Layout({.width = width,
                       .width_mode = width_mode,
                       .height = height,
                       .height_mode = tttext::LayoutMode::kAtMost,
                       .max_lines = max_lines});
-    node->Align({.absolute_position = {10, 20}, .absolute_char_pos = 7});
+    render_.Take(node, {.absolute_position = {10, 20}, .absolute_char_pos = 7});
     return result;
   }
 
   void Render(MarkdownLayoutNode* node) {
     canvas_.StartPaint();
-    node->Render({.canvas = &canvas_,
-                  .max_char_count = node->GetCharCount(),
-                  .cursor = nullptr});
+    render_.Get(node)->Render({.canvas = &canvas_,
+                               .max_char_count = node->GetCharCount(),
+                               .cursor = nullptr});
     canvas_.EndPaint();
   }
 
   std::vector<RectF> Rects(MarkdownLayoutNode* node, int32_t start, int32_t end,
-                           MarkdownLayoutNode::RectType type =
-                               MarkdownLayoutNode::RectType::kSelection,
-                           MarkdownLayoutNode::RectCoordinate coordinate =
-                               MarkdownLayoutNode::RectCoordinate::kAbsolute) {
+                           MarkdownRenderNode::RectType type =
+                               MarkdownRenderNode::RectType::kSelection,
+                           MarkdownRenderNode::RectCoordinate coordinate =
+                               MarkdownRenderNode::RectCoordinate::kAbsolute) {
     std::vector<RectF> result;
-    node->GetSelectionRectByCharPos(&result, 7 + start, 7 + end, type,
-                                    coordinate);
+    render_.Get(node)->GetSelectionRectByCharPos(&result, 7 + start, 7 + end,
+                                                 type, coordinate);
     return result;
   }
 
+  testing::RenderTreeForTest render_;
   std::shared_ptr<MarkdownContext> context_ =
       testing::CreateTestMarkdownSharedContext();
   testing::MockMarkdownResourceLoader loader_;
   testing::MockMarkdownCanvas canvas_{&loader_};
 };
 
-TEST_F(MarkdownLayoutScrollTest, MeasuresUnwrappedContentInsideViewport) {
+TEST_F(MarkdownRenderScrollTest, MeasuresUnwrappedContentInsideViewport) {
   MarkdownLayoutParagraph paragraph(context_.get(),
                                     MakeScrollText("abcdefghij"));
   paragraph.SetScrollX(true);
@@ -95,11 +99,11 @@ TEST_F(MarkdownLayoutScrollTest, MeasuresUnwrappedContentInsideViewport) {
   EXPECT_FLOAT_EQ(result.width, 40);
   EXPECT_FLOAT_EQ(paragraph.GetContentRect().GetWidth(), 100);
   EXPECT_FLOAT_EQ(paragraph.GetViewportRect().GetWidth(), 40);
-  EXPECT_FLOAT_EQ(paragraph.GetMinScrollXOffset(), -60);
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetMinScrollXOffset(), -60);
   EXPECT_TRUE(paragraph.ClipToBounds());
 }
 
-TEST_F(MarkdownLayoutScrollTest, ContainerKeepsBoxEdgesAndParentConstraints) {
+TEST_F(MarkdownRenderScrollTest, ContainerKeepsBoxEdgesAndParentConstraints) {
   MarkdownLayoutNode root(context_.get());
   MarkdownLayoutNode scroller(context_.get());
   MarkdownLayoutParagraph paragraph(context_.get(),
@@ -122,106 +126,110 @@ TEST_F(MarkdownLayoutScrollTest, ContainerKeepsBoxEdgesAndParentConstraints) {
   EXPECT_FLOAT_EQ(scroller.GetContentRect().GetWidth(), 108);
   EXPECT_FLOAT_EQ(paragraph.GetLayoutRect().GetWidth(), 100);
   EXPECT_EQ(paragraph.GetLineCount(), 1);
-  ASSERT_TRUE(scroller.SetScrollXOffset(-20));
-  const auto range = root.GetCharRangeByPoint(
-      {12, 16}, MarkdownLayoutNode::CharRangeType::kChar);
+  ASSERT_TRUE(render_.Get(&scroller)->SetScrollXOffset(-20));
+  const auto range = render_.Get(&root)->GetCharRangeByPoint(
+      {12, 16}, MarkdownRenderNode::CharRangeType::kChar);
   EXPECT_EQ(range.start_, 9);
   const auto rects =
-      Rects(&root, 0, 1, MarkdownLayoutNode::RectType::kCharBounding);
+      Rects(&root, 0, 1, MarkdownRenderNode::RectType::kCharBounding);
   ASSERT_EQ(rects.size(), 1u);
   EXPECT_FLOAT_EQ(rects[0].GetLeft(), 0);
 }
 
-TEST_F(MarkdownLayoutScrollTest, ClampsOffsetsAndRetainsStateDuringRelayout) {
+TEST_F(MarkdownRenderScrollTest,
+       ClampsOffsetsAndKeepsNewRenderStateIndependent) {
   MarkdownLayoutParagraph paragraph(context_.get(),
                                     MakeScrollText("abcdefghij"));
   paragraph.SetScrollX(true);
   Layout(&paragraph);
 
-  EXPECT_FALSE(paragraph.SetScrollXOffset(10));
-  EXPECT_TRUE(paragraph.SetScrollXOffset(-25));
-  EXPECT_FALSE(paragraph.SetScrollXOffset(-25));
-  EXPECT_FLOAT_EQ(paragraph.GetScrollXOffset(), -25);
+  EXPECT_FALSE(render_.Get(&paragraph)->SetScrollXOffset(10));
+  EXPECT_TRUE(render_.Get(&paragraph)->SetScrollXOffset(-25));
+  EXPECT_FALSE(render_.Get(&paragraph)->SetScrollXOffset(-25));
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetScrollXOffset(), -25);
   Layout(&paragraph);
-  EXPECT_FLOAT_EQ(paragraph.GetScrollXOffset(), -25);
-  EXPECT_TRUE(paragraph.SetScrollXOffset(-200));
-  EXPECT_FLOAT_EQ(paragraph.GetScrollXOffset(), -60);
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetScrollXOffset(), 0);
+  EXPECT_TRUE(render_.Get(&paragraph)->SetScrollXOffset(-200));
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetScrollXOffset(), -60);
 
   Layout(&paragraph, 60);
-  EXPECT_FLOAT_EQ(paragraph.GetScrollXOffset(), -40);
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetScrollXOffset(), 0);
   paragraph.SetParagraph(MakeScrollText("ab"));
   const auto result = Layout(&paragraph, 60);
   EXPECT_FLOAT_EQ(result.width, 20);
-  EXPECT_FLOAT_EQ(paragraph.GetScrollXOffset(), 0);
-  EXPECT_FLOAT_EQ(paragraph.GetMinScrollXOffset(), 0);
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetScrollXOffset(), 0);
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetMinScrollXOffset(), 0);
 }
 
-TEST_F(MarkdownLayoutScrollTest, DisablingScrollRestoresWrapping) {
+TEST_F(MarkdownRenderScrollTest, DisablingScrollRestoresWrapping) {
   MarkdownLayoutParagraph paragraph(context_.get(),
                                     MakeScrollText("abcdefghij"));
   paragraph.SetScrollX(true);
   Layout(&paragraph);
-  paragraph.SetScrollXOffset(-20);
+  render_.Get(&paragraph)->SetScrollXOffset(-20);
 
   paragraph.SetScrollX(false);
   const auto result = Layout(&paragraph);
 
   EXPECT_FALSE(paragraph.ScrollX());
   EXPECT_FALSE(paragraph.ClipToBounds());
-  EXPECT_FLOAT_EQ(paragraph.GetScrollXOffset(), 0);
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetScrollXOffset(), 0);
   EXPECT_GT(result.line_count, 1);
   EXPECT_LE(result.width, 40);
 }
 
-TEST_F(MarkdownLayoutScrollTest, HitTestingUsesScrolledViewportCoordinates) {
+TEST_F(MarkdownRenderScrollTest, HitTestingUsesScrolledViewportCoordinates) {
   MarkdownLayoutParagraph paragraph(context_.get(),
                                     MakeScrollText("abcdefghij"));
   paragraph.SetScrollX(true);
   Layout(&paragraph);
-  paragraph.SetScrollXOffset(-20);
+  render_.Get(&paragraph)->SetScrollXOffset(-20);
 
-  auto range = paragraph.GetCharRangeByPoint(
-      {5, 5}, MarkdownLayoutNode::CharRangeType::kChar);
+  auto range = render_.Get(&paragraph)
+                   ->GetCharRangeByPoint(
+                       {5, 5}, MarkdownRenderNode::CharRangeType::kChar);
   EXPECT_EQ(range.start_, 9);
   EXPECT_EQ(range.end_, 10);
-  range = paragraph.GetCharRangeByPoint(
-      {-100, 5}, MarkdownLayoutNode::CharRangeType::kChar);
+  range = render_.Get(&paragraph)
+              ->GetCharRangeByPoint({-100, 5},
+                                    MarkdownRenderNode::CharRangeType::kChar);
   EXPECT_EQ(range.start_, 9);
-  range = paragraph.GetCharRangeByPoint(
-      {200, 5}, MarkdownLayoutNode::CharRangeType::kChar);
+  range = render_.Get(&paragraph)
+              ->GetCharRangeByPoint({200, 5},
+                                    MarkdownRenderNode::CharRangeType::kChar);
   EXPECT_EQ(range.start_, 12);
 }
 
-TEST_F(MarkdownLayoutScrollTest, ClipsSelectionAndPreservesRawBoundingRects) {
+TEST_F(MarkdownRenderScrollTest, ClipsSelectionAndPreservesRawBoundingRects) {
   MarkdownLayoutParagraph paragraph(context_.get(),
                                     MakeScrollText("abcdefghij"));
   paragraph.SetScrollX(true);
   Layout(&paragraph);
-  paragraph.SetScrollXOffset(-20);
+  render_.Get(&paragraph)->SetScrollXOffset(-20);
 
   auto rects = Rects(&paragraph, 0, 10);
   ASSERT_EQ(rects.size(), 1u);
   EXPECT_FLOAT_EQ(rects[0].GetLeft(), 10);
   EXPECT_FLOAT_EQ(rects[0].GetRight(), 50);
   EXPECT_TRUE(Rects(&paragraph, 0, 1).empty());
-  rects = Rects(&paragraph, 0, 1, MarkdownLayoutNode::RectType::kCharBounding);
+  rects = Rects(&paragraph, 0, 1, MarkdownRenderNode::RectType::kCharBounding);
   ASSERT_EQ(rects.size(), 1u);
   EXPECT_FLOAT_EQ(rects[0].GetLeft(), -10);
   EXPECT_FLOAT_EQ(rects[0].GetRight(), 0);
-  rects = Rects(&paragraph, 0, 10, MarkdownLayoutNode::RectType::kSelection,
-                MarkdownLayoutNode::RectCoordinate::kRelative);
+  rects = Rects(&paragraph, 0, 10, MarkdownRenderNode::RectType::kSelection,
+                MarkdownRenderNode::RectCoordinate::kRelative);
   ASSERT_EQ(rects.size(), 1u);
   EXPECT_FLOAT_EQ(rects[0].GetLeft(), 20);
   EXPECT_FLOAT_EQ(rects[0].GetRight(), 60);
 
-  paragraph.SetScrollXOffset(-25);
+  render_.Get(&paragraph)->SetScrollXOffset(-25);
   rects = Rects(&paragraph, 2, 3);
   ASSERT_EQ(rects.size(), 1u);
   EXPECT_FLOAT_EQ(rects[0].GetLeft(), 10);
   EXPECT_FLOAT_EQ(rects[0].GetWidth(), 5);
 }
 
-TEST_F(MarkdownLayoutScrollTest, ClipsHeightWithoutEnablingHorizontalScroll) {
+TEST_F(MarkdownRenderScrollTest, ClipsHeightWithoutEnablingHorizontalScroll) {
   MarkdownLayoutParagraph paragraph(context_.get(), MakeScrollText("a"));
   paragraph.SetClipToBounds(true);
 
@@ -240,7 +248,7 @@ TEST_F(MarkdownLayoutScrollTest, ClipsHeightWithoutEnablingHorizontalScroll) {
   EXPECT_FLOAT_EQ(clip["rect"]["bottom"].GetFloat(), 5);
 }
 
-TEST_F(MarkdownLayoutScrollTest, IntersectsNestedViewports) {
+TEST_F(MarkdownRenderScrollTest, IntersectsNestedViewports) {
   MarkdownLayoutNode root(context_.get());
   root.SetClipToBounds(true);
   MarkdownLayoutParagraph paragraph(context_.get(),
@@ -249,9 +257,9 @@ TEST_F(MarkdownLayoutScrollTest, IntersectsNestedViewports) {
   paragraph.SetMargins({15, 0, -15, 0});
   root.AppendChild(&paragraph);
   Layout(&root);
-  paragraph.SetScrollXOffset(-20);
+  render_.Get(&paragraph)->SetScrollXOffset(-20);
 
-  const auto visible = paragraph.GetVisibleRect();
+  const auto visible = render_.Get(&paragraph)->GetVisibleRect();
   EXPECT_FLOAT_EQ(visible.GetLeft(), 25);
   EXPECT_FLOAT_EQ(visible.GetRight(), 50);
   const auto rects = Rects(&root, 0, 10);
@@ -272,7 +280,7 @@ TEST_F(MarkdownLayoutScrollTest, IntersectsNestedViewports) {
   EXPECT_TRUE(found_inner_clip);
 }
 
-TEST_F(MarkdownLayoutScrollTest,
+TEST_F(MarkdownRenderScrollTest,
        ChildRenderingClipsBeforeApplyingScrollOffset) {
   MarkdownLayoutNode root(context_.get());
   MarkdownLayoutParagraph paragraph(context_.get(),
@@ -281,7 +289,7 @@ TEST_F(MarkdownLayoutScrollTest,
   paragraph.SetMargins({5, 0, 0, 0});
   root.AppendChild(&paragraph);
   Layout(&root, 45);
-  paragraph.SetScrollXOffset(-20);
+  render_.Get(&paragraph)->SetScrollXOffset(-20);
 
   Render(&root);
 
@@ -303,7 +311,7 @@ TEST_F(MarkdownLayoutScrollTest,
   EXPECT_TRUE(found_text);
 }
 
-TEST_F(MarkdownLayoutScrollTest, TablesKeepIntrinsicColumnWidths) {
+TEST_F(MarkdownRenderScrollTest, TablesKeepIntrinsicColumnWidths) {
   MarkdownLayoutTable table(context_.get());
   MarkdownLayoutTableRow row(context_.get());
   MarkdownLayoutTableCell first_cell(context_.get());
@@ -323,9 +331,9 @@ TEST_F(MarkdownLayoutScrollTest, TablesKeepIntrinsicColumnWidths) {
   EXPECT_FLOAT_EQ(table.GetContentRect().GetWidth(), 80);
   EXPECT_EQ(first.GetLineCount(), 1);
   EXPECT_EQ(second.GetLineCount(), 1);
-  table.SetScrollXOffset(-40);
-  const auto range = table.GetCharRangeByPoint(
-      {5, 5}, MarkdownLayoutNode::CharRangeType::kChar);
+  render_.Get(&table)->SetScrollXOffset(-40);
+  const auto range = render_.Get(&table)->GetCharRangeByPoint(
+      {5, 5}, MarkdownRenderNode::CharRangeType::kChar);
   EXPECT_EQ(range.start_, 11);
   EXPECT_TRUE(Rects(&table, 0, 4).empty());
   const auto rects = Rects(&table, 4, 8);
@@ -334,7 +342,7 @@ TEST_F(MarkdownLayoutScrollTest, TablesKeepIntrinsicColumnWidths) {
   EXPECT_FLOAT_EQ(rects[0].GetRight(), 50);
 }
 
-TEST_F(MarkdownLayoutScrollTest, CellScrollUsesAssignedColumnAsViewport) {
+TEST_F(MarkdownRenderScrollTest, CellScrollUsesAssignedColumnAsViewport) {
   MarkdownLayoutTable table(context_.get());
   MarkdownLayoutTableRow row(context_.get());
   MarkdownLayoutTableCell first_cell(context_.get());
@@ -355,14 +363,14 @@ TEST_F(MarkdownLayoutScrollTest, CellScrollUsesAssignedColumnAsViewport) {
   EXPECT_FLOAT_EQ(first_cell.GetContentRect().GetWidth(), 100);
   EXPECT_EQ(first.GetLineCount(), 1);
   EXPECT_GT(second.GetLineCount(), 1);
-  first_cell.SetScrollXOffset(-80);
+  render_.Get(&first_cell)->SetScrollXOffset(-80);
   const auto rects = Rects(&table, 8, 10);
   ASSERT_EQ(rects.size(), 1u);
   EXPECT_FLOAT_EQ(rects[0].GetLeft(), 10);
   EXPECT_FLOAT_EQ(rects[0].GetRight(), 30);
 }
 
-TEST_F(MarkdownLayoutScrollTest, InlineDrawablesMoveWithContent) {
+TEST_F(MarkdownRenderScrollTest, InlineDrawablesMoveWithContent) {
   auto text = MakeScrollText("ab");
   auto drawable = std::make_shared<ScrollDrawable>();
   tttext::Style style;
@@ -372,7 +380,7 @@ TEST_F(MarkdownLayoutScrollTest, InlineDrawablesMoveWithContent) {
   MarkdownLayoutParagraph paragraph(context_.get(), std::move(text));
   paragraph.SetScrollX(true);
   Layout(&paragraph, 30);
-  paragraph.SetScrollXOffset(-20);
+  render_.Get(&paragraph)->SetScrollXOffset(-20);
 
   Render(&paragraph);
 
@@ -387,12 +395,12 @@ TEST_F(MarkdownLayoutScrollTest, InlineDrawablesMoveWithContent) {
   }
   EXPECT_TRUE(found_drawable);
   const auto rects =
-      Rects(&paragraph, 2, 3, MarkdownLayoutNode::RectType::kCharBounding);
+      Rects(&paragraph, 2, 3, MarkdownRenderNode::RectType::kCharBounding);
   ASSERT_EQ(rects.size(), 1u);
   EXPECT_FLOAT_EQ(rects[0].GetLeft(), 10);
 }
 
-TEST_F(MarkdownLayoutScrollTest, CustomTruncationDoesNotExpandParentViewport) {
+TEST_F(MarkdownRenderScrollTest, CustomTruncationDoesNotExpandParentViewport) {
   MarkdownLayoutNode root(context_.get());
   auto text = MakeScrollText("abc");
   text->GetParagraphStyle().SetEllipsis(std::make_shared<ScrollDrawable>());
@@ -409,8 +417,8 @@ TEST_F(MarkdownLayoutScrollTest, CustomTruncationDoesNotExpandParentViewport) {
   EXPECT_FLOAT_EQ(result.width, 20);
   EXPECT_FLOAT_EQ(paragraph.GetContentRect().GetWidth(), 40);
   EXPECT_FLOAT_EQ(paragraph.GetLayoutRect().GetWidth(), 20);
-  EXPECT_FLOAT_EQ(paragraph.GetMinScrollXOffset(), -20);
-  paragraph.SetScrollXOffset(-20);
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetMinScrollXOffset(), -20);
+  render_.Get(&paragraph)->SetScrollXOffset(-20);
   Render(&root);
   bool found_truncation = false;
   for (const auto& op : canvas_.GetJson()[0].GetArray()) {
@@ -424,7 +432,7 @@ TEST_F(MarkdownLayoutScrollTest, CustomTruncationDoesNotExpandParentViewport) {
   EXPECT_TRUE(found_truncation);
 }
 
-TEST_F(MarkdownLayoutScrollTest,
+TEST_F(MarkdownRenderScrollTest,
        HiddenAncestorsHaveNoVisibleRectAfterRelayout) {
   MarkdownLayoutNode root(context_.get());
   MarkdownLayoutParagraph first(context_.get(), MakeScrollText("abcd"));
@@ -435,17 +443,17 @@ TEST_F(MarkdownLayoutScrollTest,
   root.AppendChild(&first);
   root.AppendChild(&scroller);
   Layout(&root, 20);
-  ASSERT_FALSE(second.GetVisibleRect().IsEmpty());
+  ASSERT_FALSE(render_.Get(&second)->GetVisibleRect().IsEmpty());
 
   Layout(&root, 20, 200, 1);
 
   EXPECT_FALSE(scroller.HasLayout());
-  EXPECT_TRUE(scroller.GetVisibleRect().IsEmpty());
-  EXPECT_TRUE(second.GetVisibleRect().IsEmpty());
-  EXPECT_FALSE(root.GetVisibleRect().IsEmpty());
+  EXPECT_EQ(render_.Root()->GetChildCount(), 1);
+  EXPECT_EQ(render_.Root()->GetFirstChild()->GetNext(), nullptr);
+  EXPECT_FALSE(render_.Get(&root)->GetVisibleRect().IsEmpty());
 }
 
-TEST_F(MarkdownLayoutScrollTest, IndefiniteWidthDoesNotCreateScrollRange) {
+TEST_F(MarkdownRenderScrollTest, IndefiniteWidthDoesNotCreateScrollRange) {
   MarkdownLayoutParagraph paragraph(context_.get(),
                                     MakeScrollText("abcdefghij"));
   paragraph.SetScrollX(true);
@@ -455,8 +463,8 @@ TEST_F(MarkdownLayoutScrollTest, IndefiniteWidthDoesNotCreateScrollRange) {
 
   EXPECT_FLOAT_EQ(result.width, 100);
   EXPECT_FLOAT_EQ(paragraph.GetViewportRect().GetWidth(), 100);
-  EXPECT_FLOAT_EQ(paragraph.GetMinScrollXOffset(), 0);
-  EXPECT_FALSE(paragraph.SetScrollXOffset(-10));
+  EXPECT_FLOAT_EQ(render_.Get(&paragraph)->GetMinScrollXOffset(), 0);
+  EXPECT_FALSE(render_.Get(&paragraph)->SetScrollXOffset(-10));
 }
 
 }  // namespace

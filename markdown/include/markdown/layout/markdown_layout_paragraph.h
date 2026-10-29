@@ -5,9 +5,7 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_PARAGRAPH_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_PARAGRAPH_H_
 #include <memory>
-#include <string>
 #include <utility>
-#include <vector>
 
 #include "markdown/layout/markdown_layout_node.h"
 #include "markdown/style/markdown_style.h"
@@ -31,29 +29,13 @@ class MarkdownLayoutParagraph : public MarkdownLayoutNode {
   void SetLastLineAlign(MarkdownTextAlign align) { last_line_align_ = align; }
   MarkdownTextAlign GetLastLineAlign() const { return last_line_align_; }
 
- public:
-  Range GetCharRangeByPoint(PointF point, CharRangeType type) override;
-  void GetSelectionRectByCharPos(std::vector<RectF>* result,
-                                 int32_t char_pos_start, int32_t char_pos_end,
-                                 RectType type,
-                                 RectCoordinate coordinate) override;
-  void GetContentByCharPos(std::string* result, int32_t char_pos_start,
-                           int32_t char_pos_end) override;
-  void GetLineEndCharIndices(std::vector<int32_t>* result) override;
-  int32_t FindLineByY(float y) const;
-  static std::pair<int32_t, int32_t> ExpandToSentence(std::string_view content,
-                                                      int32_t index);
-
  protected:
   LayoutResult OnLayout(LayoutParams params) override;
-  void OnRender(RenderParams params) override;
+  MarkdownRenderNode* CreateRenderNode(MarkdownRenderNodeOwner* owner) override;
   bool ForceAddTruncation() override;
   tttext::TextLine* GetMarkerBaseLine() override;
-  void DrawTypewriterCursor(tttext::TextLine* line, uint32_t char_pos,
-                            const RenderParams& params);
-
-  std::unique_ptr<tttext::Paragraph> paragraph_;
-  std::unique_ptr<tttext::LayoutRegion> layout_region_;
+  std::shared_ptr<tttext::Paragraph> paragraph_;
+  std::shared_ptr<tttext::LayoutRegion> layout_region_;
   // Text shaping can also happen when ellipsis is appended after layout.
   tttext::TTTextContext text_context_;
   PointF region_offset_;

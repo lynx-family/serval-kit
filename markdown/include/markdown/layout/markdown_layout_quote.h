@@ -5,6 +5,8 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_QUOTE_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_QUOTE_H_
 
+#include <memory>
+
 #include "markdown/layout/markdown_layout_node.h"
 #include "markdown/style/markdown_style.h"
 
@@ -15,21 +17,8 @@ class MarkdownLayoutQuote : public MarkdownLayoutNode {
   explicit MarkdownLayoutQuote(MarkdownContext* context);
   ~MarkdownLayoutQuote() override;
 
-  void SetQuoteBorderLineStyle(MarkdownQuoteBorderLineStyle style) {
-    line_style_ = style;
-  }
-  const MarkdownQuoteBorderLineStyle& GetQuoteBorderLineStyle() const {
-    return line_style_;
-  }
-
  protected:
-  void OnRender(RenderParams params) override;
-
- private:
-  void DrawQuoteLine(const RenderParams& params) const;
-
- private:
-  MarkdownQuoteBorderLineStyle line_style_{};
+  MarkdownRenderNode* CreateRenderNode(MarkdownRenderNodeOwner* owner) override;
 };
 
 }  // namespace serval::markdown

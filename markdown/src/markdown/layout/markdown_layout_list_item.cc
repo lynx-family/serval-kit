@@ -3,8 +3,10 @@
 // LICENSE file in the root directory of this source tree.
 
 #include "markdown/layout/markdown_layout_list_item.h"
+#include "markdown/render/markdown_render_node_owner.h"
 
 #include <algorithm>
+#include "markdown/render/markdown_render_list_item.h"
 
 namespace serval::markdown {
 
@@ -64,13 +66,8 @@ MarkdownLayoutNode::LayoutResult MarkdownLayoutListItem::OnLayout(
   return layout_result;
 }
 
-void MarkdownLayoutListItem::OnRender(RenderParams params) {
-  DrawBackground(params);
-  DrawBorder(params);
-  if (marker_ != nullptr) {
-    marker_->Draw(params.canvas, marker_offset_.x_, marker_offset_.y_);
-  }
-  DrawChildren(params);
+MarkdownRenderNode* MarkdownLayoutListItem::CreateRenderNode(
+    MarkdownRenderNodeOwner* owner) {
+  return owner->CreateNode<MarkdownRenderListItem>(marker_, marker_offset_);
 }
-
 }  // namespace serval::markdown
