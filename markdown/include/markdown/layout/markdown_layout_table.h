@@ -53,6 +53,11 @@ class MarkdownLayoutTableRow : public MarkdownLayoutNode {
 
  protected:
   LayoutResult OnLayout(LayoutParams params) override;
+  void CollectLineEndCharIndices(std::vector<int32_t>* result,
+                                 int32_t char_offset) const override;
+  TypewriterInfo OnCalculateTypewriterInfo(
+      int32_t max_char_count,
+      const TypewriterCursorMetrics* cursor) const override;
   MarkdownRenderNode* CreateRenderNode(MarkdownRenderNodeOwner* owner) override;
 };
 
@@ -75,6 +80,9 @@ class MarkdownLayoutTable : public MarkdownLayoutNode {
 
  protected:
   LayoutResult OnLayout(LayoutParams params) override;
+  TypewriterInfo OnCalculateTypewriterInfo(
+      int32_t max_char_count,
+      const TypewriterCursorMetrics* cursor) const override;
   MarkdownRenderNode* CreateRenderNode(MarkdownRenderNodeOwner* owner) override;
   bool ForceAddTruncation() override;
   void ComputeColumnWidths(std::vector<float>& widths, float max_width) const;

@@ -4,6 +4,8 @@
 
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_NODE_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_NODE_H_
+#include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,14 +23,21 @@ class MarkdownRenderNode : protected MarkdownNode {
  public:
   struct RenderParams {
     tttext::ICanvasHelper* canvas;
-    int32_t max_char_count;
-    MarkdownDrawable* cursor;
-    bool cursor_after_char{false};
+    // Content uses [0, max_char_count); decorations include max_char_count.
+    int32_t max_char_count{std::numeric_limits<int32_t>::max()};
+    MarkdownDrawable* cursor{nullptr};
+    // Layout-computed bounds local to the cursor's paragraph. Empty hides it.
+    RectF cursor_bounds{};
     MarkdownCanvasExtend* canvas_extend{nullptr};
   };
-  struct TypewriterInfo {
-    float max_height{0};
-    PointF cursor_position{};
+  struct ScrollViewport {
+    // Sum of scroll offsets on the target element and all its ancestors.
+    PointF scroll_offset{};
+    // Absolute origin for coordinates local to the target element's content.
+    PointF content_origin{};
+    // Absolute intersection of clipping viewports, including ancestors above
+    // the queried subtree. nullopt means no clipping; an empty rect hides it.
+    std::optional<RectF> viewport;
   };
   enum class RectType { kSelection, kLineBounding, kCharBounding };
   enum class RectCoordinate { kAbsolute, kRelative };
@@ -68,6 +77,8 @@ class MarkdownRenderNode : protected MarkdownNode {
   float GetMinScrollXOffset() const;
   bool SetScrollXOffset(float offset);
   bool ClipToBounds() const { return scroll_x_ || clip_to_bounds_; }
+  // char_pos is an absolute character index in this subtree.
+  ScrollViewport GetScrollViewportByCharPos(int32_t char_pos) const;
   const Borders& GetBorders() const { return borders_; }
   void SetBorders(Borders borders) { borders_ = borders; }
   const Background& GetBackground() const { return background_; }
@@ -82,15 +93,20 @@ class MarkdownRenderNode : protected MarkdownNode {
                                          RectCoordinate coordinate);
   virtual void GetContentByCharPos(std::string* result, int32_t char_pos_start,
                                    int32_t char_pos_end);
-  virtual void GetLineEndCharIndices(std::vector<int32_t>* result);
 
  protected:
-  virtual void OnRender(RenderParams params);
-  void DrawBackground(const RenderParams& params) const;
-  void DrawBorder(const RenderParams& params) const;
-  void DrawChildren(RenderParams params) const;
+  // Content traversal never receives a cursor resource or cursor geometry.
+  struct DrawParams {
+    tttext::ICanvasHelper* canvas;
+    int32_t max_char_count;
+    MarkdownCanvasExtend* canvas_extend{nullptr};
+  };
+  virtual void OnRender(DrawParams params);
+  void DrawBackground(const DrawParams& params) const;
+  void DrawBorder(const DrawParams& params) const;
+  void DrawChildren(DrawParams params) const;
   float GetBorderRadius() const;
-  void RenderContent(RenderParams params);
+  void RenderContent(DrawParams params);
   PointF ToContentPoint(PointF point) const;
   RectF ClipRectToViewports(RectF rect) const;
 
@@ -118,6 +134,7 @@ class MarkdownRenderNode : protected MarkdownNode {
   // Only the one-way construction step copies geometry from layout to render.
   friend class MarkdownLayoutNode;
   void OffsetPosition(PointF offset);
+  void DrawCursor(const RenderParams& params) const;
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_NODE_H_

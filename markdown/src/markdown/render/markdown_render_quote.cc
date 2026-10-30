@@ -8,12 +8,12 @@
 #include <cmath>
 
 namespace serval::markdown {
-void MarkdownRenderQuote::OnRender(RenderParams params) {
+void MarkdownRenderQuote::OnRender(DrawParams params) {
   DrawBackground(params);
   DrawQuoteLine(params);
   DrawChildren(params);
 }
-void MarkdownRenderQuote::DrawQuoteLine(const RenderParams& params) const {
+void MarkdownRenderQuote::DrawQuoteLine(const DrawParams& params) const {
   if (params.canvas == nullptr) {
     return;
   }

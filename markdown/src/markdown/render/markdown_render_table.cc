@@ -6,6 +6,7 @@
 #include "markdown/draw/markdown_canvas.h"
 #include "markdown/draw/markdown_path.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -22,24 +23,29 @@ void MarkdownRenderTableCell::GetContentByCharPos(std::string* result,
     }
   }
 }
-void MarkdownRenderTableRow::GetLineEndCharIndices(
-    std::vector<int32_t>* result) {
-  result->emplace_back(absolute_char_pos_ + geometry_.char_count);
-}
 void MarkdownRenderTableRow::GetContentByCharPos(std::string* result,
                                                  int32_t char_pos_start,
                                                  int32_t char_pos_end) {
   MarkdownRenderNode::GetContentByCharPos(result, char_pos_start, char_pos_end);
   result->push_back('\n');
 }
-void MarkdownRenderTable::OnRender(RenderParams params) {
+void MarkdownRenderTable::OnRender(DrawParams params) {
   if (params.canvas == nullptr || GetChildCount() <= 0) {
     return;
   }
   params.canvas->Save();
   auto* extend_canvas = params.canvas_extend;
   const float radius = borders_.left_.radius_top_;
-  float height = ComputeRenderBottom(params);
+  const auto row = std::lower_bound(
+      render_children_.begin(), render_children_.end(), params.max_char_count,
+      [this](const MarkdownRenderNode* node, int32_t count) {
+        return node->GetAbsoluteCharPos() - absolute_char_pos_ +
+                   node->GetCharCount() <=
+               count;
+      });
+  const float height = row != render_children_.end()
+                           ? (*row)->GetRect().GetBottom() + inner_bottom_
+                           : geometry_.height;
   if (extend_canvas != nullptr && radius > 0) {
     MarkdownPath path;
     path.AddRoundRect({.rect_ = RectF::MakeLTWH(0, 0, geometry_.width, height),
@@ -55,21 +61,7 @@ void MarkdownRenderTable::OnRender(RenderParams params) {
   DrawChildren(params);
   params.canvas->Restore();
 }
-float MarkdownRenderTable::ComputeRenderBottom(
-    const RenderParams& params) const {
-  int32_t char_count = params.max_char_count +
-                       (params.cursor != nullptr && !params.cursor_after_char);
-  float inner_bottom = inner_bottom_;
-  for (auto* render_child : render_children_) {
-    const auto* row = static_cast<MarkdownRenderTableRow*>(render_child);
-    if (char_count <= row->GetCharCount()) {
-      return row->GetRect().GetBottom() + inner_bottom;
-    }
-    char_count -= row->GetCharCount();
-  }
-  return geometry_.height;
-}
-void MarkdownRenderTable::DrawTableBackground(const RenderParams& params,
+void MarkdownRenderTable::DrawTableBackground(const DrawParams& params,
                                               float height) const {
   if (table_background_ == MarkdownTableBackground::kNone ||
       params.canvas == nullptr || GetChildCount() <= 0) {
@@ -112,7 +104,7 @@ void MarkdownRenderTable::DrawTableBackground(const RenderParams& params,
     offset = offset == 1 ? 0 : 1;
   }
 }
-void MarkdownRenderTable::DrawTableBorder(const RenderParams& params,
+void MarkdownRenderTable::DrawTableBorder(const DrawParams& params,
                                           float height) const {
   if (table_border_ == MarkdownTableBorder::kNone || params.canvas == nullptr ||
       GetChildCount() <= 0) {

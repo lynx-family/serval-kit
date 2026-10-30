@@ -8,11 +8,25 @@
 #include "markdown/utils/markdown_float_comparison.h"
 
 #include <algorithm>
+#include <cassert>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace serval::markdown {
+namespace {
+RectF IntersectRects(const RectF& rect, const RectF& other) {
+  const float left = std::max(rect.GetLeft(), other.GetLeft());
+  const float top = std::max(rect.GetTop(), other.GetTop());
+  const float right = std::min(rect.GetRight(), other.GetRight());
+  const float bottom = std::min(rect.GetBottom(), other.GetBottom());
+  if (right <= left || bottom <= top) {
+    return RectF::MakeEmpty();
+  }
+  return RectF::MakeLTRB(left, top, right, bottom);
+}
+}  // namespace
+
 MarkdownRenderNode::MarkdownRenderNode() = default;
 MarkdownRenderNode::~MarkdownRenderNode() = default;
 void MarkdownRenderNode::AppendChild(MarkdownRenderNode* child) {
@@ -68,15 +82,72 @@ int32_t MarkdownRenderNode::GetChildCount() const {
   return MarkdownNode::GetChildCount();
 }
 void MarkdownRenderNode::Render(RenderParams params) {
-  if (params.max_char_count < 0 ||
-      (params.max_char_count == 0 && params.cursor == nullptr)) {
+  const bool has_cursor =
+      params.cursor != nullptr && !params.cursor_bounds.IsEmpty();
+  if (params.cursor != nullptr && (!has_cursor || params.max_char_count < 0)) {
+    params.cursor->SetBounds(RectF::MakeEmpty());
+  }
+  if (params.max_char_count < 0) {
     return;
   }
-  if (params.cursor != nullptr) {
+  if (has_cursor) {
     params.max_char_count = std::min(params.max_char_count, GetCharCount());
-    params.cursor_after_char = params.max_char_count == GetCharCount();
   }
-  RenderContent(params);
+  RenderContent({.canvas = params.canvas,
+                 .max_char_count = params.max_char_count,
+                 .canvas_extend = params.canvas_extend});
+  if (has_cursor) {
+    DrawCursor(params);
+  }
+}
+void MarkdownRenderNode::DrawCursor(const RenderParams& params) const {
+  const int32_t char_pos =
+      absolute_char_pos_ + std::min(params.max_char_count, GetCharCount() - 1);
+  const auto info = GetScrollViewportByCharPos(char_pos);
+  auto bounds = params.cursor_bounds;
+  bounds.Offset(info.content_origin.x_, info.content_origin.y_);
+  if (info.viewport && IntersectRects(bounds, *info.viewport).IsEmpty()) {
+    params.cursor->SetBounds(RectF::MakeEmpty());
+    return;
+  }
+  params.cursor->SetBounds(bounds);
+  params.canvas->Save();
+  if (info.viewport) {
+    auto viewport = *info.viewport;
+    viewport.Offset(-absolute_position_.x_, -absolute_position_.y_);
+    params.canvas->ClipRect(viewport.GetLeft(), viewport.GetTop(),
+                            viewport.GetRight(), viewport.GetBottom(), true);
+  }
+  params.cursor->Draw(params.canvas, bounds.GetLeft() - absolute_position_.x_,
+                      bounds.GetTop() - absolute_position_.y_);
+  params.canvas->Restore();
+}
+MarkdownRenderNode::ScrollViewport
+MarkdownRenderNode::GetScrollViewportByCharPos(int32_t char_pos) const {
+  const auto* target = this;
+  while (!target->render_children_.empty()) {
+    const auto child = std::lower_bound(
+        target->render_children_.begin(), target->render_children_.end(),
+        char_pos, [](const MarkdownRenderNode* node, int32_t position) {
+          return node->absolute_char_pos_ + node->GetCharCount() <= position;
+        });
+    assert(child != target->render_children_.end());
+    target = *child;
+  }
+  ScrollViewport result;
+  result.content_origin =
+      target->absolute_position_ + PointF{target->scroll_x_offset_, 0};
+  for (auto* node = target; node != nullptr; node = node->GetParent()) {
+    result.scroll_offset.x_ += node->scroll_x_offset_;
+    if (node->ClipToBounds()) {
+      auto viewport = node->GetViewportRect();
+      viewport.Offset(node->absolute_position_.x_, node->absolute_position_.y_);
+      result.viewport = result.viewport
+                            ? IntersectRects(*result.viewport, viewport)
+                            : viewport;
+    }
+  }
+  return result;
 }
 float MarkdownRenderNode::GetMinScrollXOffset() const {
   return scroll_x_
@@ -110,14 +181,10 @@ RectF MarkdownRenderNode::ClipRectToViewports(RectF rect) const {
     }
     auto viewport = node->GetViewportRect();
     viewport.Offset(node->absolute_position_.x_, node->absolute_position_.y_);
-    const float left = std::max(rect.GetLeft(), viewport.GetLeft());
-    const float top = std::max(rect.GetTop(), viewport.GetTop());
-    const float right = std::min(rect.GetRight(), viewport.GetRight());
-    const float bottom = std::min(rect.GetBottom(), viewport.GetBottom());
-    if (right <= left || bottom <= top) {
-      return RectF::MakeEmpty();
+    rect = IntersectRects(rect, viewport);
+    if (rect.IsEmpty()) {
+      return rect;
     }
-    rect = RectF::MakeLTRB(left, top, right, bottom);
   }
   return rect;
 }
@@ -133,7 +200,7 @@ PointF MarkdownRenderNode::ToContentPoint(PointF point) const {
   point.x_ -= scroll_x_offset_;
   return point;
 }
-void MarkdownRenderNode::RenderContent(RenderParams params) {
+void MarkdownRenderNode::RenderContent(DrawParams params) {
   if (!ClipToBounds()) {
     OnRender(params);
     return;
@@ -222,21 +289,15 @@ void MarkdownRenderNode::GetContentByCharPos(std::string* result,
     render_child->GetContentByCharPos(result, char_pos_start, char_pos_end);
   }
 }
-void MarkdownRenderNode::GetLineEndCharIndices(std::vector<int32_t>* result) {
-  for (auto* render_child : render_children_) {
-    render_child->GetLineEndCharIndices(result);
-  }
-}
-void MarkdownRenderNode::OnRender(RenderParams params) {
+void MarkdownRenderNode::OnRender(DrawParams params) {
   DrawBackground(params);
   DrawBorder(params);
   DrawChildren(params);
 }
-void MarkdownRenderNode::DrawChildren(RenderParams params) const {
-  const bool cursor_at_next_char =
-      params.cursor != nullptr && !params.cursor_after_char;
+void MarkdownRenderNode::DrawChildren(DrawParams params) const {
   for (auto* render_child : render_children_) {
-    if (params.max_char_count + cursor_at_next_char <= 0) {
+    // Zero budget still reveals this child's background and border.
+    if (params.max_char_count < 0) {
       break;
     }
     params.canvas->Save();
@@ -247,7 +308,7 @@ void MarkdownRenderNode::DrawChildren(RenderParams params) const {
     params.max_char_count -= render_child->GetCharCount();
   }
 }
-void MarkdownRenderNode::DrawBackground(const RenderParams& params) const {
+void MarkdownRenderNode::DrawBackground(const DrawParams& params) const {
   auto radius = GetBorderRadius();
   auto painter = params.canvas->CreatePainter();
   if (background_.background_drawable_ == nullptr) {
@@ -273,7 +334,7 @@ void MarkdownRenderNode::DrawBackground(const RenderParams& params) const {
     }
   }
 }
-void MarkdownRenderNode::DrawBorder(const RenderParams& params) const {
+void MarkdownRenderNode::DrawBorder(const DrawParams& params) const {
   float radius = GetBorderRadius();
   auto painter = params.canvas->CreatePainter();
   if (radius > 0) {

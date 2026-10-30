@@ -24,6 +24,108 @@ MarkdownLayoutParagraph::MarkdownLayoutParagraph(
 
 MarkdownLayoutParagraph::~MarkdownLayoutParagraph() = default;
 
+void MarkdownLayoutParagraph::CollectLineEndCharIndices(
+    std::vector<int32_t>* result, int32_t char_offset) const {
+  if (layout_region_ == nullptr) {
+    return;
+  }
+  for (uint32_t index = 0; index < layout_region_->GetLineCount(); index++) {
+    result->push_back(char_offset +
+                      layout_region_->GetLine(index)->GetEndCharPos());
+  }
+}
+
+MarkdownLayoutNode::TypewriterInfo
+MarkdownLayoutParagraph::OnCalculateTypewriterInfo(
+    int32_t char_pos, const TypewriterCursorMetrics* cursor) const {
+  TypewriterInfo result;
+  const int32_t max_char_count =
+      std::clamp(char_pos - absolute_char_pos_, 0, GetCharCount());
+  if (layout_region_ == nullptr) {
+    return result;
+  }
+  const bool after_last_char = max_char_count == GetCharCount();
+  const tttext::TextLine* cursor_line = nullptr;
+  if (after_last_char) {
+    result.max_height = GetViewportRect().GetHeight();
+    if (cursor != nullptr) {
+      cursor_line = layout_region_->GetLine(layout_region_->GetLineCount() - 1);
+    }
+  } else {
+    for (uint32_t index = 0; index < layout_region_->GetLineCount(); index++) {
+      const auto* line = layout_region_->GetLine(index);
+      if (max_char_count > static_cast<int32_t>(line->GetStartCharPos())) {
+        result.max_height = region_offset_.y_ + line->GetLineBottom();
+      }
+      if (max_char_count >= static_cast<int32_t>(line->GetStartCharPos()) &&
+          max_char_count < static_cast<int32_t>(line->GetEndCharPos())) {
+        cursor_line = line;
+        break;
+      }
+    }
+  }
+  if (cursor != nullptr) {
+    assert(cursor_line != nullptr);
+    float bounds[4];
+    if (after_last_char) {
+      const bool rtl = paragraph_->GetResolvedWriteDirection() ==
+                       tttext::WriteDirection::kRTL;
+      bounds[0] = rtl ? cursor_line->GetLineLeft() - cursor->size.width_
+                      : cursor_line->GetLineRight();
+      bounds[1] = cursor_line->GetLineTop();
+      bounds[2] = 0;
+      bounds[3] = cursor_line->GetLineHeight();
+    } else {
+      cursor_line->GetCharBoundingRect(bounds, max_char_count);
+    }
+    PointF position{bounds[0],
+                    cursor_line->GetLineBaseLine() - cursor->size.baseline_};
+    switch (cursor->vertical_align) {
+      case MarkdownVerticalAlign::kTop:
+        position.y_ = bounds[1];
+        break;
+      case MarkdownVerticalAlign::kTextTop:
+        position.y_ = after_last_char ? cursor_line->GetLineBaseLine() -
+                                            cursor_line->GetMaxAscent()
+                                      : bounds[1];
+        break;
+      case MarkdownVerticalAlign::kCenter:
+        position.y_ = bounds[1] + (bounds[3] - cursor->size.height_) / 2;
+        break;
+      case MarkdownVerticalAlign::kBottom:
+        position.y_ = bounds[1] + bounds[3] - cursor->size.height_;
+        break;
+      case MarkdownVerticalAlign::kTextBottom:
+        position.y_ = after_last_char
+                          ? cursor_line->GetLineBaseLine() +
+                                cursor_line->GetMaxDescent() -
+                                cursor->size.height_
+                          : bounds[1] + bounds[3] - cursor->size.height_;
+        break;
+      case MarkdownVerticalAlign::kLength:
+        position.y_ -= cursor->vertical_align_length;
+        break;
+      case MarkdownVerticalAlign::kBaseline:
+        break;
+    }
+    position += region_offset_;
+    result.has_cursor = true;
+    result.cursor_position = absolute_position_ + position;
+    result.cursor_bounds = RectF::MakeLTWH(
+        position.x_, position.y_, cursor->size.width_, cursor->size.height_);
+    if (!after_last_char) {
+      result.max_height = std::max(
+          result.max_height, region_offset_.y_ + cursor_line->GetLineBottom());
+    }
+  }
+  if (result.has_cursor) {
+    result.max_height =
+        std::max(result.max_height, result.cursor_bounds.GetBottom());
+  }
+  result.max_height += absolute_position_.y_;
+  return result;
+}
+
 MarkdownLayoutNode::LayoutResult MarkdownLayoutParagraph::OnLayout(
     LayoutParams params) {
   layout_region_ = nullptr;

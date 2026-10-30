@@ -70,6 +70,20 @@ MarkdownLayoutTableRow::MarkdownLayoutTableRow(MarkdownContext* context)
 
 MarkdownLayoutTableRow::~MarkdownLayoutTableRow() = default;
 
+void MarkdownLayoutTableRow::CollectLineEndCharIndices(
+    std::vector<int32_t>* result, int32_t char_offset) const {
+  result->push_back(char_offset + GetCharCount());
+}
+
+MarkdownLayoutNode::TypewriterInfo
+MarkdownLayoutTableRow::OnCalculateTypewriterInfo(
+    int32_t char_pos, const TypewriterCursorMetrics* cursor) const {
+  auto result = MarkdownLayoutNode::OnCalculateTypewriterInfo(char_pos, cursor);
+  result.max_height = std::max(
+      result.max_height, absolute_position_.y_ + GetViewportRect().GetHeight());
+  return result;
+}
+
 void MarkdownLayoutTableRow::ClearColumnDefiniteWidth() const {
   for (auto child = first_child_; child != nullptr; child = child->GetNext()) {
     reinterpret_cast<MarkdownLayoutTableCell*>(child)->ClearDefiniteWidth();
@@ -144,6 +158,18 @@ MarkdownLayoutTable::MarkdownLayoutTable(MarkdownContext* context)
     : MarkdownLayoutNode(context) {}
 
 MarkdownLayoutTable::~MarkdownLayoutTable() = default;
+
+MarkdownLayoutNode::TypewriterInfo
+MarkdownLayoutTable::OnCalculateTypewriterInfo(
+    int32_t char_pos, const TypewriterCursorMetrics* cursor) const {
+  auto result = MarkdownLayoutNode::OnCalculateTypewriterInfo(char_pos, cursor);
+  const auto& row = GetTypewriterChild(char_pos, cursor != nullptr);
+  result.max_height = std::max(result.max_height,
+                               row.GetAbsolutePosition().y_ +
+                                   row.GetViewportRect().GetHeight() +
+                                   paddings_.bottom_ + borders_.bottom_.width_);
+  return result;
+}
 
 void MarkdownLayoutTable::ComputeColumnWidths(std::vector<float>& column_widths,
                                               float max_width) const {

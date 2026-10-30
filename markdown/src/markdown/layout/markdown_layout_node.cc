@@ -6,6 +6,7 @@
 #include "markdown/style/markdown_style.h"
 
 #include <algorithm>
+#include <cassert>
 #include <limits>
 #include "markdown/render/markdown_render_node.h"
 #include "markdown/render/markdown_render_node_owner.h"
@@ -81,6 +82,60 @@ int32_t MarkdownLayoutNode::GetCharCount() const {
 }
 int32_t MarkdownLayoutNode::GetLineCount() const {
   return layout_result_.line_count;
+}
+
+void MarkdownLayoutNode::GetLineEndCharIndices(
+    std::vector<int32_t>* result) const {
+  CollectLineEndCharIndices(result, absolute_char_pos_);
+}
+
+void MarkdownLayoutNode::CollectLineEndCharIndices(std::vector<int32_t>* result,
+                                                   int32_t char_offset) const {
+  for (auto* child : layout_children_) {
+    child->CollectLineEndCharIndices(result, char_offset);
+    char_offset += child->GetCharCount();
+  }
+}
+
+MarkdownLayoutNode::TypewriterInfo MarkdownLayoutNode::CalculateTypewriterInfo(
+    int32_t max_char_count, const TypewriterCursorMetrics* cursor) const {
+  max_char_count = std::clamp(max_char_count, 0, GetCharCount());
+  if (GetCharCount() == 0 || (max_char_count == 0 && cursor == nullptr)) {
+    return {};
+  }
+  auto result =
+      OnCalculateTypewriterInfo(absolute_char_pos_ + max_char_count, cursor);
+  result.max_height -= absolute_position_.y_;
+  if (result.has_cursor) {
+    result.cursor_position -= absolute_position_;
+  }
+  return result;
+}
+
+const MarkdownLayoutNode& MarkdownLayoutNode::GetTypewriterChild(
+    int32_t char_pos, bool has_cursor) const {
+  const int32_t index =
+      std::min(char_pos - !has_cursor, absolute_char_pos_ + GetCharCount() - 1);
+  const auto child = std::lower_bound(
+      layout_children_.begin(), layout_children_.end(), index,
+      [](const MarkdownLayoutNode* node, int32_t position) {
+        return node->absolute_char_pos_ + node->GetCharCount() <= position;
+      });
+  assert(child != layout_children_.end());
+  return **child;
+}
+
+MarkdownLayoutNode::TypewriterInfo
+MarkdownLayoutNode::OnCalculateTypewriterInfo(
+    int32_t char_pos, const TypewriterCursorMetrics* cursor) const {
+  const auto& child = GetTypewriterChild(char_pos, cursor != nullptr);
+  auto result = child.OnCalculateTypewriterInfo(char_pos, cursor);
+  if (char_pos >= absolute_char_pos_ + GetCharCount()) {
+    result.max_height =
+        std::max(result.max_height,
+                 absolute_position_.y_ + GetViewportRect().GetHeight());
+  }
+  return result;
 }
 
 void MarkdownLayoutNode::CleanChildrenLayoutResult() {

@@ -62,9 +62,7 @@ class MarkdownLayoutTruncationTest : public ::testing::Test {
 
   std::string Render(MarkdownLayoutNode* node) {
     canvas_.StartPaint();
-    render_.Get(node)->Render({.canvas = &canvas_,
-                               .max_char_count = node->GetCharCount(),
-                               .cursor = nullptr});
+    render_.Get(node)->Render({.canvas = &canvas_, .cursor = nullptr});
     canvas_.EndPaint();
     std::string text;
     for (const auto& batch : canvas_.GetJson().GetArray()) {

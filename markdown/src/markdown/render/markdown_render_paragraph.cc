@@ -3,7 +3,6 @@
 // LICENSE file in the root directory of this source tree.
 
 #include "markdown/render/markdown_render_paragraph.h"
-#include "markdown/element/markdown_drawable.h"
 #include "markdown/utils/markdown_string_utils.h"
 
 #include <algorithm>
@@ -20,7 +19,7 @@ MarkdownRenderParagraph::MarkdownRenderParagraph(
       region_(std::move(region)),
       region_offset_(region_offset) {}
 MarkdownRenderParagraph::~MarkdownRenderParagraph() = default;
-void MarkdownRenderParagraph::OnRender(RenderParams params) {
+void MarkdownRenderParagraph::OnRender(DrawParams params) {
   DrawBackground(params);
   DrawBorder(params);
   if (region_ == nullptr) {
@@ -29,65 +28,20 @@ void MarkdownRenderParagraph::OnRender(RenderParams params) {
   params.canvas->Save();
   params.canvas->Translate(region_offset_.x_, region_offset_.y_);
   tttext::LayoutDrawer drawer(params.canvas);
-  const auto cursor_pos = params.max_char_count - params.cursor_after_char;
+  const int32_t max_char_count = params.max_char_count;
   for (uint32_t index = 0; index < region_->GetLineCount(); index++) {
     auto* line = region_->GetLine(index);
-    const auto char_count = std::min(
-        params.max_char_count - static_cast<int32_t>(line->GetStartCharPos()),
-        static_cast<int32_t>(line->GetCharCount()));
+    const auto char_count =
+        std::min(max_char_count - static_cast<int32_t>(line->GetStartCharPos()),
+                 static_cast<int32_t>(line->GetCharCount()));
     if (char_count > 0) {
       drawer.DrawTextLine(line, 0, char_count);
     }
-    if (params.cursor != nullptr &&
-        cursor_pos >= static_cast<int32_t>(line->GetStartCharPos()) &&
-        cursor_pos < static_cast<int32_t>(line->GetEndCharPos())) {
-      DrawTypewriterCursor(line, cursor_pos, params);
-      break;
-    }
-    if (params.cursor == nullptr &&
-        params.max_char_count <= static_cast<int32_t>(line->GetEndCharPos())) {
+    if (max_char_count <= static_cast<int32_t>(line->GetEndCharPos())) {
       break;
     }
   }
   params.canvas->Restore();
-}
-void MarkdownRenderParagraph::DrawTypewriterCursor(tttext::TextLine* line,
-                                                   uint32_t char_pos,
-                                                   const RenderParams& params) {
-  auto* cursor = params.cursor;
-  cursor->Layout();
-  float rect[4];
-  line->GetCharBoundingRect(rect, char_pos);
-  PointF position{rect[0], line->GetLineBaseLine() + cursor->GetAscent()};
-  if (params.cursor_after_char) {
-    position.x_ += rect[2];
-  }
-  const float cursor_height = cursor->GetDescent() - cursor->GetAscent();
-  switch (cursor->GetVerticalAlign()) {
-    case MarkdownVerticalAlign::kTop:
-      position.y_ = line->GetLineTop();
-      break;
-    case MarkdownVerticalAlign::kCenter:
-      position.y_ =
-          (line->GetLineTop() + line->GetLineBottom() - cursor_height) / 2;
-      break;
-    case MarkdownVerticalAlign::kBottom:
-      position.y_ = line->GetLineBottom() - cursor_height;
-      break;
-    case MarkdownVerticalAlign::kTextTop:
-      position.y_ = line->GetLineBaseLine() - line->GetMaxAscent();
-      break;
-    case MarkdownVerticalAlign::kTextBottom:
-      position.y_ =
-          line->GetLineBaseLine() + line->GetMaxDescent() - cursor_height;
-      break;
-    case MarkdownVerticalAlign::kLength:
-      position.y_ -= cursor->GetVerticalAlignLength();
-      break;
-    case MarkdownVerticalAlign::kBaseline:
-      break;
-  }
-  cursor->Draw(params.canvas, position.x_, position.y_);
 }
 int32_t MarkdownRenderParagraph::FindLineByY(float y) const {
   for (int index = 0; index < region_->GetLineCount(); index++) {
@@ -281,17 +235,6 @@ void MarkdownRenderParagraph::GetContentByCharPos(std::string* result,
   result->append(paragraph->GetContentString(char_pos_start, char_count));
   if (char_pos_end >= static_cast<int32_t>(paragraph->GetCharCount())) {
     result->append("\n");
-  }
-}
-void MarkdownRenderParagraph::GetLineEndCharIndices(
-    std::vector<int32_t>* result) {
-  if (region_ == nullptr || region_->IsEmpty() || result == nullptr) {
-    return;
-  }
-  for (uint32_t index = 0; index < region_->GetLineCount(); index++) {
-    auto* line = region_->GetLine(index);
-    result->emplace_back(absolute_char_pos_ +
-                         static_cast<int32_t>(line->GetEndCharPos()));
   }
 }
 

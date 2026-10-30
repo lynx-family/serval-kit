@@ -17,10 +17,10 @@ class MarkdownRenderQuote : public MarkdownRenderNode {
   }
 
  protected:
-  void OnRender(RenderParams params) override;
+  void OnRender(DrawParams params) override;
 
  private:
-  void DrawQuoteLine(const RenderParams& params) const;
+  void DrawQuoteLine(const DrawParams& params) const;
   MarkdownQuoteBorderLineStyle line_style_{};
 };
 }  // namespace serval::markdown

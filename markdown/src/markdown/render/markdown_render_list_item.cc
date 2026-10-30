@@ -13,7 +13,7 @@ MarkdownRenderListItem::MarkdownRenderListItem(
     std::shared_ptr<MarkdownDrawable> marker, PointF offset)
     : marker_(std::move(marker)), marker_offset_(offset) {}
 MarkdownRenderListItem::~MarkdownRenderListItem() = default;
-void MarkdownRenderListItem::OnRender(RenderParams params) {
+void MarkdownRenderListItem::OnRender(DrawParams params) {
   DrawBackground(params);
   DrawBorder(params);
   if (marker_ != nullptr) {

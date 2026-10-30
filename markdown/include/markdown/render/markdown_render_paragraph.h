@@ -27,16 +27,13 @@ class MarkdownRenderParagraph : public MarkdownRenderNode {
                                  RectCoordinate coordinate) override;
   void GetContentByCharPos(std::string* result, int32_t char_pos_start,
                            int32_t char_pos_end) override;
-  void GetLineEndCharIndices(std::vector<int32_t>* result) override;
 
   int32_t FindLineByY(float y) const;
   static std::pair<int32_t, int32_t> ExpandToSentence(std::string_view content,
                                                       int32_t index);
 
  protected:
-  void OnRender(RenderParams params) override;
-  void DrawTypewriterCursor(tttext::TextLine* line, uint32_t char_pos,
-                            const RenderParams& params);
+  void OnRender(DrawParams params) override;
 
  private:
   // Completed paragraph/region results are shared and read-only while rendered.

@@ -62,9 +62,7 @@ class MarkdownRenderScrollTest : public ::testing::Test {
 
   void Render(MarkdownLayoutNode* node) {
     canvas_.StartPaint();
-    render_.Get(node)->Render({.canvas = &canvas_,
-                               .max_char_count = node->GetCharCount(),
-                               .cursor = nullptr});
+    render_.Get(node)->Render({.canvas = &canvas_, .cursor = nullptr});
     canvas_.EndPaint();
   }
 
@@ -278,6 +276,68 @@ TEST_F(MarkdownRenderScrollTest, IntersectsNestedViewports) {
     }
   }
   EXPECT_TRUE(found_inner_clip);
+}
+
+TEST_F(MarkdownRenderScrollTest, QueriesScrollViewportByAbsoluteCharIndex) {
+  MarkdownLayoutNode root(context_.get());
+  MarkdownLayoutParagraph prefix(context_.get(), MakeScrollText("abc"));
+  MarkdownLayoutParagraph paragraph(context_.get(),
+                                    MakeScrollText("abcdefghij"));
+  paragraph.SetScrollX(true);
+  root.AppendChild(&prefix);
+  root.AppendChild(&paragraph);
+  Layout(&root);
+  render_.Root()->SetPosition({100, 200});
+  render_.Get(&prefix)->SetPosition({2, 1});
+  render_.Get(&paragraph)->SetBounds(RectF::MakeLTWH(8, 16, 30, 8));
+  ASSERT_TRUE(render_.Get(&paragraph)->SetScrollXOffset(-20));
+
+  const auto unscrolled = render_.Root()->GetScrollViewportByCharPos(9);
+  EXPECT_EQ(unscrolled.scroll_offset, (PointF{0, 0}));
+  EXPECT_EQ(unscrolled.content_origin, (PointF{102, 201}));
+  EXPECT_FALSE(unscrolled.viewport.has_value());
+
+  for (const int32_t index : {10, 19}) {
+    const auto info = render_.Root()->GetScrollViewportByCharPos(index);
+    EXPECT_EQ(info.scroll_offset, (PointF{-20, 0}));
+    EXPECT_EQ(info.content_origin, (PointF{88, 216}));
+    ASSERT_TRUE(info.viewport.has_value());
+    EXPECT_EQ(*info.viewport, RectF::MakeLTWH(108, 216, 30, 8));
+  }
+}
+
+TEST_F(MarkdownRenderScrollTest, QueriesNestedScrollViewportFromSubtree) {
+  MarkdownLayoutNode root(context_.get());
+  MarkdownLayoutNode scroller(context_.get());
+  MarkdownLayoutParagraph paragraph(context_.get(),
+                                    MakeScrollText("abcdefghij"));
+  root.SetScrollX(true);
+  scroller.SetScrollX(true);
+  paragraph.SetScrollX(true);
+  scroller.AppendChild(&paragraph);
+  root.AppendChild(&scroller);
+  Layout(&root, 60);
+  render_.Root()->SetBounds(RectF::MakeLTWH(100, 200, 60, 30));
+  render_.Get(&scroller)->SetBounds(RectF::MakeLTWH(15, 4, 50, 20));
+  render_.Get(&paragraph)->SetBounds(RectF::MakeLTWH(8, 3, 40, 12));
+  ASSERT_TRUE(render_.Root()->SetScrollXOffset(-10));
+  ASSERT_TRUE(render_.Get(&scroller)->SetScrollXOffset(-15));
+  ASSERT_TRUE(render_.Get(&paragraph)->SetScrollXOffset(-20));
+
+  for (const auto* node : {render_.Root(), render_.Get(&scroller)}) {
+    const auto info = node->GetScrollViewportByCharPos(7);
+    EXPECT_EQ(info.scroll_offset, (PointF{-45, 0}));
+    EXPECT_EQ(info.content_origin, (PointF{78, 207}));
+    ASSERT_TRUE(info.viewport.has_value());
+    EXPECT_EQ(*info.viewport, RectF::MakeLTRB(105, 207, 138, 219));
+  }
+
+  render_.Get(&paragraph)->SetPosition({8, 40});
+  const auto hidden = render_.Root()->GetScrollViewportByCharPos(7);
+  EXPECT_EQ(hidden.scroll_offset, (PointF{-45, 0}));
+  EXPECT_EQ(hidden.content_origin, (PointF{78, 244}));
+  ASSERT_TRUE(hidden.viewport.has_value());
+  EXPECT_TRUE(hidden.viewport->IsEmpty());
 }
 
 TEST_F(MarkdownRenderScrollTest,

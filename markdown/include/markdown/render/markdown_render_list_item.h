@@ -14,7 +14,7 @@ class MarkdownRenderListItem : public MarkdownRenderNode {
   ~MarkdownRenderListItem() override;
 
  protected:
-  void OnRender(RenderParams params) override;
+  void OnRender(DrawParams params) override;
 
  private:
   std::shared_ptr<MarkdownDrawable> marker_;

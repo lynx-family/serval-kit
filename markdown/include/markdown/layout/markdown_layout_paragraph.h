@@ -6,6 +6,7 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_PARAGRAPH_H_
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "markdown/layout/markdown_layout_node.h"
 #include "markdown/style/markdown_style.h"
@@ -31,6 +32,11 @@ class MarkdownLayoutParagraph : public MarkdownLayoutNode {
 
  protected:
   LayoutResult OnLayout(LayoutParams params) override;
+  void CollectLineEndCharIndices(std::vector<int32_t>* result,
+                                 int32_t char_offset) const override;
+  TypewriterInfo OnCalculateTypewriterInfo(
+      int32_t max_char_count,
+      const TypewriterCursorMetrics* cursor) const override;
   MarkdownRenderNode* CreateRenderNode(MarkdownRenderNodeOwner* owner) override;
   bool ForceAddTruncation() override;
   tttext::TextLine* GetMarkerBaseLine() override;

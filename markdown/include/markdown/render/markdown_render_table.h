@@ -6,7 +6,6 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_TABLE_H_
 #include <cstdint>
 #include <string>
-#include <vector>
 #include "markdown/render/markdown_render_node.h"
 #include "markdown/style/markdown_style.h"
 namespace serval::markdown {
@@ -19,7 +18,6 @@ class MarkdownRenderTableRow : public MarkdownRenderNode {
  public:
   void GetContentByCharPos(std::string* result, int32_t start,
                            int32_t end) override;
-  void GetLineEndCharIndices(std::vector<int32_t>* result) override;
 };
 class MarkdownRenderTable : public MarkdownRenderNode {
  public:
@@ -47,18 +45,17 @@ class MarkdownRenderTable : public MarkdownRenderNode {
   void SetInnerBottom(float value) { inner_bottom_ = value; }
 
  protected:
-  void OnRender(RenderParams params) override;
+  void OnRender(DrawParams params) override;
 
  private:
-  float ComputeRenderBottom(const RenderParams& params) const;
-  void DrawTableBackground(const RenderParams& params, float height) const;
-  void DrawTableBorder(const RenderParams& params, float height) const;
-  float inner_bottom_{0};
+  void DrawTableBackground(const DrawParams& params, float height) const;
+  void DrawTableBorder(const DrawParams& params, float height) const;
   MarkdownTableBorder table_border_{MarkdownTableBorder::kNone};
   MarkdownTableBackground table_background_{MarkdownTableBackground::kNone};
   MarkdownTableSplit table_split_{MarkdownTableSplit::kNone};
   uint32_t table_background_color_{0};
   uint32_t table_alternate_background_color_{0};
+  float inner_bottom_{0};
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_TABLE_H_

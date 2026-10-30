@@ -89,9 +89,7 @@ class MarkdownRenderTreeTest : public ::testing::Test {
   }
   void Render(MarkdownRenderNode* node) {
     canvas_.StartPaint();
-    node->Render({.canvas = &canvas_,
-                  .max_char_count = node->GetCharCount(),
-                  .cursor = nullptr});
+    node->Render({.canvas = &canvas_, .cursor = nullptr});
     canvas_.EndPaint();
   }
   std::shared_ptr<MarkdownContext> context_ =

@@ -7,6 +7,7 @@
 #include <limits>
 #include <vector>
 
+#include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_node.h"
 #include "textra/layout_definition.h"
@@ -39,6 +40,19 @@ class MarkdownLayoutNode : protected MarkdownNode {
   struct AlignParams {
     PointF absolute_position{};
     int32_t absolute_char_pos{0};
+  };
+  struct TypewriterCursorMetrics {
+    MeasureResult size{};
+    MarkdownVerticalAlign vertical_align{MarkdownVerticalAlign::kBaseline};
+    float vertical_align_length{0};
+  };
+  struct TypewriterInfo {
+    float max_height{0};
+    bool has_cursor{false};
+    // Position within the queried subtree, for layout and platform alignment.
+    PointF cursor_position{};
+    // Bounds within the cursor's paragraph, for rendering after moves/scrolls.
+    RectF cursor_bounds{};
   };
   enum class LayoutMainAxis { kVertical, kHorizontal };
 
@@ -92,6 +106,13 @@ class MarkdownLayoutNode : protected MarkdownNode {
   MarkdownRenderNode* TakeRenderTree(MarkdownRenderNodeOwner* owner);
   int32_t GetCharCount() const;
   int32_t GetLineCount() const;
+  // Line-end queries use completed layout and work before Align().
+  void GetLineEndCharIndices(std::vector<int32_t>* result) const;
+  // Query after Align(). Cursor metrics are measured on the layout thread;
+  // no drawable is retained.
+  TypewriterInfo CalculateTypewriterInfo(
+      int32_t max_char_count,
+      const TypewriterCursorMetrics* cursor = nullptr) const;
   bool HasLayout() const;
   RectF GetLayoutRect() const;
   void UpdateLayoutRect(RectF rect);
@@ -99,6 +120,13 @@ class MarkdownLayoutNode : protected MarkdownNode {
  protected:
   virtual LayoutResult OnLayout(LayoutParams params);
   virtual void OnAlign(AlignParams params);
+  virtual void CollectLineEndCharIndices(std::vector<int32_t>* result,
+                                         int32_t char_offset) const;
+  // Internal queries and results use absolute character and position offsets.
+  virtual TypewriterInfo OnCalculateTypewriterInfo(
+      int32_t char_pos, const TypewriterCursorMetrics* cursor) const;
+  const MarkdownLayoutNode& GetTypewriterChild(int32_t char_pos,
+                                               bool has_cursor) const;
   void CleanChildrenLayoutResult();
   LayoutResult LayoutChildren(LayoutParams params, float offset_left,
                               float offset_top, float offset_right,
