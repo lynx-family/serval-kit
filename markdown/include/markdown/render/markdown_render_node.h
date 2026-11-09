@@ -5,10 +5,12 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_NODE_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_NODE_H_
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
+#include "markdown/element/markdown_attachments.h"
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_node.h"
 #include "textra/i_canvas_helper.h"
@@ -85,6 +87,21 @@ class MarkdownRenderNode : protected MarkdownNode {
   void SetBackground(Background background) {
     background_ = std::move(background);
   }
+  // Attach on the render thread. Ranges must be resolved to parsed character
+  // indices relative to this node; global attachments belong to the root.
+  // Negative indices are relative to this node's current animation budget.
+  void AddAttachment(std::unique_ptr<MarkdownTextAttachment> attachment);
+  void SetAttachments(
+      std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments);
+  void ClearAttachments();
+  const std::vector<std::unique_ptr<MarkdownTextAttachment>>& GetAttachments()
+      const {
+    return attachments_;
+  }
+  // Legacy text click lookup: map the viewport-local point to a character,
+  // then return the first matching text attachment with an id. Search this
+  // node before its descendants; ranges are compared as stored.
+  const MarkdownTextAttachment* GetAttachmentByPoint(PointF point);
 
   virtual Range GetCharRangeByPoint(PointF point, CharRangeType type);
   virtual void GetSelectionRectByCharPos(std::vector<RectF>* result,
@@ -105,6 +122,7 @@ class MarkdownRenderNode : protected MarkdownNode {
   void DrawBackground(const DrawParams& params) const;
   void DrawBorder(const DrawParams& params) const;
   void DrawChildren(DrawParams params) const;
+  void DrawAttachments(const DrawParams& params, AttachmentLayer layer);
   float GetBorderRadius() const;
   void RenderContent(DrawParams params);
   PointF ToContentPoint(PointF point) const;
@@ -135,6 +153,8 @@ class MarkdownRenderNode : protected MarkdownNode {
   friend class MarkdownLayoutNode;
   void OffsetPosition(PointF offset);
   void DrawCursor(const RenderParams& params) const;
+  const MarkdownTextAttachment* GetAttachmentByCharPos(int32_t char_pos) const;
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_NODE_H_

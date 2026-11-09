@@ -10,8 +10,15 @@
 namespace serval::markdown {
 void MarkdownRenderQuote::OnRender(DrawParams params) {
   DrawBackground(params);
-  DrawQuoteLine(params);
+  if (border_attachment_ != nullptr) {
+    border_attachment_->DrawOnRect(params.canvas, GetContentRect(),
+                                   params.canvas_extend);
+  } else {
+    DrawQuoteLine(params);
+  }
+  DrawAttachments(params, AttachmentLayer::kBackground);
   DrawChildren(params);
+  DrawAttachments(params, AttachmentLayer::kForeGround);
 }
 void MarkdownRenderQuote::DrawQuoteLine(const DrawParams& params) const {
   if (params.canvas == nullptr) {

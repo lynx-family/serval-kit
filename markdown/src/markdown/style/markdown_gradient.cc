@@ -447,8 +447,15 @@ MarkdownBackgroundImageDrawable::MarkdownBackgroundImageDrawable(
 void MarkdownLinearGradientDrawable::DrawOnRect(tttext::ICanvasHelper* canvas,
                                                 RectF rect,
                                                 tttext::Painter* painter) {
-  auto* canvas_extend =
-      context_ == nullptr ? nullptr : context_->GetMarkdownCanvasExtend(canvas);
+  DrawOnRect(canvas, rect, painter, nullptr);
+}
+
+void MarkdownLinearGradientDrawable::DrawOnRect(
+    tttext::ICanvasHelper* canvas, RectF rect, tttext::Painter* painter,
+    MarkdownCanvasExtend* canvas_extend) {
+  if (canvas_extend == nullptr && context_ != nullptr) {
+    canvas_extend = context_->GetMarkdownCanvasExtend(canvas);
+  }
   if (canvas_extend == nullptr) {
     return;
   }
@@ -468,11 +475,18 @@ void MarkdownLinearGradientDrawable::DrawOnPath(tttext::ICanvasHelper* canvas,
                                                 MarkdownPath* path,
                                                 RectF bounds,
                                                 tttext::Painter* painter) {
+  DrawOnPath(canvas, path, bounds, painter, nullptr);
+}
+
+void MarkdownLinearGradientDrawable::DrawOnPath(
+    tttext::ICanvasHelper* canvas, MarkdownPath* path, RectF bounds,
+    tttext::Painter* painter, MarkdownCanvasExtend* canvas_extend) {
   if (path == nullptr || painter == nullptr) {
     return;
   }
-  auto* canvas_extend =
-      context_ == nullptr ? nullptr : context_->GetMarkdownCanvasExtend(canvas);
+  if (canvas_extend == nullptr && context_ != nullptr) {
+    canvas_extend = context_->GetMarkdownCanvasExtend(canvas);
+  }
   if (canvas_extend == nullptr) {
     return;
   }
@@ -493,6 +507,12 @@ MeasureResult MarkdownLinearGradientDrawable::OnMeasure(MeasureSpec spec) {
 void MarkdownBackgroundImageDrawable::DrawOnRect(tttext::ICanvasHelper* canvas,
                                                  RectF rect,
                                                  tttext::Painter* painter) {
+  DrawOnRect(canvas, rect, painter, nullptr);
+}
+
+void MarkdownBackgroundImageDrawable::DrawOnRect(
+    tttext::ICanvasHelper* canvas, RectF rect, tttext::Painter* painter,
+    MarkdownCanvasExtend* canvas_extend) {
   (void)painter;
   auto image = EnsureImage(rect.GetWidth(), rect.GetHeight());
   if (image == nullptr) {
@@ -505,6 +525,12 @@ void MarkdownBackgroundImageDrawable::DrawOnPath(tttext::ICanvasHelper* canvas,
                                                  MarkdownPath* path,
                                                  RectF bounds,
                                                  tttext::Painter* painter) {
+  DrawOnPath(canvas, path, bounds, painter, nullptr);
+}
+
+void MarkdownBackgroundImageDrawable::DrawOnPath(
+    tttext::ICanvasHelper* canvas, MarkdownPath* path, RectF bounds,
+    tttext::Painter* painter, MarkdownCanvasExtend* canvas_extend) {
   (void)painter;
   if (path == nullptr) {
     return;
@@ -513,8 +539,9 @@ void MarkdownBackgroundImageDrawable::DrawOnPath(tttext::ICanvasHelper* canvas,
   if (image == nullptr) {
     return;
   }
-  auto* canvas_extend =
-      context_ == nullptr ? nullptr : context_->GetMarkdownCanvasExtend(canvas);
+  if (canvas_extend == nullptr && context_ != nullptr) {
+    canvas_extend = context_->GetMarkdownCanvasExtend(canvas);
+  }
   if (canvas_extend == nullptr) {
     return;
   }

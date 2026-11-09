@@ -25,10 +25,103 @@ RectF IntersectRects(const RectF& rect, const RectF& other) {
   }
   return RectF::MakeLTRB(left, top, right, bottom);
 }
+
+Range ResolveAttachmentRange(const MarkdownTextAttachment& attachment,
+                             int32_t visible_count, int32_t char_count) {
+  const auto resolve = [=](int32_t index) {
+    const int64_t offset =
+        index < 0 ? static_cast<int64_t>(visible_count) + index + 1 : index;
+    return static_cast<int32_t>(std::clamp<int64_t>(offset, 0, char_count));
+  };
+  return {resolve(attachment.start_index_), resolve(attachment.end_index_)};
+}
 }  // namespace
 
 MarkdownRenderNode::MarkdownRenderNode() = default;
 MarkdownRenderNode::~MarkdownRenderNode() = default;
+void MarkdownRenderNode::AddAttachment(
+    std::unique_ptr<MarkdownTextAttachment> attachment) {
+  if (attachment != nullptr) {
+    attachments_.emplace_back(std::move(attachment));
+  }
+}
+void MarkdownRenderNode::SetAttachments(
+    std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments) {
+  attachments_ = std::move(attachments);
+}
+void MarkdownRenderNode::ClearAttachments() {
+  attachments_.clear();
+}
+
+void MarkdownRenderNode::DrawAttachments(const DrawParams& params,
+                                         AttachmentLayer layer) {
+  const int32_t visible_count =
+      std::clamp(params.max_char_count, 0, GetCharCount());
+  const PointF origin = absolute_position_ + PointF{scroll_x_offset_, 0};
+  for (const auto& attachment : attachments_) {
+    if (attachment == nullptr || attachment->attachment_layer_ != layer) {
+      continue;
+    }
+    if (attachment->target_ == AttachmentTarget::kNode) {
+      attachment->DrawOnRect(params.canvas, GetContentRect(),
+                             params.canvas_extend);
+      continue;
+    }
+    auto range =
+        ResolveAttachmentRange(*attachment, visible_count, GetCharCount());
+    if (range.start_ >= range.end_ || range.start_ >= visible_count) {
+      continue;
+    }
+    std::vector<RectF> rects;
+    GetSelectionRectByCharPos(&rects, absolute_char_pos_ + range.start_,
+                              absolute_char_pos_ + range.end_,
+                              RectType::kLineBounding,
+                              RectCoordinate::kAbsolute);
+    float total_width = 0;
+    for (const auto& rect : rects) {
+      total_width += rect.GetWidth();
+    }
+    if (visible_count < range.end_) {
+      rects.clear();
+      GetSelectionRectByCharPos(&rects, absolute_char_pos_ + range.start_,
+                                absolute_char_pos_ + visible_count,
+                                RectType::kLineBounding,
+                                RectCoordinate::kAbsolute);
+    }
+    for (auto& rect : rects) {
+      rect.Offset(-origin.x_, -origin.y_);
+    }
+    attachment->DrawOnMultiLines(params.canvas, rects, total_width,
+                                 params.canvas_extend);
+  }
+}
+
+const MarkdownTextAttachment* MarkdownRenderNode::GetAttachmentByPoint(
+    PointF point) {
+  const auto range = GetCharRangeByPoint(point, CharRangeType::kChar);
+  return range.start_ < range.end_ ? GetAttachmentByCharPos(range.start_)
+                                   : nullptr;
+}
+
+const MarkdownTextAttachment* MarkdownRenderNode::GetAttachmentByCharPos(
+    int32_t char_pos) const {
+  const int32_t local_index = char_pos - absolute_char_pos_;
+  for (const auto& attachment : attachments_) {
+    if (attachment != nullptr &&
+        attachment->target_ == AttachmentTarget::kText &&
+        !attachment->id_.empty() && local_index >= attachment->start_index_ &&
+        local_index < attachment->end_index_) {
+      return attachment.get();
+    }
+  }
+  for (const auto* child : render_children_) {
+    if (char_pos >= child->absolute_char_pos_ &&
+        char_pos < child->absolute_char_pos_ + child->GetCharCount()) {
+      return child->GetAttachmentByCharPos(char_pos);
+    }
+  }
+  return nullptr;
+}
 void MarkdownRenderNode::AppendChild(MarkdownRenderNode* child) {
   MarkdownNode::AppendChild(child);
   render_children_.push_back(child);
@@ -292,7 +385,9 @@ void MarkdownRenderNode::GetContentByCharPos(std::string* result,
 void MarkdownRenderNode::OnRender(DrawParams params) {
   DrawBackground(params);
   DrawBorder(params);
+  DrawAttachments(params, AttachmentLayer::kBackground);
   DrawChildren(params);
+  DrawAttachments(params, AttachmentLayer::kForeGround);
 }
 void MarkdownRenderNode::DrawChildren(DrawParams params) const {
   for (auto* render_child : render_children_) {
@@ -326,11 +421,11 @@ void MarkdownRenderNode::DrawBackground(const DrawParams& params) const {
       MarkdownPath path;
       path.AddRoundRect(
           {.rect_ = rect, .radius_x_ = radius, .radius_y_ = radius});
-      background_.background_drawable_->DrawOnPath(params.canvas, &path, rect,
-                                                   painter.get());
+      background_.background_drawable_->DrawOnPath(
+          params.canvas, &path, rect, painter.get(), params.canvas_extend);
     } else {
-      background_.background_drawable_->DrawOnRect(params.canvas, rect,
-                                                   painter.get());
+      background_.background_drawable_->DrawOnRect(
+          params.canvas, rect, painter.get(), params.canvas_extend);
     }
   }
 }

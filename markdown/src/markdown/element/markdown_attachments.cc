@@ -4,9 +4,11 @@
 
 #include "markdown/element/markdown_attachments.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include "markdown/draw/markdown_canvas.h"
 #include "markdown/draw/markdown_path.h"
-#include "markdown/element/markdown_context.h"
 #include "markdown/utils/markdown_float_comparison.h"
 #include "markdown/utils/markdown_platform.h"
 #include "markdown/utils/markdown_screen_metrics.h"
@@ -35,7 +37,7 @@ RectF MakeLineBounds(PointF start, PointF end, float stroke_width) {
 
 void MarkdownTextAttachment::DrawOnMultiLines(
     tttext::ICanvasHelper* canvas, const std::vector<RectF>& lines_rect,
-    float total_length, MarkdownContext* context) const {
+    float total_length, MarkdownCanvasExtend* canvas_extend) const {
   float total_width = total_length;
   if (total_width <= 0) {
     for (auto& r : lines_rect) {
@@ -53,7 +55,7 @@ void MarkdownTextAttachment::DrawOnMultiLines(
     DrawOnRect(canvas,
                RectF::MakeLTWH(r.GetLeft() - offset_width, r.GetTop(),
                                total_width, r.GetHeight()),
-               context);
+               canvas_extend);
     canvas->Restore();
     offset_width += r.GetWidth();
   }
@@ -70,7 +72,7 @@ float CalculateLength(const MarkdownLengthContext& context,
 
 void MarkdownTextAttachment::DrawOnRect(
     tttext::ICanvasHelper* canvas, RectF rect,
-    MarkdownContext* markdown_context) const {
+    MarkdownCanvasExtend* canvas_extend) const {
   MarkdownLengthContext length_context{
       .screen_width_ =
           static_cast<float>(MarkdownScreenMetrics::GetScreenWidth()),
@@ -92,32 +94,32 @@ void MarkdownTextAttachment::DrawOnRect(
       CalculateLength(length_context, rect_.bottom_.get(), rect.GetHeight());
 
   DrawRect(canvas, RectF::MakeLTRB(left, top, right, bottom), rect_,
-           markdown_context);
+           canvas_extend);
   const float border_left =
       CalculateLength(length_context, border_left_.width_.get(), 0);
   DrawLine(canvas, {left + border_left / 2, top},
            {left + border_left / 2, bottom}, length_context, border_left_,
-           border_left, markdown_context);
+           border_left, canvas_extend);
   const float border_right =
       CalculateLength(length_context, border_right_.width_.get(), 0);
   DrawLine(canvas, {right - border_right / 2, top},
            {right - border_right / 2, bottom}, length_context, border_right_,
-           border_right, markdown_context);
+           border_right, canvas_extend);
   length_context.base_length_ = rect.GetWidth();
   const float border_top =
       CalculateLength(length_context, border_top_.width_.get(), 0);
   DrawLine(canvas, {left, top + border_top / 2}, {right, top + border_top / 2},
-           length_context, border_top_, border_top, markdown_context);
+           length_context, border_top_, border_top, canvas_extend);
   const float border_bottom =
       CalculateLength(length_context, border_bottom_.width_.get(), 0);
   DrawLine(canvas, {left, bottom - border_bottom / 2},
            {right, bottom - border_bottom / 2}, length_context, border_bottom_,
-           border_bottom, markdown_context);
+           border_bottom, canvas_extend);
 }
 
 void MarkdownTextAttachment::DrawRect(tttext::ICanvasHelper* canvas, RectF rect,
                                       const MarkdownAttachmentRectStyle& style,
-                                      MarkdownContext* markdown_context) {
+                                      MarkdownCanvasExtend* canvas_extend) {
   if (style.color_ == 0 && style.gradient_ == nullptr)
     return;
   auto painter = canvas->CreatePainter();
@@ -136,12 +138,13 @@ void MarkdownTextAttachment::DrawRect(tttext::ICanvasHelper* canvas, RectF rect,
   if (style.gradient_ != nullptr) {
     painter->SetFillColor(tttext::TTColor::WHITE);
     if (radius == 0) {
-      style.gradient_->DrawOnRect(canvas, rect, painter.get());
+      style.gradient_->DrawOnRect(canvas, rect, painter.get(), canvas_extend);
     } else {
       MarkdownPath path;
       path.AddRoundRect(
           {.rect_ = rect, .radius_x_ = radius, .radius_y_ = radius});
-      style.gradient_->DrawOnPath(canvas, &path, rect, painter.get());
+      style.gradient_->DrawOnPath(canvas, &path, rect, painter.get(),
+                                  canvas_extend);
     }
   } else {
     if (radius == 0) {
@@ -200,7 +203,7 @@ void MarkdownTextAttachment::DrawLine(tttext::ICanvasHelper* canvas,
                                       const MarkdownLengthContext& context,
                                       const MarkdownAttachmentLineStyle& style,
                                       float width,
-                                      MarkdownContext* markdown_context) {
+                                      MarkdownCanvasExtend* canvas_extend) {
   if (style.line_type_ == MarkdownLineType::kNone)
     return;
   auto painter = canvas->CreatePainter();
@@ -214,12 +217,9 @@ void MarkdownTextAttachment::DrawLine(tttext::ICanvasHelper* canvas,
     if (style.gradient_ != nullptr) {
       const auto bounds = MakeLineBounds(start, end, width);
       painter->SetStrokeColor(tttext::TTColor::WHITE);
-      style.gradient_->DrawOnPath(canvas, &path, bounds, painter.get());
+      style.gradient_->DrawOnPath(canvas, &path, bounds, painter.get(),
+                                  canvas_extend);
     } else {
-      const auto canvas_extend =
-          markdown_context == nullptr
-              ? nullptr
-              : markdown_context->GetMarkdownCanvasExtend(canvas);
       if (canvas_extend == nullptr) {
         return;
       }

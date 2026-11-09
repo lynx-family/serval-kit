@@ -10,6 +10,7 @@
 namespace serval::markdown {
 
 class MarkdownPath;
+class MarkdownCanvasExtend;
 
 struct MeasureSpec {
   static constexpr float LAYOUT_MAX_SIZE = 1e5;
@@ -64,6 +65,17 @@ class MarkdownBackgroundDrawable : public MarkdownDrawable {
                           tttext::Painter* painter) = 0;
   virtual void DrawOnPath(tttext::ICanvasHelper* canvas, MarkdownPath* path,
                           RectF bounds, tttext::Painter* painter) = 0;
+  // Render-tree callers supply the canvas extension without a layout context.
+  virtual void DrawOnRect(tttext::ICanvasHelper* canvas, RectF rect,
+                          tttext::Painter* painter,
+                          MarkdownCanvasExtend* canvas_extend) {
+    DrawOnRect(canvas, rect, painter);
+  }
+  virtual void DrawOnPath(tttext::ICanvasHelper* canvas, MarkdownPath* path,
+                          RectF bounds, tttext::Painter* painter,
+                          MarkdownCanvasExtend* canvas_extend) {
+    DrawOnPath(canvas, path, bounds, painter);
+  }
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_DRAWABLE_H_

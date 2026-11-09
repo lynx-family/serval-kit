@@ -16,10 +16,12 @@ MarkdownRenderListItem::~MarkdownRenderListItem() = default;
 void MarkdownRenderListItem::OnRender(DrawParams params) {
   DrawBackground(params);
   DrawBorder(params);
+  DrawAttachments(params, AttachmentLayer::kBackground);
   if (marker_ != nullptr) {
     marker_->Draw(params.canvas, marker_offset_.x_, marker_offset_.y_);
   }
   DrawChildren(params);
+  DrawAttachments(params, AttachmentLayer::kForeGround);
 }
 
 }  // namespace serval::markdown

@@ -58,7 +58,9 @@ void MarkdownRenderTable::OnRender(DrawParams params) {
 
   DrawTableBackground(params, height);
   DrawTableBorder(params, height);
+  DrawAttachments(params, AttachmentLayer::kBackground);
   DrawChildren(params);
+  DrawAttachments(params, AttachmentLayer::kForeGround);
   params.canvas->Restore();
 }
 void MarkdownRenderTable::DrawTableBackground(const DrawParams& params,

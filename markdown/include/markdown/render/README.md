@@ -131,3 +131,46 @@ on its corresponding thread. Use fresh marker inputs when remeasuring while
 render trees still use the previous measured resources. Background drawables and
 cursor resources belong to the render thread and are never stored on layout
 nodes.
+
+Render nodes own their text attachments and box decorations. Configure them on
+the render thread with `AddAttachment()` or `SetAttachments()` after publishing
+the tree. Use `ClearAttachments()` to remove them. Attachments are not shared or
+copied when another render tree is built. Attach a global mark to the root, and
+attach a mark belonging to one element to that element's render node.
+
+`MarkdownTextAttachment::start_index_` and `end_index_` are an exclusive-end
+character range relative to the owning node. Resolve source indices before
+attaching; render nodes do not retain source mappings. Negative indices use the
+owner's current visible character count (`-1` is the visible end). A positive
+range retains its full decoration length during partial reveal, so gradients
+and calculated lengths do not change as characters appear. As in the legacy
+drawer, the owner queries line bounding rectangles, converts them to its content
+coordinates, and calls `DrawOnMultiLines()`. These rectangles reflect child
+positions and scroll offsets. Drawing uses the owner's current canvas clip;
+a root attachment does not inherit a descendant's viewport or table clipping.
+
+Background attachments draw after the owner's background/border and before its
+content; foreground attachments draw after its content and children. Set
+`target_ = AttachmentTarget::kNode` for a decoration of the owner's entire
+content box, independent of character ranges. Box decorations follow the same
+zero-character reveal rule as backgrounds and borders.
+
+`GetAttachmentByPoint()` follows the legacy Document text click lookup: map the
+point to a character, then find the first text attachment with a nonempty `id_`
+whose stored range contains that character. Search the owner's attachments in
+insertion order, then the child containing the character. Layer and `clickable_`
+do not affect this query; it does not resolve animation/negative indices or test
+decoration shapes. Box decorations are excluded from text click lookup.
+
+Use `MarkdownRenderQuote::SetQuoteBorderAttachment()` for a quote border with
+attachment styling (gradients, custom dash lengths or calculated insets). It
+replaces the simple quote line, uses the quote's content box, and draws before
+the quote's content. Its range and layer are ignored. Passing `nullptr` restores
+`SetQuoteBorderLineStyle()` rendering. Border layout widths still belong to the
+layout tree, so reserve the required inset there.
+
+Pass `RenderParams::canvas_extend` for dashed paths and gradients. Built-in
+gradient/background drawables use that extension directly; they can be created
+without a `MarkdownContext` on the render thread.
+Attachment drawing accepts `MarkdownCanvasExtend` directly. The legacy Drawer
+obtains it from its context before calling the same attachment drawing methods.

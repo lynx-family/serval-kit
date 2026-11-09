@@ -16,8 +16,7 @@
 #include "markdown/utils/markdown_marco.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 namespace serval::markdown {
-class MarkdownContext;
-class MarkdownPage;
+class MarkdownCanvasExtend;
 class MarkdownAttachmentLineStyle {
  public:
   MarkdownLineType line_type_{MarkdownLineType::kNone};
@@ -43,20 +42,24 @@ class MarkdownAttachmentRectStyle {
 
 enum class CharIndexType { kParsedContent, kSource };
 enum class AttachmentLayer { kBackground, kForeGround };
+enum class AttachmentTarget { kText, kNode };
 class L_EXPORT MarkdownTextAttachment {
  public:
   MarkdownTextAttachment() = default;
   ~MarkdownTextAttachment() = default;
   void DrawOnRect(tttext::ICanvasHelper* canvas, RectF rect,
-                  MarkdownContext* context) const;
+                  MarkdownCanvasExtend* canvas_extend = nullptr) const;
   void DrawOnMultiLines(tttext::ICanvasHelper* canvas,
                         const std::vector<RectF>& lines_rect,
                         float total_length = 0,
-                        MarkdownContext* context = nullptr) const;
+                        MarkdownCanvasExtend* canvas_extend = nullptr) const;
   int32_t start_index_{0};
   int32_t end_index_{0};
   CharIndexType index_type_{CharIndexType::kParsedContent};
   AttachmentLayer attachment_layer_{AttachmentLayer::kBackground};
+  // Used by render nodes. Text ranges are local to the owning node; node
+  // decorations use its content box and ignore the character range.
+  AttachmentTarget target_{AttachmentTarget::kText};
   std::string id_;
   bool clickable_{false};
 
@@ -70,10 +73,10 @@ class L_EXPORT MarkdownTextAttachment {
   static void DrawLine(tttext::ICanvasHelper* canvas, PointF start, PointF end,
                        const MarkdownLengthContext& context,
                        const MarkdownAttachmentLineStyle& style, float width,
-                       MarkdownContext* markdown_context);
+                       MarkdownCanvasExtend* canvas_extend);
   static void DrawRect(tttext::ICanvasHelper* canvas, RectF rect,
                        const MarkdownAttachmentRectStyle& style,
-                       MarkdownContext* markdown_context);
+                       MarkdownCanvasExtend* canvas_extend);
 };
 }  // namespace serval::markdown
 

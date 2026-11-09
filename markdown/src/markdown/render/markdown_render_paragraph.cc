@@ -22,7 +22,9 @@ MarkdownRenderParagraph::~MarkdownRenderParagraph() = default;
 void MarkdownRenderParagraph::OnRender(DrawParams params) {
   DrawBackground(params);
   DrawBorder(params);
+  DrawAttachments(params, AttachmentLayer::kBackground);
   if (region_ == nullptr) {
+    DrawAttachments(params, AttachmentLayer::kForeGround);
     return;
   }
   params.canvas->Save();
@@ -42,6 +44,7 @@ void MarkdownRenderParagraph::OnRender(DrawParams params) {
     }
   }
   params.canvas->Restore();
+  DrawAttachments(params, AttachmentLayer::kForeGround);
 }
 int32_t MarkdownRenderParagraph::FindLineByY(float y) const {
   for (int index = 0; index < region_->GetLineCount(); index++) {

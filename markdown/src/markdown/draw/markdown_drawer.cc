@@ -428,14 +428,18 @@ void MarkdownDrawer::DrawAttachmentOnRegion(const MarkdownPage& page,
   for (const auto& rect : rects_origin) {
     total_width += rect.GetWidth();
   }
+  auto* canvas_extend = context_ == nullptr
+                            ? nullptr
+                            : context_->GetMarkdownCanvasExtend(canvas_);
   if (max_char_count < end_index) {
     end_index = max_char_count;
     const auto rects = MarkdownSelection::GetSelectionRectByCharPos(
         &page, start_index, end_index,
         MarkdownSelection::RectType::kLineBounding);
-    attachment->DrawOnMultiLines(canvas_, rects, total_width, context_);
+    attachment->DrawOnMultiLines(canvas_, rects, total_width, canvas_extend);
   } else {
-    attachment->DrawOnMultiLines(canvas_, rects_origin, total_width, context_);
+    attachment->DrawOnMultiLines(canvas_, rects_origin, total_width,
+                                 canvas_extend);
   }
 }
 
