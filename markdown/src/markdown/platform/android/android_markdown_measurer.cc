@@ -15,10 +15,44 @@
 #include "markdown/platform/android/markdown_platform_android.h"
 #include "markdown/platform/android/markdown_run_delegate.h"
 #include "markdown/utils/markdown_screen_metrics.h"
+#include "markdown/utils/markdown_string_utils.h"
 #include "markdown/view/markdown_view.h"
 
 namespace serval::markdown {
 namespace {
+
+class AndroidFormulaRunDelegate final : public MarkdownRunDelegate {
+ public:
+  AndroidFormulaRunDelegate(JNIEnv* env, jobject measurer, jmethodID release,
+                            int id, float advance, float ascent, float descent)
+      : MarkdownRunDelegate(id, advance, descent - ascent),
+        measurer_(env, measurer),
+        release_(release),
+        baseline_(-ascent) {}
+
+  ~AndroidFormulaRunDelegate() override {
+    auto* env = MarkdownClassCache::GetEnv();
+    if (env != nullptr) {
+      android::ScopedLocalJavaRef<jobject> owner(
+          env, env->NewLocalRef(measurer_.Get()));
+      if (owner.Get()) {
+        env->CallVoidMethod(owner.Get(), release_, GetID());
+      }
+    }
+  }
+
+ protected:
+  MeasureResult OnMeasure(MeasureSpec spec) override {
+    auto result = MarkdownRunDelegate::OnMeasure(spec);
+    result.baseline_ = baseline_;
+    return result;
+  }
+
+ private:
+  android::ScopedWeakGlobalJavaRef<jobject> measurer_;
+  jmethodID release_;
+  float baseline_;
+};
 
 int32_t ConvertToAndroidFontWeight(MarkdownFontWeight weight) {
   switch (weight) {
@@ -57,6 +91,9 @@ void AndroidMarkdownMeasurer::Initialize(JNIEnv* env) {
   methods_.load_image_ =
       env->GetMethodID(clazz, "loadImage", "(Ljava/lang/String;)I");
   methods_.get_image_size_ = env->GetMethodID(clazz, "getImageSize", "(I)J");
+  methods_.load_formula_ =
+      env->GetMethodID(clazz, "loadFormula", "(Ljava/lang/String;FIFZ[F)I");
+  methods_.release_formula_ = env->GetMethodID(clazz, "releaseFormula", "(I)V");
   methods_.load_inline_view_ = env->GetMethodID(
       clazz, "loadInlineView",
       "(Ljava/lang/String;)Lcom/lynx/markdown/IMarkdownViewHandle;");
@@ -200,6 +237,34 @@ std::shared_ptr<MarkdownDrawable> AndroidMarkdownMeasurer::LoadInlineView(
     const char* id_selector, float max_width, float max_height) {
   return std::static_pointer_cast<MarkdownDrawable>(
       LoadInlineView(id_selector));
+}
+
+std::shared_ptr<MarkdownDrawable> AndroidMarkdownMeasurer::LoadFormula(
+    const char* formula, float font_size, uint32_t color, float max_width,
+    bool display_mode) {
+  auto* env = MarkdownClassCache::GetEnv();
+  if (env == nullptr)
+    return nullptr;
+  android::ScopedLocalJavaRef<jobject> owner(
+      env, env->NewLocalRef(measurer_ref_.Get()));
+  if (!owner.Get())
+    return nullptr;
+  const auto utf16 = U8StringToU16(formula);
+  android::ScopedLocalJavaRef<jstring> text(
+      env, env->NewString(reinterpret_cast<const jchar*>(utf16.data()),
+                          static_cast<jsize>(utf16.size())));
+  android::ScopedLocalJavaRef<jfloatArray> metrics(env, env->NewFloatArray(3));
+  const auto id =
+      env->CallIntMethod(owner.Get(), methods_.load_formula_, text.Get(),
+                         font_size, static_cast<jint>(color), max_width,
+                         static_cast<jboolean>(display_mode), metrics.Get());
+  if (id == 0)
+    return nullptr;
+  jfloat bounds[3];
+  env->GetFloatArrayRegion(metrics.Get(), 0, 3, bounds);
+  return std::make_shared<AndroidFormulaRunDelegate>(
+      env, owner.Get(), methods_.release_formula_, id, bounds[0], bounds[1],
+      bounds[2]);
 }
 
 void* AndroidMarkdownMeasurer::LoadFont(const char* family,

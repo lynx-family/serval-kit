@@ -127,6 +127,7 @@ void NativeMarkdownMeasurer::SetConfig(const ValueMap& config) const {
        MarkdownProps::kTypewriterHeightTransitionDuration},
       {"typewriterHeightTransitionPrefetch",
        MarkdownProps::kTypewriterHeightTransitionPrefetch},
+      {"enableSyntaxCompletion", MarkdownProps::kEnableSyntaxCompletion},
       {"allowBreakAroundPunctuation",
        MarkdownProps::kAllowBreakAroundPunctuation},
       {"enableSelection", MarkdownProps::kEnableTextSelection},
@@ -297,6 +298,14 @@ void NativeMarkdownMeasurer::RequestMeasure() {
 
 void NativeMarkdownMeasurer::SetResourceLoader(IHarmonyResourceLoader* loader) {
   loader_ = loader;
+}
+
+std::shared_ptr<MarkdownDrawable> NativeMarkdownMeasurer::LoadFormula(
+    const char* formula, float font_size, uint32_t color, float max_width,
+    bool display_mode) {
+  return loader_ ? loader_->LoadFormula(formula, font_size, color, max_width,
+                                        display_mode)
+                 : nullptr;
 }
 
 void* NativeMarkdownMeasurer::LoadFont(const char* family,

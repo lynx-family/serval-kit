@@ -10,6 +10,14 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// Layout metrics are in points. Ascent is negative and descent is positive.
+@protocol IMarkdownFormula <NSObject>
+@property(nonatomic, readonly) CGFloat ascent;
+@property(nonatomic, readonly) CGFloat descent;
+@property(nonatomic, readonly) CGFloat advance;
+- (void)drawInContext:(CGContextRef)context rect:(CGRect)rect;
+@end
+
 @protocol IMarkdownResourceDelegate <NSObject>
 // Called during layout, which may run off the main thread.
 - (nullable UIImage*)loadImageByURL:(nonnull NSString*)url;
@@ -20,6 +28,12 @@ NS_ASSUME_NONNULL_BEGIN
     (nonnull NSString*)idSelector;
 
 @optional
+// Return a ready formula during layout, or nil to display its literal source.
+- (nullable id<IMarkdownFormula>)loadFormula:(NSString*)formula
+                                    fontSize:(CGFloat)fontSize
+                                       color:(uint32_t)color
+                                    maxWidth:(CGFloat)maxWidth
+                                 displayMode:(BOOL)displayMode;
 // Called during layout, which may run off the main thread.
 // Return YES if the image needs an animated image view.
 - (BOOL)isAnimatedImage:(nonnull UIImage*)image;

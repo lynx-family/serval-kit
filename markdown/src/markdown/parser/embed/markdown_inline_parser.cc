@@ -241,7 +241,8 @@ struct ImageExtra {
 
 class MarkdownInlineSyntaxParserImpl {
  public:
-  std::unique_ptr<MarkdownInlineNode> Parse(const std::string_view content) {
+  std::unique_ptr<MarkdownInlineNode> Parse(std::string_view content,
+                                            bool enable_syntax_completion) {
     auto* processing = content.data();
     auto* begin = processing;
     auto* end = content.data() + content.length();
@@ -258,14 +259,37 @@ class MarkdownInlineSyntaxParserImpl {
         processing += count;
       } else if (*processing == '`') {
         const int32_t count = SameCharCount(processing, end, '`');
-        const auto inline_code_end = FindInlineCodeEnd(processing, end, count);
-        if (inline_code_end > 0) {
-          PushInlineCode(std::string_view(processing, inline_code_end + count),
-                         count);
-          processing += inline_code_end + count;
+        const auto length =
+            FindInlineEnd(processing, end, std::string_view(processing, count));
+        if (length > 0) {
+          PushInlineCode(std::string_view(processing, length), count);
+          processing += length;
         } else {
           PushRawText(std::string_view(processing, count));
           processing += count;
+        }
+      } else if ((*processing == '$' ||
+                  (*processing == '\\' && processing + 1 != end &&
+                   (processing[1] == '(' || processing[1] == '['))) &&
+                 !InLinkDestination()) {
+        const std::string_view rest(processing, end - processing);
+        const bool dollar = rest.front() == '$';
+        const size_t width = dollar ? SameCharCount(processing, end, '$') : 2;
+        const bool display = dollar ? width == 2 : rest[1] == '[';
+        const std::string_view closer =
+            dollar ? rest.substr(0, width) : (display ? "\\]" : "\\)");
+        const size_t length = FindInlineEnd(processing, end, closer);
+        if (length == 0) {
+          PushRawText(rest.substr(0, width));
+          processing += width;
+        } else {
+          const auto source = rest.substr(0, length);
+          tokens_.emplace_back(
+              Token{.type_ = TokenType::kNode,
+                    .content_ = source,
+                    .node_ = std::make_unique<MarkdownFormulaNode>(
+                        source, width, display)});
+          processing += length;
         }
       } else if (*processing == '\\') {
         if (processing + 1 != end) {
@@ -314,13 +338,13 @@ class MarkdownInlineSyntaxParserImpl {
                       TokenType::kKeywordWavy, processing, begin, end);
         processing += count;
       } else if (*processing == '<') {
-        if (*(processing + 1) == '/') {
+        if (processing + 1 != end && processing[1] == '/') {
           auto* tag_end = processing + 2;
-          while (*tag_end != '>' && tag_end != end &&
+          while (tag_end != end && *tag_end != '>' &&
                  IsValidHtmlChar(*tag_end)) {
             tag_end++;
           }
-          if (*tag_end == '>') {
+          if (tag_end != end && *tag_end == '>') {
             PushHtmlTagClose(
                 std::string_view(processing, tag_end - processing + 1),
                 std::string_view(processing + 2, tag_end - processing - 2));
@@ -375,6 +399,13 @@ class MarkdownInlineSyntaxParserImpl {
         processing++;
       }
     }
+    if (enable_syntax_completion) {
+      for (size_t i = tokens_.size(); i > 0; --i) {
+        if (tokens_[i - 1].type_ == TokenType::kKeywordHtmlOpen) {
+          PushHtmlTagClose(content.substr(content.size()), tokens_[i - 1].tag_);
+        }
+      }
+    }
     auto result = std::make_unique<MarkdownInlineNode>();
     result->SetText(content);
     ProcessDelimiters(tokens_, 0, static_cast<int32_t>(tokens_.size()),
@@ -383,6 +414,55 @@ class MarkdownInlineSyntaxParserImpl {
   }
 
  private:
+  static size_t FindInlineEnd(const char* start, const char* end,
+                              std::string_view end_marker) {
+    const bool inline_code = end_marker.front() == '`';
+    const bool dollar = end_marker.front() == '$';
+    const bool display = end_marker == "$$" || end_marker == R"(\])";
+    const auto* content = start + end_marker.size();
+    if (content == end || (dollar && end_marker.size() > 2))
+      return 0;
+    if (end_marker == "$" &&
+        (*content == ' ' || *content == '\t' || *content == '\n'))
+      return 0;
+    for (auto* current = content; current != end; ++current) {
+      if (!inline_code && !display && *current == '\n')
+        return 0;
+      if (*current == end_marker.front()) {
+        const size_t count = inline_code || dollar
+                                 ? SameCharCount(current, end, *current)
+                                 : end_marker.size();
+        if (std::string_view(current, end - current).substr(0, count) ==
+                end_marker &&
+            (inline_code || current != content) &&
+            (end_marker != "$" ||
+             (current[-1] != ' ' && current[-1] != '\t' &&
+              (current + count == end || current[count] < '0' ||
+               current[count] > '9')))) {
+          return current + count - start;
+        }
+        if (inline_code || dollar) {
+          current += count - 1;
+          continue;
+        }
+      }
+      if (!inline_code && *current == '\\') {
+        if (current + 1 == end)
+          return 0;
+        ++current;
+      }
+    }
+    return 0;
+  }
+
+  bool InLinkDestination() const {
+    return link_destination_ > 0 && link_destination_ < tokens_.size() &&
+           tokens_[link_destination_].type_ ==
+               TokenType::kKeywordLeftRoundBrackets &&
+           tokens_[link_destination_ - 1].type_ ==
+               TokenType::kKeywordRightSquareBrackets;
+  }
+
   static uint32_t UnicodeBefore(const char* current, const char* begin) {
     while (current != begin) {
       --current;
@@ -441,24 +521,6 @@ class MarkdownInlineSyntaxParserImpl {
       return U32StringToU8({&unicode_char, 1});
     }
     return std::string(DecodeEntity(raw.substr(1, raw.length() - 2)));
-  }
-
-  static int32_t FindInlineCodeEnd(const char* start, const char* end,
-                                   int32_t count) {
-    auto p = start + count;
-    while (p != end) {
-      if (*p == '`') {
-        const auto c = SameCharCount(p, end, '`');
-        if (c == count) {
-          return static_cast<int32_t>(p - start);
-        } else {
-          p += c;
-        }
-      } else {
-        ++p;
-      }
-    }
-    return -1;
   }
 
   static std::string_view MergeRawText(std::string_view left,
@@ -733,6 +795,11 @@ class MarkdownInlineSyntaxParserImpl {
   }
 
   void PushRoundBracketStart(std::string_view brackets) {
+    if (!tokens_.empty() &&
+        tokens_.back().type_ == TokenType::kKeywordRightSquareBrackets &&
+        !InLinkDestination()) {
+      link_destination_ = tokens_.size();
+    }
     tokens_.emplace_back(Token{.type_ = TokenType::kKeywordLeftRoundBrackets,
                                .content_ = brackets,
                                .can_start_ = true});
@@ -895,12 +962,19 @@ class MarkdownInlineSyntaxParserImpl {
   }
 
   std::vector<Token> tokens_;
+  // Consuming a link replaces its token suffix, including nested destinations.
+  size_t link_destination_{0};
 };
 
 std::unique_ptr<MarkdownInlineNode> MarkdownInlineSyntaxParser::Parse(
     const std::string_view content) {
-  MarkdownInlineSyntaxParserImpl parser;
-  return parser.Parse(content);
+  return Parse(content, false);
+}
+
+std::unique_ptr<MarkdownInlineNode> MarkdownInlineSyntaxParser::Parse(
+    std::string_view content, bool enable_syntax_completion) {
+  return MarkdownInlineSyntaxParserImpl().Parse(content,
+                                                enable_syntax_completion);
 }
 
 }  // namespace serval::markdown

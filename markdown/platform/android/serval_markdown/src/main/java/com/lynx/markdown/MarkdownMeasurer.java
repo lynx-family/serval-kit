@@ -257,6 +257,21 @@ public final class MarkdownMeasurer {
     Drawable drawable = mLoader.loadImage(source);
     return drawable == null ? 0 : mResourceManager.add(drawable);
   }
+  int loadFormula(String text, float fontSize, int color, float maxWidth,
+                  boolean displayMode, float[] metrics) {
+    MarkdownFormulaRunDelegate formula =
+        mLoader == null
+            ? null
+            : mLoader.loadFormula(text, fontSize, color, maxWidth, displayMode);
+    if (formula == null)
+      return 0;
+    metrics[0] = formula.getAdvance();
+    metrics[1] = formula.getAscent();
+    metrics[2] = formula.getDescent();
+    return mResourceManager.addFormula(formula);
+  }
+
+  void releaseFormula(int id) { mResourceManager.releaseFormula(id); }
   long getImageSize(int id) {
     Drawable drawable = mResourceManager.getRunDelegate(id);
     if (drawable == null)

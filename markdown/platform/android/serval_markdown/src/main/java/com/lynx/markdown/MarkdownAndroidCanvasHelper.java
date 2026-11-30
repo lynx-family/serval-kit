@@ -327,6 +327,11 @@ public class MarkdownAndroidCanvasHelper extends JavaCanvasHelper {
     float dr = stream.readFloat();
     float db = stream.readFloat();
     float radius = stream.readFloat();
+    if (MarkdownResourceManager.isFormula(id)) {
+      mResourceManager.getFormula(id).draw(
+          canvas_, new Rect((int)dl, (int)dt, (int)dr, (int)db));
+      return;
+    }
     if (radius > 0) {
       canvas_.save();
       Path path = new Path();

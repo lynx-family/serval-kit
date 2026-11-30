@@ -10,4 +10,10 @@ public interface IResourceLoader {
   Drawable loadImage(String source);
   Typeface loadFont(String family, int weight, int style);
   IMarkdownViewHandle loadInlineView(String id);
+  /** Return a ready formula or null to keep its literal source. Sizes are pixels. */
+  default MarkdownFormulaRunDelegate loadFormula(String formula, float fontSize,
+                                                 int color, float maxWidth,
+                                                 boolean displayMode) {
+    return null;
+  }
 }

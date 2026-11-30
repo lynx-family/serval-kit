@@ -48,6 +48,10 @@ class AndroidMarkdownMeasurer : public MarkdownResourceLoader,
                                                    float max_width,
                                                    float max_height) override;
   void* LoadFont(const char* family, MarkdownFontWeight weight) override;
+  std::shared_ptr<MarkdownDrawable> LoadFormula(const char* formula,
+                                                float font_size, uint32_t color,
+                                                float max_width,
+                                                bool display_mode) override;
   MarkdownReplacementView LoadReplacementView(void* ud, int32_t id,
                                               float max_width,
                                               float max_height) override;
@@ -82,6 +86,8 @@ class AndroidMarkdownMeasurer : public MarkdownResourceLoader,
   static struct Methods {
     jmethodID load_image_{};
     jmethodID get_image_size_{};
+    jmethodID load_formula_{};
+    jmethodID release_formula_{};
     jmethodID load_inline_view_{};
     jmethodID load_font_{};
     jmethodID on_parse_end_{};

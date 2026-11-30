@@ -5,11 +5,13 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_HARMONY_HARMONY_RESOURCE_LOADER_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_HARMONY_HARMONY_RESOURCE_LOADER_H_
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include "arkui/native_type.h"
 #include "native_drawing/drawing_types.h"
 namespace serval::markdown {
+class MarkdownDrawable;
 struct HarmonyReplacementView {
   ArkUI_NodeHandle view_{nullptr};
   std::string alt_text_;
@@ -29,6 +31,14 @@ class IHarmonyResourceLoader {
   virtual HarmonyReplacementView LoadReplacementView(void* ud, int id,
                                                      float max_width,
                                                      float max_height) = 0;
+  // Return a ready drawable in physical pixels, or null for literal text.
+  virtual std::shared_ptr<MarkdownDrawable> LoadFormula(const char* formula,
+                                                        float font_size,
+                                                        uint32_t color,
+                                                        float max_width,
+                                                        bool display_mode) {
+    return nullptr;
+  }
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_HARMONY_HARMONY_RESOURCE_LOADER_H_

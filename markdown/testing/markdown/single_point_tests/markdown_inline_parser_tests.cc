@@ -198,9 +198,11 @@ InlineNodeDescriptor Delete(std::vector<InlineNodeDescriptor> children) {
 }
 
 InlineNodeDescriptor HtmlTag(std::string tag,
-                             std::vector<InlineNodeDescriptor> children) {
-  std::string text =
-      "<" + tag + ">" + MergeContent(children) + "</" + tag + ">";
+                             std::vector<InlineNodeDescriptor> children,
+                             bool closed = true) {
+  std::string text = "<" + tag + ">" + MergeContent(children);
+  if (closed)
+    text += "</" + tag + ">";
   return InlineNodeDescriptor{
       .content_ = text,
       .syntax_ = MarkdownInlineSyntax::kInlineHtml,
@@ -211,13 +213,16 @@ InlineNodeDescriptor HtmlTag(std::string tag,
 
 InlineNodeDescriptor HtmlTag(std::string tag,
                              std::vector<MarkdownHtmlAttribute> attrs,
-                             std::vector<InlineNodeDescriptor> children) {
+                             std::vector<InlineNodeDescriptor> children,
+                             bool closed = true) {
   std::string text = "<" + tag;
   for (auto& attr : attrs) {
     text += " " + std::string(attr.name) + "=" + '"' + std::string(attr.value) +
             '"';
   }
-  text += ">" + MergeContent(children) + "</" + tag + ">";
+  text += ">" + MergeContent(children);
+  if (closed)
+    text += "</" + tag + ">";
   return InlineNodeDescriptor{
       .content_ = text,
       .syntax_ = MarkdownInlineSyntax::kInlineHtml,
@@ -245,7 +250,141 @@ InlineNodeDescriptor HtmlEntity(const std::string& raw_text,
   };
 }
 
-void Expect(std::string_view text, const InlineNodeDescriptor& node);
+void Expect(std::string_view text, const InlineNodeDescriptor& node,
+            bool completion = false);
+TEST(MarkdownInlineParserTest, FormulasKeepLiteralMarkupAndSource) {
+  const std::string body = R"(x_1 * \frac{a}{b} + \$ + <b>&amp;</b>)";
+  for (const auto& markers : std::vector<std::pair<std::string, std::string>>{
+           {"$", "$"}, {"$$", "$$"}, {"\\(", "\\)"}, {"\\[", "\\]"}}) {
+    const auto source = markers.first + body + markers.second;
+    auto root = MarkdownInlineSyntaxParser::Parse(source);
+    ASSERT_EQ(root->Children().size(), 1u) << source;
+    auto* child = root->Children().front().get();
+    ASSERT_EQ(child->GetSyntax(), MarkdownInlineSyntax::kFormula);
+    auto* formula = static_cast<MarkdownFormulaNode*>(child);
+    EXPECT_EQ(formula->GetFormula(), body);
+    EXPECT_EQ(formula->GetText(), source);
+    EXPECT_TRUE(formula->Children().empty());
+    EXPECT_EQ(formula->IsDisplayMode(),
+              markers.first == "$$" || markers.first == "\\[");
+  }
+}
+
+TEST(MarkdownInlineParserTest, FormulaBoundariesPreserveCodeLinksAndCurrency) {
+  Expect(R"($\frac{x_1}{y})",
+         Root({RawText("$"), Escape("f"), RawText("rac{x_1}{y}")}));
+  Expect(R"(\(\frac{x_1}{y})",
+         Root({RawText(R"(\()"), Escape("f"), RawText("rac{x_1}{y}")}));
+  Expect(R"(\$x\$)", Root({Escape("$"), RawText("x"), Escape("$")}));
+  for (const auto* source : {"$x", "$$x$", R"(\(x)", R"(\[x)", "$$"})
+    Expect(source, Root({RawText(source)}));
+  for (const auto* text : {"$5 and $10", "$ x$", "$x $", "$$$x$$$", "$x\ny$"}) {
+    auto root = MarkdownInlineSyntaxParser::Parse(text);
+    for (const auto& child : root->Children()) {
+      EXPECT_NE(child->GetSyntax(), MarkdownInlineSyntax::kFormula) << text;
+    }
+  }
+  auto code = MarkdownInlineSyntaxParser::Parse(R"code(\$x\$ and `$y$`)code");
+  EXPECT_EQ(code->Children().back()->GetSyntax(),
+            MarkdownInlineSyntax::kInlineCode);
+  auto link = MarkdownInlineSyntaxParser::Parse("[link](a$b$c) $x$");
+  ASSERT_EQ(link->Children().size(), 3u);
+  ASSERT_EQ(link->Children()[0]->GetSyntax(), MarkdownInlineSyntax::kLink);
+  EXPECT_EQ(
+      static_cast<MarkdownLinkNode*>(link->Children()[0].get())->GetLink(),
+      "a$b$c");
+  EXPECT_EQ(link->Children()[2]->GetSyntax(), MarkdownInlineSyntax::kFormula);
+  auto partial = MarkdownInlineSyntaxParser::Parse("$x **bold**");
+  EXPECT_EQ(partial->Children().back()->GetSyntax(),
+            MarkdownInlineSyntax::kBold);
+}
+
+TEST(MarkdownInlineParserTest, UnclosedFormulasUseMarkdown) {
+  for (const auto* marker : {"$", "$$", R"(\()", R"(\[)"}) {
+    const std::string prefix = std::string(marker) + "x ";
+    Expect(prefix + R"(**bold** _italic_ [link](url) `code` \*)",
+           Root({RawText(prefix), Bold("*", {RawText("bold")}), RawText(" "),
+                 Italic("_", {RawText("italic")}), RawText(" "),
+                 Link("url", {RawText("link")}), RawText(" "),
+                 InlineCode(1, "code"), RawText(" "), Escape("*")}));
+  }
+}
+
+TEST(MarkdownInlineParserTest, FormulaAfterConsumedLinkDestination) {
+  for (const auto* source :
+       {"{{[label](url}} $x$", "[[label](url]] $x$",
+        "<span>[label](url</span> $x$", "[outer [inner](a$b$c)](d$e$f) $x$",
+        "[first](url) (plain) [second](a$b$c) $x$"}) {
+    SCOPED_TRACE(source);
+    auto root = MarkdownInlineSyntaxParser::Parse(source);
+    ASSERT_FALSE(root->Children().empty());
+    auto* last = root->Children().back().get();
+    ASSERT_EQ(last->GetSyntax(), MarkdownInlineSyntax::kFormula);
+    EXPECT_EQ(static_cast<MarkdownFormulaNode*>(last)->GetFormula(), "x");
+  }
+}
+
+TEST(MarkdownInlineParserTest, RepeatedFormulas) {
+  constexpr size_t kCount = 16000;
+  std::string source;
+  for (size_t i = 0; i < kCount; ++i)
+    source += "$x$ ";
+  auto root = MarkdownInlineSyntaxParser::Parse(source);
+  ASSERT_EQ(root->Children().size(), 2 * kCount);
+  for (size_t i = 0; i < kCount; ++i) {
+    auto* node = root->Children()[2 * i].get();
+    ASSERT_EQ(node->GetSyntax(), MarkdownInlineSyntax::kFormula);
+    EXPECT_EQ(static_cast<MarkdownFormulaNode*>(node)->GetFormula(), "x");
+  }
+}
+
+TEST(MarkdownInlineParserTest, CompleteOpenHtmlInsideOut) {
+  Expect("", Root({}), true);
+  Expect("<tag>", Root({HtmlTag("tag", {}, false)}), true);
+  Expect(R"(prefix <span class="red">**1234**)",
+         Root({RawText("prefix "),
+               HtmlTag("span", {{"class", "red"}},
+                       {Bold("*", {RawText("1234")})}, false)}),
+         true);
+  Expect("<tag>1234</other>",
+         Root({HtmlTag("tag", {RawText("1234</other>")}, false)}), true);
+  Expect(
+      "<tag><tag>1234",
+      Root({HtmlTag("tag", {HtmlTag("tag", {RawText("1234")}, false)}, false)}),
+      true);
+  Expect("<outer><inner>1234</inner>tail ",
+         Root({HtmlTag("outer",
+                       {HtmlTag("inner", {RawText("1234")}), RawText("tail ")},
+                       false)}),
+         true);
+  Expect("<tag>1234</tag><tag>5678",
+         Root({HtmlTag("tag", {RawText("1234")}),
+               HtmlTag("tag", {RawText("5678")}, false)}),
+         true);
+  Expect("<tag>1234<br />5678",
+         Root({HtmlTag(
+             "tag", {RawText("1234"), HtmlTagSelfClose("br"), RawText("5678")},
+             false)}),
+         true);
+  const std::string_view source = R"(<span class="red"><b>value)";
+  auto original = MarkdownInlineSyntaxParser::Parse(source);
+  ASSERT_EQ(original->Children().size(), 1u);
+  EXPECT_EQ(original->Children()[0]->GetSyntax(),
+            MarkdownInlineSyntax::kRawText);
+  auto root = MarkdownInlineSyntaxParser::Parse(source, true);
+  ASSERT_EQ(root->Children().size(), 1u);
+  auto* span = root->Children()[0].get();
+  ASSERT_EQ(span->GetSyntax(), MarkdownInlineSyntax::kInlineHtml);
+  EXPECT_EQ(span->GetText(), source);
+  ASSERT_EQ(span->Children().size(), 1u);
+  EXPECT_EQ(span->Children()[0]->GetSyntax(),
+            MarkdownInlineSyntax::kInlineHtml);
+  EXPECT_EQ(span->Children()[0]->GetText(), "<b>value");
+  auto incomplete = MarkdownInlineSyntaxParser::Parse("<span", true);
+  EXPECT_EQ(incomplete->Children().front()->GetSyntax(),
+            MarkdownInlineSyntax::kRawText);
+}
+
 TEST(MarkdownInlineParserTest, Stars) {
   Expect("*italic*normal text",
          Root({Italic("*", {RawText("italic")}), RawText("normal text")}));
@@ -445,8 +584,9 @@ void ExpectNode(MarkdownInlineNode* node, const InlineNodeDescriptor& desc) {
   }
 }
 
-void Expect(std::string_view text, const InlineNodeDescriptor& node) {
-  auto result = MarkdownInlineSyntaxParser::Parse(text);
+void Expect(std::string_view text, const InlineNodeDescriptor& node,
+            bool completion) {
+  auto result = MarkdownInlineSyntaxParser::Parse(text, completion);
   ExpectNode(result.get(), node);
 }
 }  // namespace serval::markdown::testing
