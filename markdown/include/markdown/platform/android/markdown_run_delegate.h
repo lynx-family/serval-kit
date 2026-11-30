@@ -13,7 +13,7 @@
 
 namespace serval::markdown {
 
-class MarkdownRunDelegate final : public MarkdownDrawable {
+class MarkdownRunDelegate : public MarkdownDrawable {
  public:
   MarkdownRunDelegate(int id, float actual_width, float actual_height,
                       float desire_width, float desire_height, float max_width,
@@ -51,6 +51,10 @@ class MarkdownRunDelegate final : public MarkdownDrawable {
     }
   }
   ~MarkdownRunDelegate() override = default;
+
+ protected:
+  MarkdownRunDelegate(int id, float width, float height)
+      : id_(id), width_(width), height_(height) {}
 
  public:
   int GetID() const { return id_; }

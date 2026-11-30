@@ -21,6 +21,7 @@ enum class MarkdownRunDelegateType : uint8_t {
   kImage = 0,
   kView,
   kBackground,
+  kFormula,
 };
 
 class MarkdownRunDelegate : public MarkdownDrawable {
@@ -40,6 +41,27 @@ class MarkdownRunDelegate : public MarkdownDrawable {
   MarkdownRunDelegateType delegate_type_;
   float desire_width_;
   float desire_height_;
+};
+
+class MarkdownFormulaRunDelegate final : public MarkdownRunDelegate {
+ public:
+  explicit MarkdownFormulaRunDelegate(id<IMarkdownFormula> formula)
+      : MarkdownRunDelegate(formula.advance, formula.descent - formula.ascent,
+                            MarkdownRunDelegateType::kFormula),
+        formula_(formula),
+        baseline_(-formula.ascent) {}
+  void DrawFormula(CGContextRef context, CGRect rect) const {
+    [formula_ drawInContext:context rect:rect];
+  }
+
+ protected:
+  MeasureResult OnMeasure(MeasureSpec spec) override {
+    return {desire_width_, desire_height_, baseline_};
+  }
+
+ private:
+  id<IMarkdownFormula> formula_;
+  float baseline_;
 };
 
 class MarkdownImageRunDelegate : public MarkdownRunDelegate {

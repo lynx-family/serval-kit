@@ -8,19 +8,128 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
 import androidx.test.annotation.UiThreadTest;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public class ServalMarkdownViewTest {
+  @Test
+  public void pendingFormulaRemeasuresAndDrawsWithOriginalSource()
+      throws InterruptedException {
+    class Formula
+        extends MarkdownFormulaRunDelegate implements IResourceLoader {
+      boolean ready;
+      int draws;
+      @Override
+      public float getAdvance() {
+        return 36;
+      }
+      @Override
+      public float getAscent() {
+        return -12;
+      }
+      @Override
+      public float getDescent() {
+        return 4;
+      }
+      @Override
+      public void draw(Canvas canvas, Rect rect) {
+        assertEquals(36, rect.width());
+        assertEquals(16, rect.height());
+        ++draws;
+      }
+      @Override
+      public MarkdownFormulaRunDelegate loadFormula(String text, float size,
+                                                    int color, float width,
+                                                    boolean display) {
+        assertEquals("𝑥_1", text);
+        assertTrue(size > 0 && width > 0 && !display);
+        return ready ? this : null;
+      }
+      @Override
+      public Drawable loadImage(String src) {
+        return null;
+      }
+      @Override
+      public Typeface loadFont(String name, int weight, int style) {
+        return null;
+      }
+      @Override
+      public IMarkdownViewHandle loadInlineView(String id) {
+        return null;
+      }
+    }
+    Formula formula = new Formula();
+    AtomicReference<ServalMarkdownView> owner = new AtomicReference<>();
+    AtomicReference<Handler> layoutHandler = new AtomicReference<>();
+    CountDownLatch requested = new CountDownLatch(1);
+    Runnable layout = () -> {
+      ServalMarkdownView view = owner.get();
+      int width =
+          View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY);
+      view.getMarkdownMeasurer().measure(width, 0);
+      view.getMarkdownMeasurer().align(0, 0);
+      long now = System.nanoTime();
+      view.getMarkdownMeasurer().onLayoutFrame(now);
+      view.onRendererFrame(now);
+      view.layout(0, 0, 240, 80);
+    };
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      ServalMarkdownView view = new ServalMarkdownView(getContext());
+      owner.set(view);
+      layoutHandler.set(new Handler(Looper.myLooper()));
+      view.disableInternalVSync(true);
+      view.setExternalRenderRegion(true);
+      view.setRenderRegion(new RectF(0, 0, 240, 80));
+      view.setResourceLoader(formula);
+      view.setContent("a$𝑥_1$b");
+      layout.run();
+      assertEquals("$", view.getContent(1, 2, Constants.INDEX_TYPE_CHAR));
+      view.getMarkdownMeasurer().setRequestMeasureCallback(
+          requested::countDown);
+    });
+    layoutHandler.get().post(() -> {
+      formula.ready = true;
+      owner.get().getMarkdownMeasurer().markDirty();
+    });
+    assertTrue(requested.await(5, TimeUnit.SECONDS));
+    InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+      ServalMarkdownView view = owner.get();
+      layout.run();
+      assertEquals("$𝑥_1$", view.getContent(1, 2, Constants.INDEX_TYPE_CHAR));
+      view.draw(
+          new Canvas(Bitmap.createBitmap(240, 80, Bitmap.Config.ARGB_8888)));
+      assertTrue(formula.draws > 0);
+      MarkdownResourceManager resources =
+          view.getMarkdownMeasurer().getResourceManager();
+      Drawable image = new ColorDrawable();
+      int imageId = resources.add(image);
+      int formulaId = resources.addFormula(formula);
+      assertNotEquals(imageId >>> 24, formulaId >>> 24);
+      assertEquals(image, resources.getRunDelegate(imageId));
+      assertEquals(formula, resources.getFormula(formulaId));
+      resources.releaseFormula(formulaId);
+      assertEquals(imageId, resources.add(image));
+      view.destroy();
+    });
+  }
+
   private static final class ThreadCheckingMarkdownView
       extends ServalMarkdownView {
     int requestLayoutCount;

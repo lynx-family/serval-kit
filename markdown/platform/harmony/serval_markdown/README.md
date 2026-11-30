@@ -70,6 +70,11 @@ both controls to implement the same pause/resume behavior as Android and iOS.
 measurement. Native font loaders implement `LoadFont(family, weight, style)`
 with numeric weight and style.
 
+Native hosts can implement `IHarmonyResourceLoader::LoadFormula()` to return
+a ready `MarkdownDrawable`. Returning null displays the literal source. A host
+that loads formulas asynchronously marks the measurer dirty on its layout
+thread once the resource is ready.
+
 ## Native configuration and queries
 
 `NativeMarkdownMeasurer::SetConfig()` accepts content completion/ID, animation

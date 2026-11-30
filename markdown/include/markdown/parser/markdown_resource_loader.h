@@ -30,6 +30,15 @@ class MarkdownResourceLoader {
   virtual MarkdownReplacementView LoadReplacementView(void* ud, int32_t id,
                                                       float max_width,
                                                       float max_height) = 0;
+  // Return a ready drawable for the formula without its delimiters, or null to
+  // display the original source. The host can mark layout dirty to retry.
+  virtual std::shared_ptr<MarkdownDrawable> LoadFormula(const char* formula,
+                                                        float font_size,
+                                                        uint32_t color,
+                                                        float max_width,
+                                                        bool display_mode) {
+    return nullptr;
+  }
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_PARSER_MARKDOWN_RESOURCE_LOADER_H_

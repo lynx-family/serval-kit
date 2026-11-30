@@ -16,6 +16,7 @@ class HarmonyMarkdownCanvas : public NativeCanvasHelper,
       : NativeCanvasHelper(tttext::RenderingBackend::kOHOS, canvas),
         canvas_(canvas) {}
   ~HarmonyMarkdownCanvas() override = default;
+  OH_Drawing_Canvas* GetNativeCanvas() const { return canvas_; }
   void ClipPath(MarkdownPath* path) override;
   void DrawMarkdownPath(MarkdownPath* path, tttext::Painter* painter) override;
   void DrawDelegateOnPath(tttext::RunDelegate* run_delegate, MarkdownPath* path,

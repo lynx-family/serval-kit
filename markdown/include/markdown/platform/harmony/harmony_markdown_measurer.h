@@ -56,6 +56,10 @@ class L_EXPORT NativeMarkdownMeasurer : public MarkdownResourceLoader,
   void RequestMeasure() override;
 
   void* LoadFont(const char* family, MarkdownFontWeight weight) override;
+  std::shared_ptr<MarkdownDrawable> LoadFormula(const char* formula,
+                                                float font_size, uint32_t color,
+                                                float max_width,
+                                                bool display_mode) override;
   std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id_selector,
                                                    float max_width,
                                                    float max_height) override;
