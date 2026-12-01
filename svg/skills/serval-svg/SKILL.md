@@ -51,8 +51,8 @@ This skill should answer:
   describe them as interchangeable with numeric object-bounding-box fractions.
 - Keep the answer direct and product-facing.
 - Basic `text` / `tspan` is available with limited attributes on Android, iOS,
-  and Harmony; Skity remains unavailable. Explain system-font differences and
-  do not imply textPath, text stroke, or per-span positioning support.
+  Harmony, and Skity. Explain system-font differences and Skity's limitations
+  for complex-script shaping, bidirectional text, and emoji sequences.
 - Vertex markers support local references, start/mid/end, inline CSS shorthand,
   auto/auto-start-reverse, markerUnits, viewBox, reference points and clipping.
   Explain that context-fill/context-stroke currently support solid colors and

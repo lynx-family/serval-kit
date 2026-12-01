@@ -210,6 +210,16 @@ This builds the dependency and the actual ServalSVG backend, then writes PNGs
 and `results.json` under `build/svg-pattern-percent-skity/runner/results/`.
 Use `--help` to select existing dependency/build directories or a CMake binary.
 
+Run the SVG text pixel checks after building those targets:
+
+```bash
+ctest --test-dir build/svg-pattern-percent-skity/runner --output-on-failure -R '^SkityText'
+```
+
+The checks cover baseline positioning, all three anchors, whitespace advances,
+nested styles, CJK and single-code-point emoji fallback, and opacity. The Metal
+check requires a Metal-enabled Skity build and access to a Metal device.
+
 Harmony's example includes a regression page using the same manifest and
 fixtures. It snapshots the real `SvgRenderNodeController`, waits for embedded
 images and completed rendering, and checks PixelMap RGBA samples. With the

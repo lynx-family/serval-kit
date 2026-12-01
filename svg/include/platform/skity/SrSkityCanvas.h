@@ -105,6 +105,8 @@ class SrSkityCanvas : public canvas::SrCanvas {
                    const SrSVGRenderState& render_state) override;
   void DrawPath(const char*, uint8_t ops[], uint32_t n_ops, float args[],
                 uint32_t n_args, const SrSVGRenderState& render_state) override;
+  void DrawTextBlob(const std::shared_ptr<::skity::TextBlob>& blob, float x,
+                    float y, const ::skity::Paint& paint);
 
   void SetViewBox(float x, float y, float width, float height) override;
 

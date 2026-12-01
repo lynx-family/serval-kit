@@ -88,12 +88,12 @@ PUBLIC_TEXT_REPLACEMENTS = OrderedDict(
             "Android, iOS, Harmony, and Skity can render images when the host app provides image loading support.",
         ),
         (
-            "Android, iOS, and Harmony have paragraph bridges.",
-            "Android, iOS, and Harmony provide basic text rendering.",
+            "Android, iOS, Harmony, and Skity have paragraph bridges.",
+            "Android, iOS, Harmony, and Skity provide basic text rendering.",
         ),
         (
-            "The Skity paragraph factory currently returns no drawable paragraph output.",
-            "Skity does not currently provide usable text rendering.",
+            "Skity measures glyph advances and draws Skity text blobs with system font fallback. The builder maps code points to glyphs in input order.",
+            "Skity uses system fonts for single-line text. Complex-script shaping, bidirectional text, and multi-code-point emoji sequences have limited support.",
         ),
         (
             "Skity supports pure blur and blur-based drop-shadow heuristics.",
@@ -679,7 +679,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 parsed="yes",
                 rendered="partial",
                 render_mode="direct",
-                platform_ready=tag_platform("partial", "partial", "partial", "none"),
+                platform_ready=tag_platform("partial", "partial", "partial", "partial"),
                 supported_attributes=[
                     "id",
                     "fill",
@@ -734,8 +734,9 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     ]
                 ),
                 notes=[
-                    "Android, iOS, and Harmony have paragraph bridges.",
-                    "The Skity paragraph factory currently returns no drawable paragraph output.",
+                    "Android, iOS, Harmony, and Skity have paragraph bridges.",
+                    "Skity measures glyph advances and draws Skity text blobs with system font fallback. The builder maps code points to glyphs in input order.",
+                    "Software rendering of color glyph fill-opacity depends on the linked Skity version.",
                     "Text uses a single paragraph with alphabetic baseline positioning and start/middle/end anchoring.",
                     "Nested tspan inherits fill, color, font size, and fill opacity; text opacity is composed as a whole layer.",
                     "Text fill supports solid colors and currentColor; gradient and pattern text fills are not supported.",
@@ -746,6 +747,8 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     "svg/platform/android/src/main/cpp/SrAndroidParagraphFactory.cc",
                     "svg/platform/iOS/SrIOSParagraph.mm",
                     "svg/include/platform/skity/SrSkityParagraph.h",
+                    "svg/platform/skity/SrSkityParagraph.cc",
+                    "svg/testing/skity/text_runner.mm",
                     "svg/include/platform/harmony/sr_harmony_paragraph.h",
                     "svg/platform/harmony/servalsvg/src/main/cpp/platform/harmony/sr_harmony_paragraph.cc",
                 ],
@@ -760,7 +763,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 parsed="yes",
                 rendered="partial",
                 render_mode="direct",
-                platform_ready=tag_platform("partial", "partial", "partial", "none"),
+                platform_ready=tag_platform("partial", "partial", "partial", "partial"),
                 supported_attributes=[
                     "id",
                     "fill",
@@ -796,6 +799,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 notes=[
                     "TSpan support is limited to paragraph text style accumulation.",
                     "Unspecified fill, color, font size, and fill opacity inherit from the enclosing text span.",
+                    "Software rendering of color glyph fill-opacity depends on the linked Skity version.",
                 ],
                 source_files=[
                     "svg/src/parser/SrSVGDOM.cc",

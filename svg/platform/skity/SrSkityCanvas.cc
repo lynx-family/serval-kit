@@ -541,6 +541,12 @@ canvas::PathFactory* SrSkityCanvas::PathFactory() {
   return path_factory_.get();
 }
 
+void SrSkityCanvas::DrawTextBlob(const std::shared_ptr<::skity::TextBlob>& blob,
+                                 float x, float y,
+                                 const ::skity::Paint& paint) {
+  canvas_->DrawTextBlob(blob, x, y, paint);
+}
+
 void SrSkityCanvas::PushTransformState() {
   transform_stack_.push_back(current_transform_);
 }
