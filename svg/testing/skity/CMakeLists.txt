@@ -3,7 +3,7 @@
 # LICENSE file in the root directory of this source tree.
 
 cmake_minimum_required(VERSION 3.15)
-project(ServalPatternSkityTests LANGUAGES C CXX OBJCXX)
+project(ServalSkityTests LANGUAGES C CXX OBJCXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_OBJCXX_STANDARD 17)
@@ -25,12 +25,32 @@ file(GLOB SERVAL_SOURCES CONFIGURE_DEPENDS
   "${SERVAL_ROOT}/svg/src/element/*.c"
   "${SERVAL_ROOT}/svg/src/utils/*.cc"
   "${SERVAL_ROOT}/svg/src/utils/*.c")
-add_executable(pattern_percent_runner pattern_percent_runner.mm ${SERVAL_SOURCES}
+add_library(serval_skity_test_backend STATIC ${SERVAL_SOURCES}
   "${SERVAL_ROOT}/svg/platform/skity/SrSkityCanvas.cc"
   "${SERVAL_ROOT}/svg/platform/skity/SrSkityParagraph.cc")
-target_include_directories(pattern_percent_runner PRIVATE
+target_include_directories(serval_skity_test_backend PUBLIC
   "${SERVAL_ROOT}/svg/include" "${SKITY_SOURCE_DIR}/include" "${SKITY_BUILD_DIR}/include")
+target_compile_definitions(serval_skity_test_backend PUBLIC SR_SVG_MIN_LOG_LEVEL=3)
+target_link_libraries(serval_skity_test_backend PUBLIC "${SKITY_LIBRARY}"
+  "-framework CoreGraphics" "-framework CoreText")
+
+add_executable(pattern_percent_runner pattern_percent_runner.mm)
 target_compile_options(pattern_percent_runner PRIVATE "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
-target_compile_definitions(pattern_percent_runner PRIVATE SR_SVG_MIN_LOG_LEVEL=3)
-target_link_libraries(pattern_percent_runner PRIVATE "${SKITY_LIBRARY}"
-  "-framework Foundation" "-framework CoreGraphics" "-framework CoreText" "-framework ImageIO")
+target_link_libraries(pattern_percent_runner PRIVATE serval_skity_test_backend
+  "-framework Foundation" "-framework ImageIO")
+
+add_executable(text_runner text_runner.mm)
+target_compile_options(text_runner PRIVATE -fobjc-arc)
+target_link_libraries(text_runner PRIVATE serval_skity_test_backend "-framework Foundation")
+enable_testing()
+add_test(NAME SkityTextSoftware COMMAND text_runner)
+
+if(EXISTS "${SKITY_BUILD_DIR}/CMakeCache.txt")
+  load_cache("${SKITY_BUILD_DIR}" READ_WITH_PREFIX DEPENDENCY_ SKITY_MTL_BACKEND)
+endif()
+if(DEPENDENCY_SKITY_MTL_BACKEND)
+  target_compile_definitions(text_runner PRIVATE SR_SKITY_TEST_METAL)
+  target_link_libraries(text_runner PRIVATE "-framework Metal" "-framework QuartzCore")
+  add_test(NAME SkityTextMetal COMMAND text_runner --metal)
+  set_tests_properties(SkityTextMetal PROPERTIES SKIP_RETURN_CODE 77)
+endif()

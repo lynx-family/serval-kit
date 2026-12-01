@@ -195,9 +195,8 @@ The main partial-support areas are:
   Geometry currently uses raw stored length values in `SrSVGImage::onDraw()`,
   so non-px / percentage behavior is not fully audited.
 - `text`, `tspan`
-  Android, iOS, and Harmony have text bridges, but the support surface is much smaller
-  than generic SVG presentation attributes suggest. Stroke-oriented text
-  styling is not really rendered. The Skity text backend is still stubbed.
+  Android, iOS, Harmony, and Skity have text bridges for single-line text
+  with solid fill, basic positioning, and nested styles.
 - `filter`, `feGaussianBlur`, `feOffset`, `feColorMatrix`
   The parser and node model recognize them, but actual filter execution is
   gated behind `SrCanvas::SupportsFilters()`, and only Skity enables that.
@@ -312,16 +311,14 @@ Harmony API note:
 - `SvgData` does not expose `color`. `color` is intentionally exposed only on
   `SvgView` to avoid duplicated public entry points and precedence ambiguity.
 
-Current gaps:
-
-- text paragraphs are stubbed
-- filter support is partial and heuristic-based
+Filter support is partial and heuristic-based.
 
 Key files:
 
 - `svg/include/platform/skity/SrSkityCanvas.h`
 - `svg/platform/skity/SrSkityCanvas.cc`
 - `svg/include/platform/skity/SrSkityParagraph.h`
+- `svg/platform/skity/SrSkityParagraph.cc`
 
 ## Important Behavior Notes
 
@@ -411,7 +408,17 @@ Because text goes through paragraph bridges instead of shape stroking/filling:
 - generic shape-style attributes on text are not a good proxy for text support
 - Harmony uses NativeDrawing's alphabetic baseline and measured line width for SVG positioning
 - the paragraph retains its font collection until typography destruction, independently of the factory
-- Skity text remains unavailable; textPath, text stroke, per-span opacity and transforms remain unsupported
+- Skity builds text blobs using the default typeface and system glyph fallback.
+  It sums glyph advances across spans, including whitespace and transparent
+  spans, and draws all spans on the SVG alphabetic baseline.
+- Skity forwards run alpha to the canvas. Software rendering of color glyph
+  fill-opacity depends on the linked Skity version.
+- Skity's code-point-to-glyph mapping has limitations for complex-script
+  shaping, bidirectional text, and multi-code-point emoji sequences.
+- `textPath`, text stroke, and per-span opacity and transforms remain unsupported
+- `svg/testing/skity/text_runner.mm` checks text pixels on the software and
+  Metal canvases for baselines, anchors, nested styles, CJK and emoji
+  fallback, and opacity.
 - `svg/testing/harmony/` compares SVG pixels with independently built native typography on a device
 
 ### Filter Support Is Backend-Gated

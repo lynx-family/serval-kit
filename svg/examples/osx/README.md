@@ -224,6 +224,10 @@ This project is pre-configured with:
 
 ### Building the Skity Library
 
+The SVG text backend was verified with Skity
+[`c41bad8`](https://github.com/lynx-family/skity/commit/c41bad8efb990639f4c5388ee307540b1e448702).
+Use a CoreText-enabled build for macOS system font fallback.
+
 Due to the large number of Skity library source files, it is recommended to use Skity's provided packaging script to build an xcframework:
 
 ```bash

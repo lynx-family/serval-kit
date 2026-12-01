@@ -554,7 +554,7 @@
         "android": "partial",
         "ios": "partial",
         "harmony": "partial",
-        "skity": "unsupported"
+        "skity": "partial"
       },
       "supported_attributes": [
         "id",
@@ -582,8 +582,9 @@
         "clip-path": "clip-path behavior on text is unreliable in the current renderer."
       },
       "caveats": [
-        "Android, iOS, and Harmony provide basic text rendering.",
-        "Skity does not currently provide usable text rendering.",
+        "Android, iOS, Harmony, and Skity provide basic text rendering.",
+        "Skity uses system fonts for single-line text. Complex-script shaping, bidirectional text, and multi-code-point emoji sequences have limited support.",
+        "Software rendering of color glyph fill-opacity depends on the linked Skity version.",
         "Text uses a single paragraph with alphabetic baseline positioning and start/middle/end anchoring.",
         "Nested tspan inherits fill, color, font size, and fill opacity; text opacity is composed as a whole layer.",
         "Text fill supports solid colors and currentColor; gradient and pattern text fills are not supported."
@@ -595,7 +596,7 @@
         "android": "partial",
         "ios": "partial",
         "harmony": "partial",
-        "skity": "unsupported"
+        "skity": "partial"
       },
       "supported_attributes": [
         "id",
@@ -615,7 +616,8 @@
       },
       "caveats": [
         "tspan support is limited to incremental text styling.",
-        "Unspecified fill, color, font size, and fill opacity inherit from the enclosing text span."
+        "Unspecified fill, color, font size, and fill opacity inherit from the enclosing text span.",
+        "Software rendering of color glyph fill-opacity depends on the linked Skity version."
       ]
     },
     "linearGradient": {

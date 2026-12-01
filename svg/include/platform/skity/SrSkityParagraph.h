@@ -7,41 +7,53 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "canvas/SrParagraph.h"
+#include "skity/text/text_blob.hpp"
 
-namespace serval {
-namespace svg {
-namespace canvas {
+namespace serval::svg::canvas {
 
-class SrSkityParagraph : public Paragraph {
+class SrSkityParagraph final : public Paragraph {
  public:
-  SrSkityParagraph() = default;
-  ~SrSkityParagraph() = default;
-  void Layout(float max_width) override{};
-  void Draw(SrCanvas* canvas, float x, float y) override{};
+  struct StyledText {
+    std::string text;
+    SrTextStyle style;
+  };
+
+  SrSkityParagraph(std::vector<StyledText> text, SrParagraphStyle style);
+  void Layout(float max_width) override;
+  void Draw(SrCanvas* canvas, float x, float y) override;
+
+ private:
+  struct DrawRun {
+    std::shared_ptr<::skity::TextBlob> blob;
+    ::skity::Paint paint;
+    float offset;
+  };
+
+  std::vector<StyledText> text_;
+  SrParagraphStyle style_;
+  std::vector<DrawRun> draw_runs_;
+  float width_ = 0.f;
 };
 
-class SrSkityParagraphFactory : public ParagraphFactory {
+class SrSkityParagraphFactory final : public ParagraphFactory {
  public:
-  SrSkityParagraphFactory(const SrCanvas* srCanvas){
-      //TODO  create paragraphFactory
-  };
-  ~SrSkityParagraphFactory() = default;
+  explicit SrSkityParagraphFactory(const SrCanvas* canvas);
+  std::unique_ptr<Paragraph> CreateParagraph() override;
+  void PushTextStyle(const SrTextStyle& style) override;
+  void PopTextStyle() override;
+  void SetParagraphStyle(SrParagraphStyle&& style) override;
+  void AddText(const std::string& text) override;
+  void Reset() override;
 
-  std::unique_ptr<Paragraph> CreateParagraph() override {
-    //TODO  adapt to paragraph
-    return std::unique_ptr<SrSkityParagraph>();
-  };
-  void PushTextStyle(const SrTextStyle& style) override{};
-  void PopTextStyle() override{};
-  void SetParagraphStyle(SrParagraphStyle&& style) override{};
-  void AddText(const std::string& text) override{};
-  void Reset() override{};
+ private:
+  SrParagraphStyle paragraph_style_;
+  std::vector<SrTextStyle> style_stack_;
+  std::vector<SrSkityParagraph::StyledText> text_;
 };
 
-}  // namespace canvas
-}  // namespace svg
-}  // namespace serval
+}  // namespace serval::svg::canvas
 
 #endif  // SVG_INCLUDE_PLATFORM_SKITY_SRSKITYPARAGRAPH_H_

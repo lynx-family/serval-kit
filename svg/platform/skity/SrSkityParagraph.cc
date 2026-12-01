@@ -3,17 +3,148 @@
 // LICENSE file in the root directory of this source tree.
 
 #include "platform/skity/SrSkityParagraph.h"
-#include "canvas/SrParagraph.h"
-namespace serval {
-namespace svg {
-namespace canvas {
 
-std::unique_ptr<canvas::ParagraphFactory> CreateParagraphFactoryFactory(
-    const SrCanvas* srCanvas) {
-  return std::unique_ptr<canvas::ParagraphFactory>(
-      new canvas::SrSkityParagraphFactory(srCanvas));
+#include <cmath>
+#include <numeric>
+#include <unordered_map>
+#include <utility>
+
+#include "platform/skity/SrSkityCanvas.h"
+#include "skity/text/font_manager.hpp"
+
+namespace serval::svg::canvas {
+namespace {
+
+class SystemFontFallback final : public ::skity::TypefaceDelegate {
+ public:
+  explicit SystemFontFallback(::skity::FontManager& fonts) : fonts_(fonts) {}
+
+  std::shared_ptr<::skity::Typeface> Fallback(
+      ::skity::Unichar character, const ::skity::Paint& paint) override {
+    auto [entry, inserted] = matches_.try_emplace(character);
+    if (inserted) {
+      entry->second = fonts_.MatchFamilyStyleCharacter(
+          nullptr, paint.GetTypeface()->GetFontStyle(), nullptr, 0, character);
+    }
+    return entry->second;
+  }
+
+  std::vector<std::vector<::skity::Unichar>> BreakTextRun(
+      const char*) override {
+    return {};
+  }
+
+ private:
+  ::skity::FontManager& fonts_;
+  std::unordered_map<::skity::Unichar, std::shared_ptr<::skity::Typeface>>
+      matches_;
+};
+
+}  // namespace
+
+std::unique_ptr<ParagraphFactory> CreateParagraphFactoryFactory(
+    const SrCanvas* canvas) {
+  return std::make_unique<SrSkityParagraphFactory>(canvas);
 }
 
-}  // namespace canvas
-}  // namespace svg
-}  // namespace serval
+SrSkityParagraph::SrSkityParagraph(std::vector<StyledText> text,
+                                   SrParagraphStyle style)
+    : text_(std::move(text)), style_(style) {}
+
+void SrSkityParagraph::Layout(float /*max_width*/) {
+  // SVG text uses a single unwrapped line, with all runs on the same baseline.
+  draw_runs_.clear();
+  width_ = 0.f;
+  const auto fonts = ::skity::FontManager::RefDefault();
+  const auto typeface = fonts->GetDefaultTypeface(::skity::FontStyle());
+  if (!typeface) {
+    return;
+  }
+
+  SystemFontFallback fallback(*fonts);
+  ::skity::TextBlobBuilder builder;
+  std::vector<float> advances;
+  for (const auto& run : text_) {
+    ::skity::Paint paint;
+    paint.SetStyle(::skity::Paint::kFill_Style);
+    paint.SetFillColor(run.style.color);
+    paint.SetAntiAlias(true);
+    paint.SetTextSize(run.style.font_size);
+    paint.SetTypeface(typeface);
+    auto blob = builder.BuildTextBlob(run.text.c_str(), paint, &fallback);
+    if (!blob || blob->GetTextRun().empty()) {
+      continue;
+    }
+
+    // Ink bounds omit the advance of spaces and include glyph overhangs.
+    // Use the advances of the actual glyphs, including fallback glyphs.
+    float end = width_;
+    for (const auto& glyph_run : blob->GetTextRun()) {
+      const auto& glyphs = glyph_run.GetGlyphInfo();
+      if (glyphs.empty()) {
+        continue;
+      }
+      advances.resize(glyphs.size());
+      glyph_run.GetFont().GetWidths(
+          glyphs.data(), static_cast<int>(glyphs.size()), advances.data());
+      end = std::accumulate(advances.begin(), advances.end(), end);
+    }
+    if (!std::isfinite(end)) {
+      return;
+    }
+    if (paint.GetAlpha() != 0) {
+      draw_runs_.push_back({std::move(blob), std::move(paint), width_});
+    }
+    width_ = end;
+  }
+}
+
+void SrSkityParagraph::Draw(SrCanvas* canvas, float x, float y) {
+  if (style_.text_anchor == SR_SVG_TEXT_ANCHOR_MIDDLE) {
+    x -= width_ / 2.f;
+  } else if (style_.text_anchor == SR_SVG_TEXT_ANCHOR_END) {
+    x -= width_;
+  }
+  auto* skity_canvas = static_cast<skity::SrSkityCanvas*>(canvas);
+  for (const auto& run : draw_runs_) {
+    skity_canvas->DrawTextBlob(run.blob, x + run.offset, y, run.paint);
+  }
+}
+
+SrSkityParagraphFactory::SrSkityParagraphFactory(const SrCanvas*) {
+  Reset();
+}
+
+std::unique_ptr<Paragraph> SrSkityParagraphFactory::CreateParagraph() {
+  return std::make_unique<SrSkityParagraph>(text_, paragraph_style_);
+}
+
+void SrSkityParagraphFactory::PushTextStyle(const SrTextStyle& style) {
+  style_stack_.push_back(style);
+}
+
+void SrSkityParagraphFactory::PopTextStyle() {
+  if (style_stack_.size() > 1) {
+    style_stack_.pop_back();
+  }
+}
+
+void SrSkityParagraphFactory::SetParagraphStyle(SrParagraphStyle&& style) {
+  paragraph_style_ = style;
+}
+
+void SrSkityParagraphFactory::AddText(const std::string& text) {
+  const auto& style = style_stack_.back();
+  if (!text.empty() && std::isfinite(style.font_size) &&
+      style.font_size > 0.f) {
+    text_.push_back({text, style});
+  }
+}
+
+void SrSkityParagraphFactory::Reset() {
+  paragraph_style_ = {SR_SVG_TEXT_ANCHOR_START};
+  style_stack_.assign(1, {NSVG_RGB(0, 0, 0), 14.f});
+  text_.clear();
+}
+
+}  // namespace serval::svg::canvas

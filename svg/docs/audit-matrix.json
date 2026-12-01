@@ -4343,7 +4343,7 @@
         "android": "partial",
         "ios": "partial",
         "harmony": "partial",
-        "skity": "none"
+        "skity": "partial"
       },
       "attributes": {
         "supported": [
@@ -4373,8 +4373,9 @@
         }
       },
       "notes": [
-        "Android, iOS, and Harmony have paragraph bridges.",
-        "The Skity paragraph factory currently returns no drawable paragraph output.",
+        "Android, iOS, Harmony, and Skity have paragraph bridges.",
+        "Skity measures glyph advances and draws Skity text blobs with system font fallback. The builder maps code points to glyphs in input order.",
+        "Software rendering of color glyph fill-opacity depends on the linked Skity version.",
         "Text uses a single paragraph with alphabetic baseline positioning and start/middle/end anchoring.",
         "Nested tspan inherits fill, color, font size, and fill opacity; text opacity is composed as a whole layer.",
         "Text fill supports solid colors and currentColor; gradient and pattern text fills are not supported."
@@ -4391,6 +4392,7 @@
         "examples/android/app/src/main/assets/svg/text-anchor-mixed.svg",
         "examples/android/app/src/main/assets/svg/text-basic-harmony.svg",
         "examples/android/app/src/main/assets/svg/text-binary-decimal.svg",
+        "examples/android/app/src/main/assets/svg/text-emoji-translateion.svg",
         "examples/android/app/src/main/assets/svg/text-opacity-compositing.svg",
         "examples/android/app/src/main/assets/svg/text-whitespace-inheritance.svg",
         "examples/android/app/src/main/assets/svg/text.svg",
@@ -4410,6 +4412,7 @@
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-anchor-mixed.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-basic-harmony.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-binary-decimal.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/text-emoji-translateion.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-opacity-compositing.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-whitespace-inheritance.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text.svg",
@@ -4429,6 +4432,7 @@
         "examples/iOS/ServalPark/ServalPark/svg/text-anchor-mixed.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-basic-harmony.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-binary-decimal.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/text-emoji-translateion.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-opacity-compositing.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-whitespace-inheritance.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text.svg",
@@ -4450,6 +4454,7 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/mask-luminance-gradient-test.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/mask-luminance-test.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/paths.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text-emoji-translateion.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/vector-effect-dash.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/vector-effect-gradient-line.svg",
@@ -4459,6 +4464,7 @@
         "test_cases/text-anchor-mixed.svg",
         "test_cases/text-basic-harmony.svg",
         "test_cases/text-binary-decimal.svg",
+        "test_cases/text-emoji-translateion.svg",
         "test_cases/text-opacity-compositing.svg",
         "test_cases/text-whitespace-inheritance.svg",
         "test_cases/text.svg"
@@ -4471,6 +4477,8 @@
           "svg/platform/android/src/main/cpp/SrAndroidParagraphFactory.cc",
           "svg/platform/iOS/SrIOSParagraph.mm",
           "svg/include/platform/skity/SrSkityParagraph.h",
+          "svg/platform/skity/SrSkityParagraph.cc",
+          "svg/testing/skity/text_runner.mm",
           "svg/include/platform/harmony/sr_harmony_paragraph.h",
           "svg/platform/harmony/servalsvg/src/main/cpp/platform/harmony/sr_harmony_paragraph.cc"
         ],
@@ -4497,7 +4505,7 @@
         "android": "partial",
         "ios": "partial",
         "harmony": "partial",
-        "skity": "none"
+        "skity": "partial"
       },
       "attributes": {
         "supported": [
@@ -4519,7 +4527,8 @@
       },
       "notes": [
         "TSpan support is limited to paragraph text style accumulation.",
-        "Unspecified fill, color, font size, and fill opacity inherit from the enclosing text span."
+        "Unspecified fill, color, font size, and fill opacity inherit from the enclosing text span.",
+        "Software rendering of color glyph fill-opacity depends on the linked Skity version."
       ],
       "examples": [
         "examples/android/app/src/main/assets/svg/invalid-text-mismatched-close-tag.svg",

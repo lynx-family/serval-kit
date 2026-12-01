@@ -108,6 +108,9 @@ Always evaluate all layers:
   measured-width anchoring, nested style inheritance, opacity, and font
   collection lifetime with `svg/tools/run_harmony_text_tests.py`; the tests
   compare real SVG pixels against independent native typography on a device.
+- For Skity text, run the software and Metal CTest cases in `svg/testing/skity`.
+  They check alphabetic baselines, whitespace advances, nested styles,
+  system-font fallback for CJK and single-code-point emoji, and layered opacity.
 - For markers, verify original path vertices and endpoint tangents rather than
   flattened curves. Distinguish whole-path start/end from mid vertices across
   subpaths. Check definition style ancestry, explicit context paint, clipping,
