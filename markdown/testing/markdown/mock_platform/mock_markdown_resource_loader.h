@@ -12,6 +12,7 @@
 
 #include "markdown/parser/markdown_resource_loader.h"
 #include "markdown/style/markdown_gradient.h"
+#include "testing/markdown/mock_platform/mock_markdown_font.h"
 #include "testing/markdown/mock_platform/mock_markdown_platform_view.h"
 #include "testing/markdown/mock_platform/mock_run_delegate.h"
 namespace serval::markdown {
@@ -47,7 +48,8 @@ class MockMarkdownResourceLoader : public MarkdownResourceLoader {
                                               float max_height) override {
     return {};
   }
-  void* LoadFont(const char* family, MarkdownFontWeight weight) override {
+  textra_host::FontDescriptor LoadFont(const char* family,
+                                       MarkdownFontWeight weight) override {
     std::string font = family;
     if (weight > MarkdownFontWeight::kBold) {
       font += "_" + std::to_string(static_cast<int32_t>(weight)) + "_";
@@ -57,9 +59,9 @@ class MockMarkdownResourceLoader : public MarkdownResourceLoader {
       const auto index = font_cache_.size();
       font_cache_[font] = index;
       family_cache_[index] = font;
-      return reinterpret_cast<void*>(index);
+      return MockMarkdownFont();
     } else {
-      return reinterpret_cast<void*>(find->second);
+      return MockMarkdownFont();
     }
   }
   std::unordered_map<std::string, size_t> font_cache_;

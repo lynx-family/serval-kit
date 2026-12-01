@@ -128,10 +128,10 @@ void MarkdownViewMeasurer::InitialDocument() {
 SizeF MarkdownViewMeasurer::Measure(MeasureSpec spec) {
   did_layout_in_last_measure_ = false;
 
-  if (spec.width_mode_ == tttext::LayoutMode::kIndefinite && spec.width_ <= 0) {
+  if (spec.width_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE && spec.width_ <= 0) {
     spec.width_ = MeasureSpec::LAYOUT_MAX_SIZE;
   }
-  if (spec.height_mode_ == tttext::LayoutMode::kIndefinite) {
+  if (spec.height_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE) {
     spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
   }
 

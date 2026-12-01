@@ -67,7 +67,7 @@ class AndroidMarkdownView : public MarkdownPlatformView {
   void UpdateObject(JNIEnv* env, jobject ref);
   void RequestDraw() override;
   void Align(float left, float top) final;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {
     SetVisibility(true);
   }
   void SetVisibility(bool visible) final;

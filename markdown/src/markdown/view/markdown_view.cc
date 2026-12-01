@@ -274,7 +274,7 @@ void MarkdownView::Align(float x, float y) {
                   layout_data_.custom_cursor_position_.y_);
   }
 }
-void MarkdownView::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
+void MarkdownView::Draw(MarkdownCanvas* canvas, float x, float y) {
   ConsumeRendererBundleIfNeeded();
   renderer_.Draw(canvas, x, y);
 }

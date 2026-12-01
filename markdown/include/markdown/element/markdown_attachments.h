@@ -47,9 +47,9 @@ class L_EXPORT MarkdownTextAttachment {
  public:
   MarkdownTextAttachment() = default;
   ~MarkdownTextAttachment() = default;
-  void DrawOnRect(tttext::ICanvasHelper* canvas, RectF rect,
+  void DrawOnRect(MarkdownCanvas* canvas, RectF rect,
                   MarkdownContext* context) const;
-  void DrawOnMultiLines(tttext::ICanvasHelper* canvas,
+  void DrawOnMultiLines(MarkdownCanvas* canvas,
                         const std::vector<RectF>& lines_rect,
                         float total_length = 0,
                         MarkdownContext* context = nullptr) const;
@@ -67,11 +67,11 @@ class L_EXPORT MarkdownTextAttachment {
   MarkdownAttachmentLineStyle border_bottom_;
 
  protected:
-  static void DrawLine(tttext::ICanvasHelper* canvas, PointF start, PointF end,
+  static void DrawLine(MarkdownCanvas* canvas, PointF start, PointF end,
                        const MarkdownLengthContext& context,
                        const MarkdownAttachmentLineStyle& style, float width,
                        MarkdownContext* markdown_context);
-  static void DrawRect(tttext::ICanvasHelper* canvas, RectF rect,
+  static void DrawRect(MarkdownCanvas* canvas, RectF rect,
                        const MarkdownAttachmentRectStyle& style,
                        MarkdownContext* markdown_context);
 };

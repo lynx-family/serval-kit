@@ -13,19 +13,19 @@ class HarmonyMarkdownCanvas : public NativeCanvasHelper,
                               public MarkdownCanvasExtend {
  public:
   explicit HarmonyMarkdownCanvas(OH_Drawing_Canvas* canvas)
-      : NativeCanvasHelper(tttext::RenderingBackend::kOHOS, canvas),
+      : NativeCanvasHelper(TEXTRA_RENDERING_BACKEND_OHOS, canvas),
         canvas_(canvas) {}
   ~HarmonyMarkdownCanvas() override = default;
   OH_Drawing_Canvas* GetNativeCanvas() const { return canvas_; }
   void ClipPath(MarkdownPath* path) override;
-  void DrawMarkdownPath(MarkdownPath* path, tttext::Painter* painter) override;
-  void DrawDelegateOnPath(tttext::RunDelegate* run_delegate, MarkdownPath* path,
-                          tttext::Painter* painter) override;
+  void DrawMarkdownPath(MarkdownPath* path, MarkdownPaint* painter) override;
+  void DrawDelegateOnPath(MarkdownInlineObject* run_delegate,
+                          MarkdownPath* path, MarkdownPaint* painter) override;
   void DrawLinearGradientOnRect(MarkdownLinearGradient* gradient, RectF rect,
-                                tttext::Painter* painter) override;
+                                MarkdownPaint* painter) override;
   void DrawLinearGradientOnPath(MarkdownLinearGradient* gradient,
                                 MarkdownPath* path, RectF bounds,
-                                tttext::Painter* painter) override;
+                                MarkdownPaint* painter) override;
 
  private:
   OH_Drawing_Canvas* canvas_;

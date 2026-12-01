@@ -14,27 +14,37 @@ namespace serval::markdown::example {
 SkityMarkdownPlatform::SkityMarkdownPlatform(std::filesystem::path font_root)
     : font_manager_(
           std::make_shared<SkityDemoFontManager>(std::move(font_root))),
-      font_collection_(MakeFontCollection(font_manager_)),
-      text_layout_(&font_collection_, tttext::kSelfRendering) {}
+      text_layout_() {
+  auto owner =
+      std::make_unique<std::shared_ptr<SkityDemoFontManager>>(font_manager_);
+  textra_font_manager_options_t fonts{};
+  fonts.struct_size = sizeof(fonts);
+  fonts.font_manager = owner.get();
+  fonts.manager_callbacks = &SkityDemoFontManager::Callbacks();
+  fonts.typeface_callbacks = &textra_host::SkityTypefaceCallbacks();
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend =
+      textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
+  options.default_font_manager = &fonts;
+  textra_text_layout_t* layout = nullptr;
+  if (textra_text_layout_create(&options, &layout) == TEXTRA_STATUS_OK) {
+    owner.release();
+    text_layout_ = MarkdownTextEngine(layout, textra_text_layout_destroy);
+  }
+}
 
-tttext::TextLayout* SkityMarkdownPlatform::GetTextLayout() {
-  return &text_layout_;
+MarkdownTextEngine SkityMarkdownPlatform::GetTextLayout() {
+  return text_layout_;
 }
 
 MarkdownCanvasExtend* SkityMarkdownPlatform::GetMarkdownCanvasExtend(
-    tttext::ICanvasHelper* canvas) {
+    MarkdownCanvas* canvas) {
   return static_cast<SkityMarkdownCanvas*>(canvas);
 }
 
 SkityDemoFontManager* SkityMarkdownPlatform::GetFontManager() const {
   return font_manager_.get();
-}
-
-tttext::FontmgrCollection SkityMarkdownPlatform::MakeFontCollection(
-    const std::shared_ptr<SkityDemoFontManager>& font_manager) {
-  tttext::FontmgrCollection font_collection(nullptr);
-  font_collection.SetAssetFontManager(font_manager);
-  return font_collection;
 }
 
 }  // namespace serval::markdown::example

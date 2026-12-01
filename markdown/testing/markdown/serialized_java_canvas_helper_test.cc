@@ -8,15 +8,20 @@
 #include <vector>
 
 #include "markdown/platform/android/internal/serialized_java_canvas_helper.h"
-#include "mock_platform/mock_markdown_shaper.h"
 
 namespace serval {
 namespace markdown {
 
 namespace {
+textra_backend_paint_t DefaultPaint() {
+  textra_backend_paint_t paint{};
+  paint.struct_size = sizeof(paint);
+  paint.text_size = 14;
+  return paint;
+}
 class CommandReader {
  public:
-  explicit CommandReader(const BufferOutputStream& buffer)
+  explicit CommandReader(BufferOutputStream& buffer)
       : data_(buffer.GetBuffer()), size_(buffer.GetSize()) {}
 
   template <typename T>
@@ -59,10 +64,12 @@ TEST(SerializedJavaCanvasHelper, KeepsExistingBufferDefaultByteOrder) {
 
 TEST(SerializedJavaCanvasHelper,
      PreservesJavaTransformOpcodesAndFloatEncoding) {
-  internal::SerializedJavaCanvasHelper canvas;
-  canvas.Save();
-  canvas.Translate(1.f, 2.f);
-  canvas.Restore();
+  internal::SerializedJavaCanvas canvas;
+  auto options = canvas.Options();
+  const auto& api = *options.callbacks;
+  api.save(options.userdata, options.native_canvas);
+  api.translate(options.userdata, options.native_canvas, 1.f, 2.f);
+  api.restore(options.userdata, options.native_canvas);
   const std::vector<uint8_t> expected = {2, 4, 0, 0,    0x80, 0x3f,
                                          0, 0, 0, 0x40, 3};
   auto& buffer = canvas.GetBuffer();
@@ -71,20 +78,20 @@ TEST(SerializedJavaCanvasHelper,
             expected);
   canvas.ClearBuffer();
   EXPECT_EQ(buffer.GetSize(), 0u);
-  canvas.Save();
+  api.save(options.userdata, options.native_canvas);
   ASSERT_EQ(buffer.GetSize(), 1u);
   EXPECT_EQ(buffer.GetBuffer()[0], 2u);
 }
 
 TEST(SerializedJavaCanvasHelper, PreservesPaintAndLinearGradientEncoding) {
-  using ttoffice::tttext::Painter;
-  using ttoffice::tttext::ResolvedGradient;
-  internal::SerializedJavaCanvasHelper canvas;
-  Painter paint;
-  paint.SetFillColor(0xff030201);
-  paint.SetStrokeWidth(1.f);
-  paint.SetTextSize(16.f);
-  canvas.DrawRect(1, 2, 3, 4, &paint);
+  internal::SerializedJavaCanvas canvas;
+  auto options = canvas.Options();
+  const auto& api = *options.callbacks;
+  auto paint = DefaultPaint();
+  paint.fill_color = 0xff030201;
+  paint.stroke_width = 1.f;
+  paint.text_size = 16.f;
+  api.draw_rect(options.userdata, options.native_canvas, 1, 2, 3, 4, &paint);
   std::vector<uint8_t> expected = {
       14, 0, 0,    0x80, 0x3f, 0,    0,    0,    0x40, 0, 0, 0x40, 0x40,
       0,  0, 0x80, 0x40, 0,    0,    0x80, 0x3f, 1,    2, 3, 0xff, 0,
@@ -94,13 +101,18 @@ TEST(SerializedJavaCanvasHelper, PreservesPaintAndLinearGradientEncoding) {
                                  buffer.GetBuffer() + buffer.GetSize()),
             expected);
 
-  auto gradient = std::make_shared<ResolvedGradient>();
-  gradient->end = {1, 2};
-  gradient->colors = {0xff030201, 0xff060504};
-  gradient->positions = {0, 1};
-  paint.SetFillGradient(gradient);
+  const uint32_t colors[] = {0xff030201, 0xff060504};
+  const float positions[] = {0, 1};
+  textra_backend_gradient_view_t gradient{};
+  gradient.struct_size = sizeof(gradient);
+  gradient.type = TEXTRA_GRADIENT_TYPE_LINEAR;
+  gradient.end = {1, 2};
+  gradient.colors = colors;
+  gradient.positions = positions;
+  gradient.stop_count = 2;
+  paint.gradient = &gradient;
   canvas.ClearBuffer();
-  canvas.DrawRect(1, 2, 3, 4, &paint);
+  api.draw_rect(options.userdata, options.native_canvas, 1, 2, 3, 4, &paint);
   expected.back() = 0x20;
   const std::vector<uint8_t> gradient_bytes = {
       1, 0, 0, 0, 0, 0,    0, 0, 0, 0,    0, 0x80, 0x3f, 0, 0, 0, 0x40, 2,   0,
@@ -112,16 +124,20 @@ TEST(SerializedJavaCanvasHelper, PreservesPaintAndLinearGradientEncoding) {
 }
 
 TEST(SerializedJavaCanvasHelper, PreservesClipAndShapeCommands) {
-  internal::SerializedJavaCanvasHelper canvas;
-  auto paint = canvas.CreatePainter();
-  canvas.ClipRect(1, 2, 3, 4, true);
-  canvas.DrawLine(5, 6, 7, 8, paint.get());
-  paint->SetBold(true);
-  paint->SetItalic(true);
-  paint->SetUnderLine(true);
-  paint->SetCap(tttext::Cap::kRound_Cap);
-  canvas.DrawCircle(9, 10, 11, paint.get());
-  canvas.DrawRoundRect(12, 13, 14, 15, 16, paint.get());
+  internal::SerializedJavaCanvas canvas;
+  auto options = canvas.Options();
+  const auto& api = *options.callbacks;
+  auto paint = DefaultPaint();
+  api.clip_rect(options.userdata, options.native_canvas, 1, 2, 3, 4,
+                TEXTRA_TRUE);
+  api.draw_line(options.userdata, options.native_canvas, 5, 6, 7, 8, &paint);
+  paint.bold = 1;
+  paint.italic = 1;
+  paint.underline = 1;
+  paint.cap = 1;
+  api.draw_circle(options.userdata, options.native_canvas, 9, 10, 11, &paint);
+  api.draw_round_rect(options.userdata, options.native_canvas, 12, 13, 14, 15,
+                      16, &paint);
 
   CommandReader reader(canvas.GetBuffer());
   EXPECT_EQ(reader.Read<uint8_t>(), 8u);
@@ -147,22 +163,24 @@ TEST(SerializedJavaCanvasHelper, PreservesClipAndShapeCommands) {
 }
 
 TEST(SerializedJavaCanvasHelper, PreservesGlyphOrderAndOrigin) {
-  internal::SerializedJavaCanvasHelper canvas;
-  testing::MockMarkdownTypefaceHelper font;
-  auto paint = canvas.CreatePainter();
+  internal::SerializedJavaCanvas canvas;
+  auto options = canvas.Options();
+  const auto& api = *options.callbacks;
+  void* const font = reinterpret_cast<void*>(uintptr_t{1});
+  auto paint = DefaultPaint();
   const uint16_t glyphs[] = {0x1234, 0x5678};
   float x[] = {2, 5};
   float y[] = {0, 0};
-  canvas.DrawGlyphs(&font, 0, nullptr, nullptr, 0, 0, 0, nullptr, nullptr,
-                    paint.get());
+  api.draw_glyphs(options.userdata, options.native_canvas, font, 0, nullptr,
+                  nullptr, 0, 0, 0, nullptr, nullptr, &paint);
   EXPECT_EQ(canvas.GetBuffer().GetSize(), 0u);
   for (uint32_t text_bytes : {0u, 1u}) {
     canvas.ClearBuffer();
-    canvas.DrawGlyphs(&font, 2, glyphs, nullptr, text_bytes, 10, 20, x, y,
-                      paint.get());
+    api.draw_glyphs(options.userdata, options.native_canvas, font, 2, glyphs,
+                    nullptr, text_bytes, 10, 20, x, y, &paint);
     CommandReader reader(canvas.GetBuffer());
     EXPECT_EQ(reader.Read<uint8_t>(), 20u);
-    EXPECT_EQ(reader.Read<uint32_t>(), font.GetUniqueId());
+    EXPECT_EQ(reader.Read<uint32_t>(), 1u);
     EXPECT_EQ(reader.Read<int32_t>(), 2);
     EXPECT_EQ(reader.Read<uint16_t>(), glyphs[text_bytes == 1 ? 1 : 0]);
     EXPECT_EQ(reader.Read<uint16_t>(), glyphs[text_bytes == 1 ? 0 : 1]);
@@ -174,20 +192,25 @@ TEST(SerializedJavaCanvasHelper, PreservesGlyphOrderAndOrigin) {
 }
 
 TEST(SerializedJavaCanvasHelper, PreservesRadialAndConicGradientEncoding) {
-  for (auto type :
-       {tttext::GradientType::kRadial, tttext::GradientType::kConic}) {
-    internal::SerializedJavaCanvasHelper canvas;
-    auto paint = canvas.CreatePainter();
-    auto gradient = std::make_shared<tttext::ResolvedGradient>();
-    gradient->type = type;
-    gradient->center = {3, 4};
-    gradient->radius_x = 5;
-    gradient->radius_y = 6;
-    gradient->start_angle = 7;
-    gradient->colors = {0xff010203, 0xff040506};
-    gradient->positions = {0.25f, 0.75f};
-    paint->SetFillGradient(gradient);
-    canvas.DrawCircle(0, 1, 2, paint.get());
+  for (auto type : {TEXTRA_GRADIENT_TYPE_RADIAL, TEXTRA_GRADIENT_TYPE_CONIC}) {
+    internal::SerializedJavaCanvas canvas;
+    auto options = canvas.Options();
+    const auto& api = *options.callbacks;
+    auto paint = DefaultPaint();
+    const uint32_t colors[] = {0xff010203, 0xff040506};
+    const float positions[] = {0.25f, 0.75f};
+    textra_backend_gradient_view_t gradient{};
+    gradient.struct_size = sizeof(gradient);
+    gradient.type = type;
+    gradient.center = {3, 4};
+    gradient.radius_x = 5;
+    gradient.radius_y = 6;
+    gradient.start_angle = 7;
+    gradient.colors = colors;
+    gradient.positions = positions;
+    gradient.stop_count = 2;
+    paint.gradient = &gradient;
+    api.draw_circle(options.userdata, options.native_canvas, 0, 1, 2, &paint);
 
     CommandReader reader(canvas.GetBuffer());
     EXPECT_EQ(reader.Read<uint8_t>(), 16u);
@@ -198,7 +221,7 @@ TEST(SerializedJavaCanvasHelper, PreservesRadialAndConicGradientEncoding) {
     EXPECT_EQ(reader.Read<int8_t>(), static_cast<int8_t>(type));
     EXPECT_FLOAT_EQ(reader.Read<float>(), 3);
     EXPECT_FLOAT_EQ(reader.Read<float>(), 4);
-    if (type == tttext::GradientType::kRadial) {
+    if (type == TEXTRA_GRADIENT_TYPE_RADIAL) {
       EXPECT_FLOAT_EQ(reader.Read<float>(), 5);
       EXPECT_FLOAT_EQ(reader.Read<float>(), 6);
     } else {

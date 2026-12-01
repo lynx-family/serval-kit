@@ -40,7 +40,7 @@ struct MarkdownLink {
   std::string content_;
   uint32_t char_start_;
   uint32_t char_count_;
-  tttext::Paragraph* attached_paragraph_;
+  MarkdownTextParagraph* attached_paragraph_;
   uint32_t char_start_in_paragraph_;
 };
 struct MarkdownImage {
@@ -142,6 +142,9 @@ class L_EXPORT MarkdownDocument {
     return allow_break_around_punctuation;
   }
   std::u16string_view GetTruncationText() const { return truncation_text_; }
+  textra_run_delegate_t* GetTruncationHandle() const {
+    return truncation_handle_.get();
+  }
   std::shared_ptr<MarkdownDrawable> GetTruncationDelegate() const {
     return truncation_delegate_;
   }
@@ -225,6 +228,7 @@ class L_EXPORT MarkdownDocument {
 
   std::u16string truncation_text_;
   std::shared_ptr<MarkdownDrawable> truncation_delegate_;
+  textra_host::RunDelegate truncation_handle_;
 
   bool allow_break_around_punctuation = false;
   bool enable_syntax_completion_{false};

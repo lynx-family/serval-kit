@@ -308,11 +308,11 @@ std::shared_ptr<MarkdownDrawable> NativeMarkdownMeasurer::LoadFormula(
                  : nullptr;
 }
 
-void* NativeMarkdownMeasurer::LoadFont(const char* family,
-                                       MarkdownFontWeight weight) {
-  return loader_ == nullptr
-             ? nullptr
-             : loader_->LoadFont(family, ToFontWeight(weight), 0);
+textra_host::FontDescriptor NativeMarkdownMeasurer::LoadFont(
+    const char* family, MarkdownFontWeight weight) {
+  return NativeMarkdownFont(
+      loader_ == nullptr ? nullptr
+                         : loader_->LoadFont(family, ToFontWeight(weight), 0));
 }
 
 std::shared_ptr<MarkdownDrawable> NativeMarkdownMeasurer::LoadInlineView(

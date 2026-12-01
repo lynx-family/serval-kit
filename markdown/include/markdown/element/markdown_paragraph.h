@@ -20,13 +20,13 @@ class MarkdownParagraphElement : public MarkdownElement {
   ~MarkdownParagraphElement() override = default;
 
  public:
-  void SetParagraph(std::unique_ptr<tttext::Paragraph> paragraph) {
+  void SetParagraph(std::unique_ptr<MarkdownTextParagraph> paragraph) {
     paragraph_ = std::move(paragraph);
   }
-  tttext::Paragraph* GetParagraph() const { return paragraph_.get(); }
+  MarkdownTextParagraph* GetParagraph() const { return paragraph_.get(); }
 
  protected:
-  std::unique_ptr<tttext::Paragraph> paragraph_{nullptr};
+  std::unique_ptr<MarkdownTextParagraph> paragraph_{nullptr};
 };
 
 }  // namespace serval::markdown

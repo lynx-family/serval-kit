@@ -26,7 +26,8 @@ class MarkdownResourceLoader {
       float max_height, float border_radius) = 0;
   virtual std::shared_ptr<MarkdownDrawable> LoadInlineView(
       const char* id_selector, float max_width, float max_height) = 0;
-  virtual void* LoadFont(const char* family, MarkdownFontWeight weight) = 0;
+  virtual textra_host::FontDescriptor LoadFont(const char* family,
+                                               MarkdownFontWeight weight) = 0;
   virtual MarkdownReplacementView LoadReplacementView(void* ud, int32_t id,
                                                       float max_width,
                                                       float max_height) = 0;

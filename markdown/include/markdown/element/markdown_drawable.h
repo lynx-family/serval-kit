@@ -14,12 +14,12 @@ class MarkdownPath;
 struct MeasureSpec {
   static constexpr float LAYOUT_MAX_SIZE = 1e5;
   float width_{LAYOUT_MAX_SIZE};
-  tttext::LayoutMode width_mode_{tttext::LayoutMode::kIndefinite};
+  textra_layout_mode_t width_mode_{TEXTRA_LAYOUT_MODE_INDEFINITE};
   float height_{LAYOUT_MAX_SIZE};
-  tttext::LayoutMode height_mode_{tttext::LayoutMode::kIndefinite};
+  textra_layout_mode_t height_mode_{TEXTRA_LAYOUT_MODE_INDEFINITE};
 };
 
-class MarkdownDrawable : public tttext::RunDelegate {
+class MarkdownDrawable : public MarkdownInlineObject {
  public:
   MarkdownDrawable() = default;
   ~MarkdownDrawable() override = default;
@@ -30,7 +30,7 @@ class MarkdownDrawable : public tttext::RunDelegate {
   float GetDescent() const override {
     return measure_result_.height_ - measure_result_.baseline_;
   }
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override = 0;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override = 0;
 
   // Measure and Align run during layout; Draw and SetBounds run during render.
   MeasureResult Measure(MeasureSpec spec) {
@@ -54,17 +54,17 @@ class MarkdownBackgroundDrawable : public MarkdownDrawable {
  public:
   ~MarkdownBackgroundDrawable() override = default;
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) final {
+  void Draw(MarkdownCanvas* canvas, float x, float y) final {
     DrawOnRect(
         canvas,
         RectF::MakeLTWH(x, y, measure_result_.width_, measure_result_.height_),
         nullptr);
   }
 
-  virtual void DrawOnRect(tttext::ICanvasHelper* canvas, RectF rect,
-                          tttext::Painter* painter) = 0;
-  virtual void DrawOnPath(tttext::ICanvasHelper* canvas, MarkdownPath* path,
-                          RectF bounds, tttext::Painter* painter) = 0;
+  virtual void DrawOnRect(MarkdownCanvas* canvas, RectF rect,
+                          MarkdownPaint* painter) = 0;
+  virtual void DrawOnPath(MarkdownCanvas* canvas, MarkdownPath* path,
+                          RectF bounds, MarkdownPaint* painter) = 0;
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_DRAWABLE_H_

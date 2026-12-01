@@ -24,7 +24,7 @@ class MarkdownDocument;
 class MarkdownResourceLoader;
 struct MarkdownParseContext {
   std::vector<int32_t> para_stack_;
-  std::unique_ptr<tttext::Paragraph> current_paragraph_{nullptr};
+  std::unique_ptr<MarkdownTextParagraph> current_paragraph_{nullptr};
   std::unique_ptr<MarkdownTable> current_table_{nullptr};
   std::string extra_class_{};
   MarkdownBlockStylePart block_style_;
@@ -40,7 +40,7 @@ struct MarkdownParseContext {
   int list_start_index_{1};
   int hn_{-1};
   bool have_normal_text_{false};
-  tttext::RulerType line_height_rule_{tttext::RulerType::kExact};
+  textra_line_height_rule_t line_height_rule_{TEXTRA_LINE_HEIGHT_RULE_EXACT};
   uint32_t char_offset_{0};
   std::string_view markdown_source_{};
   std::vector<int32_t> byte_index_to_char_index_;
@@ -101,56 +101,61 @@ class MarkdownParserEmbed {
   void OnListExtraLevel(int level);
   void OnParagraphEnd();
   void HandleTableLines(line* line);
-  void ParseInlineSyntax(const std::string& content, tttext::Paragraph* para,
-                         const tttext::Style& base_style,
+  void ParseInlineSyntax(const std::string& content,
+                         MarkdownTextParagraph* para,
+                         const textra_style_t* base_style,
                          bool* have_normal_text, uint32_t char_offset,
                          uint32_t markdown_offset, bool check_paragraph_tag);
-  void AppendNodeToParagraph(MarkdownInlineNode* node, tttext::Paragraph* para,
-                             const tttext::Style& base_style,
+  void AppendNodeToParagraph(MarkdownInlineNode* node,
+                             MarkdownTextParagraph* para,
+                             const textra_style_t* base_style,
                              uint32_t char_offset, uint32_t markdown_offset);
   void AppendChildrenToParagraph(MarkdownInlineNode* node,
-                                 tttext::Paragraph* para,
-                                 const tttext::Style& base_style,
+                                 MarkdownTextParagraph* para,
+                                 const textra_style_t* base_style,
                                  uint32_t char_offset,
                                  uint32_t markdown_offset);
-  void AppendLinkToParagraph(MarkdownLinkNode* node, tttext::Paragraph* para,
-                             const tttext::Style& base_style,
+  void AppendLinkToParagraph(MarkdownLinkNode* node,
+                             MarkdownTextParagraph* para,
+                             const textra_style_t* base_style,
                              uint32_t char_offset, uint32_t markdown_offset);
-  void AppendImgToParagraph(MarkdownImageNode* node, tttext::Paragraph* para,
-                            const tttext::Style& base_style,
+  void AppendImgToParagraph(MarkdownImageNode* node,
+                            MarkdownTextParagraph* para,
+                            const textra_style_t* base_style,
                             uint32_t char_offset, uint32_t markdown_offset);
-  void AppendFormula(MarkdownFormulaNode* node, tttext::Paragraph* para,
-                     const tttext::Style& style, uint32_t char_offset,
+  void AppendFormula(MarkdownFormulaNode* node, MarkdownTextParagraph* para,
+                     const textra_style_t* style, uint32_t char_offset,
                      uint32_t markdown_offset);
-  void AppendInlineCode(MarkdownInlineNode* node, tttext::Paragraph* para,
-                        const tttext::Style& base_style, uint32_t char_offset,
+  void AppendInlineCode(MarkdownInlineNode* node, MarkdownTextParagraph* para,
+                        const textra_style_t* base_style, uint32_t char_offset,
                         uint32_t markdown_offset);
-  void AppendRawText(MarkdownInlineNode* node, tttext::Paragraph* para,
-                     const tttext::Style& base_style, uint32_t char_offset,
+  void AppendRawText(MarkdownInlineNode* node, MarkdownTextParagraph* para,
+                     const textra_style_t* base_style, uint32_t char_offset,
                      uint32_t markdown_offset);
-  void AppendInlineHtml(MarkdownInlineHtmlTag* node, tttext::Paragraph* para,
-                        const tttext::Style& base_style, uint32_t char_offset,
+  void AppendInlineHtml(MarkdownInlineHtmlTag* node,
+                        MarkdownTextParagraph* para,
+                        const textra_style_t* base_style, uint32_t char_offset,
                         uint32_t markdown_offset);
-  void AppendDoubleBraces(MarkdownInlineNode* node, tttext::Paragraph* para,
-                          const tttext::Style& base_style, uint32_t char_offset,
-                          uint32_t markdown_offset);
+  void AppendDoubleBraces(MarkdownInlineNode* node, MarkdownTextParagraph* para,
+                          const textra_style_t* base_style,
+                          uint32_t char_offset, uint32_t markdown_offset);
   void AppendDoubleSquareBracket(MarkdownInlineNode* node,
-                                 tttext::Paragraph* para,
-                                 const tttext::Style& base_style,
+                                 MarkdownTextParagraph* para,
+                                 const textra_style_t* base_style,
                                  uint32_t char_offset,
                                  uint32_t markdown_offset);
 
   static void AppendInlineBorderLeft(const MarkdownBlockStylePart& block,
                                      const MarkdownBorderStylePart& border,
                                      MarkdownBackgroundStylePart* background,
-                                     tttext::Paragraph* para,
-                                     tttext::Style* style);
+                                     MarkdownTextParagraph* para,
+                                     textra_style_t* style);
   static void AppendInlineBorderRight(MarkdownDocument* document,
                                       const MarkdownBaseStylePart& base,
                                       const MarkdownBlockStylePart& block,
                                       const MarkdownBorderStylePart& border,
                                       MarkdownBackgroundStylePart* background,
-                                      tttext::Paragraph* para,
+                                      MarkdownTextParagraph* para,
                                       uint32_t char_offset_start,
                                       uint32_t char_offset_end);
 
@@ -159,35 +164,35 @@ class MarkdownParserEmbed {
   std::string_view TrimSpace(std::string_view origin);
   std::string_view TrimLeadingSpace(std::string_view origin);
   std::string_view TrimTrailingSpace(std::string_view origin);
-  std::vector<tttext::ParagraphHorizontalAlignment> HandleTableAlign(
+  std::vector<textra_horizontal_alignment_t> HandleTableAlign(
       const std::string_view& content);
   void SetParagraphStyle(const MarkdownBaseStylePart& base_style_part,
-                         tttext::ParagraphStyle* paragraph_style,
+                         textra_paragraph_style_t* paragraph_style,
                          MarkdownElement* element);
   static void SetParagraphStyle(MarkdownDocument* document,
                                 const MarkdownBaseStylePart& base_style_part,
-                                tttext::ParagraphStyle* paragraph_style,
+                                textra_paragraph_style_t* paragraph_style,
                                 MarkdownElement* element,
-                                tttext::RulerType line_height_rule);
+                                textra_line_height_rule_t line_height_rule);
   void SetTTStyleByMarkdownBaseStyle(
-      const MarkdownBaseStylePart& base_style_part, tttext::Style* style);
+      const MarkdownBaseStylePart& base_style_part, textra_style_t* style);
   static void SetTTStyleByMarkdownBaseStyle(
       MarkdownDocument* document, const MarkdownBaseStylePart& base_style_part,
-      tttext::Style* style);
+      textra_style_t* style);
   static void SetDecorationStyle(
       const MarkdownDecorationStylePart& decoration_style_part,
-      tttext::Style* style);
+      textra_style_t* style);
   static std::string MarkdownNumberTypeToString(MarkdownNumberType type,
                                                 int index);
-  static tttext::LineType ConvertDecorationStyle(
+  static textra_line_style_t ConvertDecorationStyle(
       MarkdownTextDecorationStyle type);
-  static tttext::DecorationType ConvertDecorationLine(
+  static textra_decoration_t ConvertDecorationLine(
       MarkdownTextDecorationLine line);
-  static tttext::CharacterVerticalAlignment ConvertVerticalAlign(
+  static textra_character_alignment_t ConvertVerticalAlign(
       MarkdownVerticalAlign align);
-  static tttext::WriteDirection ConvertWriteDirection(
+  static textra_write_direction_t ConvertWriteDirection(
       MarkdownDirection direction);
-  static tttext::ParagraphHorizontalAlignment ConvertTextAlign(
+  static textra_horizontal_alignment_t ConvertTextAlign(
       MarkdownTextAlign align);
 
   void GenerateElement(MarkdownElement* element);

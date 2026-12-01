@@ -6,7 +6,7 @@
 #include "markdown/draw/markdown_path.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
 namespace serval::markdown::testing {
-void MockImage::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
+void MockImage::Draw(MarkdownCanvas* canvas, float x, float y) {
   if (radius_ > 0) {
     canvas->Save();
     auto* extend = static_cast<MockMarkdownCanvas*>(canvas);

@@ -5,21 +5,20 @@
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
-#include "testing/markdown/mock_platform/mock_markdown_shaper.h"
+#include "testing/markdown/mock_platform/mock_markdown_font.h"
 
 namespace serval::markdown {
 namespace {
 
 class TestMarkdownPlatform final : public MarkdownPlatform {
  public:
-  tttext::TextLayout* GetTextLayout() override {
-    thread_local tttext::TextLayout text_layout(
-        std::make_unique<testing::MockMarkdownShaper>());
-    return &text_layout;
+  MarkdownTextEngine GetTextLayout() override {
+    thread_local auto engine = testing::CreateMockMarkdownEngine();
+    return engine;
   }
 
   MarkdownCanvasExtend* GetMarkdownCanvasExtend(
-      tttext::ICanvasHelper* canvas) override {
+      MarkdownCanvas* canvas) override {
     return static_cast<testing::MockMarkdownCanvas*>(canvas);
   }
 };

@@ -38,9 +38,9 @@ Java_com_lynx_markdown_CustomDrawable_measure(JNIEnv* env, jclass clazz,
   auto* drawable_object = reinterpret_cast<MarkdownDrawable*>(drawable);
   MeasureSpec spec{
       .width_ = width,
-      .width_mode_ = static_cast<tttext::LayoutMode>(width_mode),
+      .width_mode_ = static_cast<textra_layout_mode_t>(width_mode),
       .height_ = height,
-      .height_mode_ = static_cast<tttext::LayoutMode>(height_mode),
+      .height_mode_ = static_cast<textra_layout_mode_t>(height_mode),
   };
   auto size = drawable_object->Measure(spec);
   return MarkdownJNIUtils::PackIntPair(static_cast<int32_t>(size.width_),
@@ -162,9 +162,9 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeMeasureLegacy(
   measurer.SetTextMaxLines(max_lines);
   MeasureSpec spec{
       .width_ = max_width,
-      .width_mode_ = tttext::LayoutMode::kAtMost,
+      .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
       .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
-      .height_mode_ = tttext::LayoutMode::kIndefinite,
+      .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE,
   };
   const auto size = measurer.Measure(spec);
   const auto lines = measurer.GetDocument()->GetLineTexts();
@@ -682,9 +682,9 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeMeasureInstance(
   auto* measurer = ConvertMeasurer(instance);
   const auto result = measurer->Measure(
       {.width_ = width,
-       .width_mode_ = static_cast<tttext::LayoutMode>(width_mode),
+       .width_mode_ = static_cast<textra_layout_mode_t>(width_mode),
        .height_ = height,
-       .height_mode_ = static_cast<tttext::LayoutMode>(height_mode)});
+       .height_mode_ = static_cast<textra_layout_mode_t>(height_mode)});
   return MarkdownJNIUtils::PackMeasureResult(
       static_cast<int32_t>(result.width_), static_cast<int32_t>(result.height_),
       static_cast<int32_t>(result.baseline_));

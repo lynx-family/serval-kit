@@ -20,6 +20,9 @@ jobs:
         with:
           target: testing
 
+      - name: Install Test Shaper Dependencies
+        run: brew install pkgconf harfbuzz
+
       - name: Build and Run Tests
         run: |
           source tools/envsetup.sh

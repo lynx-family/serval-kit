@@ -1,223 +1,211 @@
-// Copyright 2023 The Lynx Authors. All rights reserved.
+// Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
-
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_ANDROID_INTERNAL_SERIALIZED_JAVA_CANVAS_HELPER_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_ANDROID_INTERNAL_SERIALIZED_JAVA_CANVAS_HELPER_H_
 
-#include <textra/i_canvas_helper.h>
+#include <textra/capi/textra.h>
 
-#include <memory>
+#include <cstdint>
+#include <limits>
 
 #include "markdown/platform/android/buffer_output_stream.h"
-/**
- * @brief A canvas helper implementation that writes serialized drawing commands
- * to a BufferOutputStream.
- */
+
 namespace serval::markdown::internal {
-class SerializedJavaCanvasHelper : public tttext::ICanvasHelper {
+// Stable command values consumed by the Android Java canvas reader.
+// These are host serialization records, independent of Textra's C++ classes.
+enum class SerializedCanvasOp : uint8_t {
+  kSave = 2,
+  kRestore = 3,
+  kTranslate = 4,
+  kClipRect = 8,
+  kDrawLine = 13,
+  kDrawRect = 14,
+  kDrawCircle = 16,
+  kDrawText = 20,
+  kDrawRunDelegate = 22,
+  kDrawRoundRect = 27,
+};
+class SerializedJavaCanvas {
  public:
-  SerializedJavaCanvasHelper() = default;
-  ~SerializedJavaCanvasHelper() override = default;
-
- public:
-  std::unique_ptr<tttext::Painter> CreatePainter() override {
-    return std::make_unique<tttext::Painter>();
+  textra_canvas_options_t Options() {
+    textra_canvas_options_t options{};
+    options.struct_size = sizeof(options);
+    options.backend = TEXTRA_RENDERING_BACKEND_ANDROID;
+    options.native_canvas = this;
+    options.callbacks = &Callbacks();
+    options.userdata = const_cast<char*>(&kContextTag);
+    return options;
   }
-
-  void StartPaint() override {}
-
-  void EndPaint() override {}
-
-  void Save() override {
-    stream_.WriteType(static_cast<uint8_t>(tttext::CanvasOp::kSave));
+  static SerializedJavaCanvas* FromCallback(textra_canvas_t* canvas) {
+    textra_rendering_backend_t backend = 0;
+    void* native = nullptr;
+    void* tag = nullptr;
+    if (textra_canvas_get_native_context(canvas, &backend, &native, &tag) !=
+            TEXTRA_STATUS_OK ||
+        backend != TEXTRA_RENDERING_BACKEND_ANDROID || tag != &kContextTag)
+      return nullptr;
+    return static_cast<SerializedJavaCanvas*>(native);
   }
-
-  void Restore() override {
-    stream_.WriteType(static_cast<uint8_t>(tttext::CanvasOp::kRestore));
-  }
-
-  void Translate(float dx, float dy) override {
-    stream_.WriteType(static_cast<uint8_t>(tttext::CanvasOp::kTranslate));
-    stream_.WriteType(dx);
-    stream_.WriteType(dy);
-  }
-
-  void Scale(float sx, float sy) override {}
-
-  void Rotate(float degrees) override {}
-
-  void Skew(float sx, float sy) override {}
-
-  void ClipRect(float left, float top, float right, float bottom,
-                bool doAntiAlias) override {
-    stream_.WriteType(static_cast<uint8_t>(tttext::CanvasOp::kClipRect));
-    stream_.WriteType(left);
-    stream_.WriteType(top);
-    stream_.WriteType(right);
-    stream_.WriteType(bottom);
-  }
-
-  void Clear() override {}
-
-  void ClearRect(float left, float top, float right, float bottom) override {}
-
-  void FillRect(float left, float top, float right, float bottom,
-                uint32_t color) override {}
-  void DrawColor(uint32_t color) override {}
-  void DrawLine(float x1, float y1, float x2, float y2,
-                tttext::Painter* painter) override {
-    stream_.WriteType(static_cast<uint8_t>(tttext::CanvasOp::kDrawLine));
-    stream_.WriteType(x1);
-    stream_.WriteType(y1);
-    stream_.WriteType(x2);
-    stream_.WriteType(y2);
-    WritePaint(painter);
-  }
-  void DrawRect(float left, float top, float right, float bottom,
-                tttext::Painter* painter) override {
-    stream_.WriteType(static_cast<uint8_t>(tttext::CanvasOp::kDrawRect));
-    stream_.WriteType(left);
-    stream_.WriteType(top);
-    stream_.WriteType(right);
-    stream_.WriteType(bottom);
-    WritePaint(painter);
-  }
-  void DrawOval(float left, float top, float right, float bottom,
-                tttext::Painter* painter) override {}
-  void DrawCircle(float x, float y, float radius,
-                  tttext::Painter* painter) override {
-    stream_.WriteType(static_cast<uint8_t>(tttext::CanvasOp::kDrawCircle));
-    stream_.WriteType(x);
-    stream_.WriteType(y);
-    stream_.WriteType(radius);
-    WritePaint(painter);
-  }
-  void DrawArc(float left, float top, float right, float bottom,
-               float startAngle, float sweepAngle, bool useCenter,
-               tttext::Painter* painter) override {}
-  void DrawPath(tttext::Path* path, tttext::Painter* painter) override {}
-
-  void DrawArcTo(float start_x, float start_y, float mid_x, float mid_y,
-                 float end_x, float end_y, float radius,
-                 tttext::Painter* painter) override {}
-
-  void DrawText(const tttext::ITypefaceHelper* font, const char* text,
-                uint32_t text_bytes, float x, float y,
-                tttext::Painter* painter) override {
-    stream_.WriteType(static_cast<uint8_t>(tttext::CanvasOp::kDrawText));
-    stream_.WriteInt64(font->GetUniqueId());
-    stream_.WriteType(x);
-    stream_.WriteType(y);
-    WritePaint(painter);
-  }
-  void DrawGlyphs(const tttext::ITypefaceHelper* font, uint32_t glyph_count,
-                  const uint16_t* glyphs, const char* text, uint32_t text_bytes,
-                  float ox, float oy, float* x, float* y,
-                  tttext::Painter* painter) override {
-    if (glyph_count == 0)
-      return;
-    stream_.WriteType((uint8_t)tttext::CanvasOp::kDrawText);
-    stream_.WriteType(font->GetUniqueId());
-    stream_.WriteInt32(glyph_count);
-    bool rtl = text_bytes == 1;
-    for (uint32_t k = 0; k < glyph_count; k++) {
-      auto rk = rtl ? glyph_count - 1 - k : k;
-      stream_.WriteType(glyphs[rk]);
-    }
-    stream_.WriteType(x[0] + ox);
-    stream_.WriteType(oy);
-    WritePaint(painter);
-  }
-  void DrawRunDelegate(const tttext::RunDelegate* delegate, float left,
-                       float top, float right, float bottom,
-                       tttext::Painter* painter) override {
-    //    auto* java_delegate = (TTTextRunDelegate*)delegate;
-    //    stream_.WriteInt32((uint8_t)tttext::CanvasOp::kDrawRunDelegate);
-    //    stream_.WriteInt32(java_delegate->GetID());
-    //    stream_.WriteFloat(left);
-    //    stream_.WriteFloat(top);
-    //    stream_.WriteFloat(right);
-    //    stream_.WriteFloat(bottom);
-    //    WritePaint(painter);
-  }
-  void DrawBackgroundDelegate(const tttext::RunDelegate* delegate,
-                              tttext::Painter* painter) override {}
-
-  void DrawImage(const char* src, float left, float top, float right,
-                 float bottom, tttext::Painter* painter) override {}
-
-  void DrawImageRect(const char* src, float src_left, float src_top,
-                     float src_right, float src_bottom, float dst_left,
-                     float dst_top, float dst_right, float dst_bottom,
-                     tttext::Painter* painter, bool srcRectPercent) override {}
-
-  void DrawRoundRect(float left, float top, float right, float bottom,
-                     float radius, tttext::Painter* painter) override {
-    stream_.WriteType(static_cast<uint8_t>(tttext::CanvasOp::kDrawRoundRect));
-    stream_.WriteType(left);
-    stream_.WriteType(top);
-    stream_.WriteType(right);
-    stream_.WriteType(bottom);
-    stream_.WriteType(radius);
-    WritePaint(painter);
-  }
-
-  void ClearBuffer() { stream_.Clear(); }
   BufferOutputStream& GetBuffer() { return stream_; }
-
- protected:
-  void WritePaint(tttext::Painter* painter) {
-    stream_.WriteFloat(painter->GetStrokeWidth());
-    stream_.WriteInt32(painter->GetFillColor());
-    stream_.WriteInt32(painter->GetStrokeColor());
-    stream_.WriteFloat(painter->GetTextSize());
-    stream_.WriteFloat(painter->GetTextSkew());
-    int8_t flag = 0;
-    if (painter->IsBold()) {
-      flag = flag | (1 << 2);
-    }
-    if (painter->IsItalic()) {
-      flag = flag | (1 << 3);
-    }
-    if (painter->IsUnderLine()) {
-      flag = flag | (1 << 4);
-    }
-    flag = flag | (static_cast<int8_t>(painter->GetCap()) & 0x3);
-    if (painter->GetFillGradient())
-      flag |= (1 << 5);
-    stream_.WriteInt8(flag);
-    if (const auto& gradient = painter->GetFillGradient()) {
-      stream_.WriteInt8(static_cast<int8_t>(gradient->type));
-      switch (gradient->type) {
-        case tttext::GradientType::kLinear:
-          stream_.WriteFloat(gradient->start.x);
-          stream_.WriteFloat(gradient->start.y);
-          stream_.WriteFloat(gradient->end.x);
-          stream_.WriteFloat(gradient->end.y);
-          break;
-        case tttext::GradientType::kRadial:
-          stream_.WriteFloat(gradient->center.x);
-          stream_.WriteFloat(gradient->center.y);
-          stream_.WriteFloat(gradient->radius_x);
-          stream_.WriteFloat(gradient->radius_y);
-          break;
-        case tttext::GradientType::kConic:
-          stream_.WriteFloat(gradient->center.x);
-          stream_.WriteFloat(gradient->center.y);
-          stream_.WriteFloat(gradient->start_angle);
-          break;
-      }
-      stream_.WriteInt32(static_cast<int32_t>(gradient->colors.size()));
-      for (auto color : gradient->colors)
-        stream_.WriteInt32(static_cast<int32_t>(color));
-      for (auto position : gradient->positions)
-        stream_.WriteFloat(position);
-    }
+  textra_status_t Status() const { return status_; }
+  void ClearBuffer() {
+    stream_.Clear();
+    status_ = TEXTRA_STATUS_OK;
+  }
+  void DrawRunDelegate(int id, float left, float top, float right, float bottom,
+                       float radius = 0) {
+    Op(SerializedCanvasOp::kDrawRunDelegate);
+    stream_.WriteInt32(id);
+    Rect(left, top, right, bottom);
+    stream_.WriteFloat(radius);
   }
 
- protected:
+ private:
+  void Op(SerializedCanvasOp op) {
+    stream_.WriteType(static_cast<uint8_t>(op));
+  }
+  void Rect(float left, float top, float right, float bottom) {
+    stream_.WriteFloat(left);
+    stream_.WriteFloat(top);
+    stream_.WriteFloat(right);
+    stream_.WriteFloat(bottom);
+  }
+  void WritePaint(const textra_backend_paint_t& paint) {
+    stream_.WriteFloat(paint.stroke_width);
+    stream_.WriteInt32(paint.fill_color);
+    stream_.WriteInt32(paint.stroke_color);
+    stream_.WriteFloat(paint.text_size);
+    stream_.WriteFloat(paint.text_skew);
+    int8_t flags = static_cast<int8_t>(paint.cap & 0x3);
+    if (paint.bold)
+      flags |= 1 << 2;
+    if (paint.italic)
+      flags |= 1 << 3;
+    if (paint.underline)
+      flags |= 1 << 4;
+    if (paint.gradient)
+      flags |= 1 << 5;
+    stream_.WriteInt8(flags);
+    if (!paint.gradient)
+      return;
+    const auto& fill = *paint.gradient;
+    stream_.WriteInt8(fill.type);
+    switch (fill.type) {
+      case TEXTRA_GRADIENT_TYPE_LINEAR:
+        Rect(fill.start.x, fill.start.y, fill.end.x, fill.end.y);
+        break;
+      case TEXTRA_GRADIENT_TYPE_RADIAL:
+        Rect(fill.center.x, fill.center.y, fill.radius_x, fill.radius_y);
+        break;
+      case TEXTRA_GRADIENT_TYPE_CONIC:
+        stream_.WriteFloat(fill.center.x);
+        stream_.WriteFloat(fill.center.y);
+        stream_.WriteFloat(fill.start_angle);
+        break;
+    }
+    stream_.WriteInt32(fill.stop_count);
+    for (uint32_t i = 0; i < fill.stop_count; ++i)
+      stream_.WriteInt32(fill.colors[i]);
+    for (uint32_t i = 0; i < fill.stop_count; ++i)
+      stream_.WriteFloat(fill.positions[i]);
+  }
+  static const textra_backend_canvas_api_t& Callbacks() {
+    static const auto callbacks = [] {
+      textra_backend_canvas_api_t api{};
+      api.struct_size = sizeof(api);
+      api.version = TEXTRA_CANVAS_API_VERSION;
+      api.save = [](void*, void* native) {
+        static_cast<SerializedJavaCanvas*>(native)->Op(
+            SerializedCanvasOp::kSave);
+        return TEXTRA_STATUS_OK;
+      };
+      api.restore = [](void*, void* native) {
+        static_cast<SerializedJavaCanvas*>(native)->Op(
+            SerializedCanvasOp::kRestore);
+        return TEXTRA_STATUS_OK;
+      };
+      api.translate = [](void*, void* native, float x, float y) {
+        auto& canvas = *static_cast<SerializedJavaCanvas*>(native);
+        canvas.Op(SerializedCanvasOp::kTranslate);
+        canvas.stream_.WriteFloat(x);
+        canvas.stream_.WriteFloat(y);
+        return TEXTRA_STATUS_OK;
+      };
+      api.clip_rect = [](void*, void* native, float left, float top,
+                         float right, float bottom, textra_bool_t) {
+        auto& canvas = *static_cast<SerializedJavaCanvas*>(native);
+        canvas.Op(SerializedCanvasOp::kClipRect);
+        canvas.Rect(left, top, right, bottom);
+        return TEXTRA_STATUS_OK;
+      };
+      api.draw_line = [](void*, void* native, float x1, float y1, float x2,
+                         float y2, const textra_backend_paint_t* paint) {
+        auto& canvas = *static_cast<SerializedJavaCanvas*>(native);
+        canvas.Op(SerializedCanvasOp::kDrawLine);
+        canvas.Rect(x1, y1, x2, y2);
+        canvas.WritePaint(*paint);
+        return TEXTRA_STATUS_OK;
+      };
+      api.draw_rect = [](void*, void* native, float left, float top,
+                         float right, float bottom,
+                         const textra_backend_paint_t* paint) {
+        auto& canvas = *static_cast<SerializedJavaCanvas*>(native);
+        canvas.Op(SerializedCanvasOp::kDrawRect);
+        canvas.Rect(left, top, right, bottom);
+        canvas.WritePaint(*paint);
+        return TEXTRA_STATUS_OK;
+      };
+      api.draw_round_rect = [](void*, void* native, float left, float top,
+                               float right, float bottom, float radius,
+                               const textra_backend_paint_t* paint) {
+        auto& canvas = *static_cast<SerializedJavaCanvas*>(native);
+        canvas.Op(SerializedCanvasOp::kDrawRoundRect);
+        canvas.Rect(left, top, right, bottom);
+        canvas.stream_.WriteFloat(radius);
+        canvas.WritePaint(*paint);
+        return TEXTRA_STATUS_OK;
+      };
+      api.draw_circle = [](void*, void* native, float x, float y, float radius,
+                           const textra_backend_paint_t* paint) {
+        auto& canvas = *static_cast<SerializedJavaCanvas*>(native);
+        canvas.Op(SerializedCanvasOp::kDrawCircle);
+        canvas.stream_.WriteFloat(x);
+        canvas.stream_.WriteFloat(y);
+        canvas.stream_.WriteFloat(radius);
+        canvas.WritePaint(*paint);
+        return TEXTRA_STATUS_OK;
+      };
+      api.draw_glyphs = [](void*, void* native, void* face, uint32_t count,
+                           const uint16_t* glyphs, const char*,
+                           uint32_t text_bytes, float origin_x, float origin_y,
+                           float* x, float*,
+                           const textra_backend_paint_t* paint) {
+        auto& canvas = *static_cast<SerializedJavaCanvas*>(native);
+        if (!count)
+          return TEXTRA_STATUS_OK;
+        const auto id = reinterpret_cast<uintptr_t>(face);
+        if (id > std::numeric_limits<uint32_t>::max())
+          return canvas.status_ = TEXTRA_STATUS_BACKEND_MISMATCH;
+        canvas.Op(SerializedCanvasOp::kDrawText);
+        canvas.stream_.WriteType(static_cast<uint32_t>(id));
+        canvas.stream_.WriteInt32(count);
+        // Android shaping uses a one-byte marker for RTL logical text.
+        const bool rtl = text_bytes == 1;
+        for (uint32_t i = 0; i < count; ++i)
+          canvas.stream_.WriteType(glyphs[rtl ? count - 1 - i : i]);
+        canvas.stream_.WriteFloat(x[0] + origin_x);
+        canvas.stream_.WriteFloat(origin_y);
+        canvas.WritePaint(*paint);
+        return TEXTRA_STATUS_OK;
+      };
+      return api;
+    }();
+    return callbacks;
+  }
+  inline static const char kContextTag = 0;
   BufferOutputStream stream_{true};
+  textra_status_t status_ = TEXTRA_STATUS_OK;
 };
 }  // namespace serval::markdown::internal
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_ANDROID_INTERNAL_SERIALIZED_JAVA_CANVAS_HELPER_H_

@@ -25,7 +25,7 @@ class SkityDemoPlatformView : public MarkdownPlatformView,
   void RequestDraw() override;
 
   void Align(float left, float top) override;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
   void SetVisibility(bool visible) override;
   MarkdownCustomViewHandle* GetCustomViewHandle() override;
@@ -63,14 +63,14 @@ class SkityDemoMainView final : public SkityDemoPlatformView,
   void SetViewRectInScreen(RectF rect);
   bool TakeNeedsMeasure();
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  private:
   static void RemoveSubViewFrom(
       std::vector<std::shared_ptr<MarkdownPlatformView>>* views,
       MarkdownPlatformView* subview);
   static void DrawSubViews(
-      tttext::ICanvasHelper* canvas,
+      MarkdownCanvas* canvas,
       const std::vector<std::shared_ptr<MarkdownPlatformView>>& views, float x,
       float y);
 

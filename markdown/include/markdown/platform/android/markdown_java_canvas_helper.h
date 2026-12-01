@@ -5,7 +5,6 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_ANDROID_MARKDOWN_JAVA_CANVAS_HELPER_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_ANDROID_MARKDOWN_JAVA_CANVAS_HELPER_H_
 
-#include <textra/i_canvas_helper.h>
 #include "markdown/platform/android/internal/serialized_java_canvas_helper.h"
 
 #include <memory>
@@ -22,36 +21,44 @@ enum class MarkdownCanvasOpExtend : int8_t {
   kDrawLinearGradientOnRect,
   kDrawLinearGradientOnPath,
 };
-class MarkdownJavaCanvasHelper : public internal::SerializedJavaCanvasHelper,
+class MarkdownJavaCanvasHelper : public MarkdownCanvas,
                                  public MarkdownCanvasExtend {
   static constexpr int8_t kCanvasOPExtend = -1;
 
  public:
+  textra_canvas_options_t NativeOptions() override {
+    return serialized_.Options();
+  }
+  BufferOutputStream& GetBuffer() { return serialized_.GetBuffer(); }
+  void ClearBuffer() {
+    serialized_.ClearBuffer();
+    ResetStatus();
+  }
   MarkdownJavaCanvasHelper();
   ~MarkdownJavaCanvasHelper() override;
 
-  void DrawRunDelegate(const tttext::RunDelegate* delegate, float left,
-                       float top, float right, float bottom,
-                       tttext::Painter* painter) override;
+  void DrawInlineObject(const MarkdownInlineObject* delegate, float left,
+                        float top, float right, float bottom,
+                        const MarkdownPaint* painter) override;
 
   void ClipPath(MarkdownPath* path) override;
 
-  void DrawMarkdownPath(MarkdownPath* path, tttext::Painter* painter) override;
+  void DrawMarkdownPath(MarkdownPath* path, MarkdownPaint* painter) override;
 
-  void DrawDelegateOnPath(tttext::RunDelegate* run_delegate, MarkdownPath* path,
-                          tttext::Painter* painter) override;
+  void DrawDelegateOnPath(MarkdownInlineObject* run_delegate,
+                          MarkdownPath* path, MarkdownPaint* painter) override;
 
   void DrawLinearGradientOnRect(
       serval::markdown::MarkdownLinearGradient* gradient,
-      serval::markdown::RectF rect, tttext::Painter* painter) override;
+      serval::markdown::RectF rect, MarkdownPaint* painter) override;
 
   void DrawLinearGradientOnPath(
       serval::markdown::MarkdownLinearGradient* gradient,
       serval::markdown::MarkdownPath* path, serval::markdown::RectF bounds,
-      tttext::Painter* painter) override;
+      MarkdownPaint* painter) override;
 
  public:
-  void WritePaint(tttext::Painter* painter);
+  void WritePaint(MarkdownPaint* painter);
   void WritePath(serval::markdown::MarkdownPath* path);
   void WriteGradient(serval::markdown::MarkdownLinearGradient* gradient);
   void WritePoint(serval::markdown::PointF point) {
@@ -66,6 +73,7 @@ class MarkdownJavaCanvasHelper : public internal::SerializedJavaCanvasHelper,
   }
 
  private:
+  internal::SerializedJavaCanvas serialized_;
   BufferOutputStream* stream_;
 };
 

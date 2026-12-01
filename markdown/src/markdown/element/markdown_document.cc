@@ -115,9 +115,9 @@ PointF MarkdownDocument::GetElementOrigin(int32_t char_index, bool is_block) {
 
 PointF MarkdownDocument::GetTruncationOrigin() {
   auto page = GetPage();
-  if (page == nullptr || page->regions_.empty()) {
+  if (page == nullptr || page->regions_.empty() || para_vec_.empty() ||
+      !truncation_handle_)
     return PointF{0.f, 0.f};
-  }
   auto char_count = MarkdownSelection::GetPageCharCount(page.get());
   if (static_cast<uint32_t>(char_count) >=
       para_vec_.back()->GetCharStart() + para_vec_.back()->GetCharCount()) {
@@ -128,8 +128,16 @@ PointF MarkdownDocument::GetTruncationOrigin() {
   if (last_element->GetType() == MarkdownElementType::kParagraph) {
     auto left_offset = last_region->rect_.GetLeft();
     auto top_offset = last_region->rect_.GetTop();
-    return {truncation_delegate_->GetXOffset() + left_offset,
-            top_offset + truncation_delegate_->GetYOffset()};
+    auto* paragraph_region =
+        static_cast<MarkdownPageParagraphRegion*>(last_region);
+    textra_point_t position{};
+    if (paragraph_region->region_ &&
+        textra_layout_region_get_delegate_position(
+            paragraph_region->region_->get(), truncation_handle_.get(),
+            &position) == TEXTRA_STATUS_OK)
+      return {position.x + left_offset +
+                  (last_region->scroll_x_ ? last_region->scroll_x_offset_ : 0),
+              position.y + top_offset};
   }
   return {0.f, 0.f};
 }
@@ -272,15 +280,20 @@ void MarkdownDocument::ClearForParse() {
 }
 
 void MarkdownDocument::UpdateTruncation(float width) {
+  truncation_handle_.reset();
+  truncation_delegate_.reset();
+  truncation_text_.clear();
   if (style_.truncation_.truncation_.truncation_type_ ==
       MarkdownTruncationType::kText) {
     truncation_text_ = U8StringToU16(style_.truncation_.truncation_.content_);
     truncation_delegate_ = nullptr;
   } else if (style_.truncation_.truncation_.truncation_type_ ==
              MarkdownTruncationType::kView) {
-    truncation_delegate_ = loader_->LoadInlineView(
-        style_.truncation_.truncation_.content_.c_str(), width, 1e5);
-    truncation_text_.clear();
+    if (loader_)
+      truncation_delegate_ = loader_->LoadInlineView(
+          style_.truncation_.truncation_.content_.c_str(), width, 1e5);
+    if (truncation_delegate_)
+      truncation_handle_ = BindInlineObject(truncation_delegate_);
   }
 }
 
@@ -505,9 +518,10 @@ void MarkdownDocument::ApplyStyleInRange(const MarkdownBaseStylePart& style,
     start -= para->GetCharStart();
     auto paragraph =
         static_cast<MarkdownParagraphElement*>(para.get())->GetParagraph();
-    tttext::Style run_style;
-    MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(this, style, &run_style);
-    paragraph->ApplyStyleInRange(run_style, start, count);
+    auto run_style = NewMarkdownTextStyle();
+    MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(this, style,
+                                                       run_style.get());
+    paragraph->ApplyPaint(run_style.get(), start, count);
   }
 }
 

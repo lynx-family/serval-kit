@@ -5,8 +5,6 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_ANDROID_MARKDOWN_RUN_DELEGATE_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_ANDROID_MARKDOWN_RUN_DELEGATE_H_
 
-#include <textra/i_canvas_helper.h>
-
 #include "markdown/element/markdown_drawable.h"
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_platform.h"
@@ -59,9 +57,9 @@ class MarkdownRunDelegate : public MarkdownDrawable {
  public:
   int GetID() const { return id_; }
   float GetRadius() const { return radius_; }
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
-    tttext::Painter painter;
-    canvas->DrawRunDelegate(this, x, y, x + width_, y + height_, &painter);
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {
+    MarkdownPaint painter;
+    canvas->DrawInlineObject(this, x, y, x + width_, y + height_, &painter);
   }
 
  private:

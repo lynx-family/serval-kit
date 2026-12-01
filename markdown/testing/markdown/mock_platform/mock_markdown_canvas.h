@@ -16,7 +16,7 @@
 #include "rapidjson/rapidjson.h"
 namespace serval::markdown::testing {
 class MockMarkdownResourceLoader;
-class MockMarkdownCanvas final : public tttext::ICanvasHelper,
+class MockMarkdownCanvas final : public MarkdownCanvas,
                                  public MarkdownCanvasExtend {
  public:
   explicit MockMarkdownCanvas(MockMarkdownResourceLoader* resource_loader)
@@ -24,68 +24,39 @@ class MockMarkdownCanvas final : public tttext::ICanvasHelper,
     result_.SetArray();
   }
   ~MockMarkdownCanvas() override = default;
-  std::unique_ptr<tttext::Painter> CreatePainter() override;
-  void StartPaint() override;
-  void EndPaint() override;
+  textra_canvas_options_t NativeOptions() override;
   void Save() override;
   void Restore() override;
   void Translate(float dx, float dy) override;
-  void Scale(float sx, float sy) override;
-  void Rotate(float degrees) override;
-  void Skew(float sx, float sy) override;
   void ClipRect(float left, float top, float right, float bottom,
-                bool doAntiAlias) override;
-  void Clear() override;
-  void ClearRect(float left, float top, float right, float bottom) override;
-  void FillRect(float left, float top, float right, float bottom,
-                uint32_t color) override;
-  void DrawColor(uint32_t color) override;
+                bool antialias);
   void DrawLine(float x1, float y1, float x2, float y2,
-                tttext::Painter* painter) override;
+                const textra_backend_paint_t* painter);
   void DrawRect(float left, float top, float right, float bottom,
-                tttext::Painter* painter) override;
-  void DrawOval(float left, float top, float right, float bottom,
-                tttext::Painter* painter) override;
+                const textra_backend_paint_t* painter);
   void DrawCircle(float x, float y, float radius,
-                  tttext::Painter* painter) override;
-  void DrawArc(float left, float top, float right, float bottom,
-               float startAngle, float sweepAngle, bool useCenter,
-               tttext::Painter* painter) override;
-  void DrawPath(tttext::Path* path, tttext::Painter* painter) override;
-  void DrawArcTo(float start_x, float start_y, float mid_x, float mid_y,
-                 float end_x, float end_y, float radius,
-                 tttext::Painter* painter) override;
-  void DrawText(const tttext::ITypefaceHelper* font, const char* text,
-                uint32_t text_bytes, float x, float y,
-                tttext::Painter* painter) override;
-  void DrawGlyphs(const tttext::ITypefaceHelper* font, uint32_t glyph_count,
-                  const uint16_t* glyphs, const char* text, uint32_t text_bytes,
-                  float origin_x, float origin_y, float* x, float* y,
-                  tttext::Painter* painter) override;
-  void DrawRunDelegate(const tttext::RunDelegate* delegate, float left,
-                       float top, float right, float bottom,
-                       tttext::Painter* painter) override;
-  void DrawBackgroundDelegate(const tttext::RunDelegate* delegate,
-                              tttext::Painter* painter) override;
+                  const textra_backend_paint_t* painter);
+  void DrawGlyphs(void* font, uint32_t glyph_count, const uint16_t* glyphs,
+                  const char* text, uint32_t text_bytes, float origin_x,
+                  float origin_y, float* x, float* y,
+                  const textra_backend_paint_t* painter);
   void DrawImage(const char* src, float left, float top, float right,
-                 float bottom, tttext::Painter* painter) override;
+                 float bottom, const textra_backend_paint_t* painter);
   void DrawView(const char* src, float left, float top, float right,
                 float bottom);
-  void DrawImageRect(const char* src, float src_left, float src_top,
-                     float src_right, float src_bottom, float dst_left,
-                     float dst_top, float dst_right, float dst_bottom,
-                     tttext::Painter* painter, bool srcRectPercent) override;
   void DrawRoundRect(float left, float top, float right, float bottom,
-                     float radius, tttext::Painter* painter) override;
+                     float radius, const textra_backend_paint_t* painter);
+  void StartPaint();
+  void EndPaint();
   void ClipPath(MarkdownPath* path) override;
-  void DrawMarkdownPath(MarkdownPath* path, tttext::Painter* painter) override;
-  void DrawDelegateOnPath(tttext::RunDelegate* run_delegate, MarkdownPath* path,
-                          tttext::Painter* painter) override;
+  void DrawMarkdownPath(MarkdownPath* path, MarkdownPaint* painter) override;
+  void DrawDelegateOnPath(MarkdownInlineObject* run_delegate,
+                          MarkdownPath* path, MarkdownPaint* painter) override;
   void DrawLinearGradientOnRect(MarkdownLinearGradient* gradient, RectF rect,
-                                tttext::Painter* painter) override;
+                                MarkdownPaint* painter) override;
   void DrawLinearGradientOnPath(MarkdownLinearGradient* gradient,
                                 MarkdownPath* path, RectF bounds,
-                                tttext::Painter* painter) override;
+                                MarkdownPaint* painter) override;
 
   std::string GetResult() const;
   const rapidjson::Document& GetJson() const { return result_; }
@@ -98,7 +69,8 @@ class MockMarkdownCanvas final : public tttext::ICanvasHelper,
   rapidjson::Value MakeRect(float left, float top, float right, float bottom);
   rapidjson::Value MakePoint(float x, float y);
   rapidjson::Value MakePoints(float* x, float* y, uint32_t count);
-  rapidjson::Value MakePainter(tttext::Painter* painter);
+  rapidjson::Value MakePainter(const textra_backend_paint_t* painter);
+  rapidjson::Value MakePainter(const MarkdownPaint* painter);
   rapidjson::Value MakeGradient(MarkdownLinearGradient* gradient);
   rapidjson::Value MakeFont(uint32_t id);
   rapidjson::Value MakePath(MarkdownPath* path);

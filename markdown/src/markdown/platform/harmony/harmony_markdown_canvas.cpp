@@ -19,18 +19,16 @@
 namespace serval::markdown {
 namespace {
 
-bool HasFill(tttext::Painter* painter) {
-  return painter != nullptr &&
-         painter->GetFillColor() != tttext::TTColor::UNDEFINED;
+bool HasFill(MarkdownPaint* painter) {
+  return painter != nullptr && painter->GetFillColor() != 0;
 }
 
-bool HasStroke(tttext::Painter* painter) {
-  return painter != nullptr &&
-         painter->GetStrokeColor() != tttext::TTColor::UNDEFINED &&
+bool HasStroke(MarkdownPaint* painter) {
+  return painter != nullptr && painter->GetStrokeColor() != 0 &&
          painter->GetStrokeWidth() > 0;
 }
 
-void AttachPainter(OH_Drawing_Canvas* canvas, tttext::Painter* painter,
+void AttachPainter(OH_Drawing_Canvas* canvas, MarkdownPaint* painter,
                    OH_Drawing_Brush* brush, OH_Drawing_Pen* pen) {
   if (canvas == nullptr) {
     return;
@@ -46,7 +44,7 @@ void AttachPainter(OH_Drawing_Canvas* canvas, tttext::Painter* painter,
   }
 }
 
-void AttachGradientPainter(OH_Drawing_Canvas* canvas, tttext::Painter* painter,
+void AttachGradientPainter(OH_Drawing_Canvas* canvas, MarkdownPaint* painter,
                            OH_Drawing_ShaderEffect* shader,
                            OH_Drawing_Brush* brush, OH_Drawing_Pen* pen) {
   if (canvas == nullptr || shader == nullptr) {
@@ -63,7 +61,7 @@ void AttachGradientPainter(OH_Drawing_Canvas* canvas, tttext::Painter* painter,
   }
 }
 
-void DetachPainter(OH_Drawing_Canvas* canvas, tttext::Painter* painter) {
+void DetachPainter(OH_Drawing_Canvas* canvas, MarkdownPaint* painter) {
   if (canvas == nullptr) {
     return;
   }
@@ -150,8 +148,7 @@ OH_Drawing_Path* CreateDrawingPath(MarkdownPath* path) {
   return result;
 }
 
-OH_Drawing_Path* CreateClipPath(OH_Drawing_Path* path,
-                                tttext::Painter* painter) {
+OH_Drawing_Path* CreateClipPath(OH_Drawing_Path* path, MarkdownPaint* painter) {
   if (path == nullptr) {
     return nullptr;
   }
@@ -212,7 +209,7 @@ void HarmonyMarkdownCanvas::ClipPath(MarkdownPath* path) {
 }
 
 void HarmonyMarkdownCanvas::DrawMarkdownPath(MarkdownPath* path,
-                                             tttext::Painter* painter) {
+                                             MarkdownPaint* painter) {
   auto* drawing_path = CreateDrawingPath(path);
   if (drawing_path == nullptr) {
     return;
@@ -228,8 +225,8 @@ void HarmonyMarkdownCanvas::DrawMarkdownPath(MarkdownPath* path,
 }
 
 void HarmonyMarkdownCanvas::DrawDelegateOnPath(
-    tttext::RunDelegate* run_delegate, MarkdownPath* path,
-    tttext::Painter* painter) {
+    MarkdownInlineObject* run_delegate, MarkdownPath* path,
+    MarkdownPaint* painter) {
   if (run_delegate == nullptr) {
     return;
   }
@@ -251,7 +248,7 @@ void HarmonyMarkdownCanvas::DrawDelegateOnPath(
 }
 
 void HarmonyMarkdownCanvas::DrawLinearGradientOnRect(
-    MarkdownLinearGradient* gradient, RectF rect, tttext::Painter* painter) {
+    MarkdownLinearGradient* gradient, RectF rect, MarkdownPaint* painter) {
   auto* shader = CreateLinearGradientShader(gradient);
   if (shader == nullptr) {
     return;
@@ -271,7 +268,7 @@ void HarmonyMarkdownCanvas::DrawLinearGradientOnRect(
 
 void HarmonyMarkdownCanvas::DrawLinearGradientOnPath(
     MarkdownLinearGradient* gradient, MarkdownPath* path, RectF bounds,
-    tttext::Painter* painter) {
+    MarkdownPaint* painter) {
   (void)bounds;
   auto* shader = CreateLinearGradientShader(gradient);
   auto* drawing_path = CreateDrawingPath(path);

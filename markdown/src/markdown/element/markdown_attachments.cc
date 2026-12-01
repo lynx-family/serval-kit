@@ -34,7 +34,7 @@ RectF MakeLineBounds(PointF start, PointF end, float stroke_width) {
 }  // namespace
 
 void MarkdownTextAttachment::DrawOnMultiLines(
-    tttext::ICanvasHelper* canvas, const std::vector<RectF>& lines_rect,
+    MarkdownCanvas* canvas, const std::vector<RectF>& lines_rect,
     float total_length, MarkdownContext* context) const {
   float total_width = total_length;
   if (total_width <= 0) {
@@ -69,7 +69,7 @@ float CalculateLength(const MarkdownLengthContext& context,
 }
 
 void MarkdownTextAttachment::DrawOnRect(
-    tttext::ICanvasHelper* canvas, RectF rect,
+    MarkdownCanvas* canvas, RectF rect,
     MarkdownContext* markdown_context) const {
   MarkdownLengthContext length_context{
       .screen_width_ =
@@ -115,7 +115,7 @@ void MarkdownTextAttachment::DrawOnRect(
            border_bottom, markdown_context);
 }
 
-void MarkdownTextAttachment::DrawRect(tttext::ICanvasHelper* canvas, RectF rect,
+void MarkdownTextAttachment::DrawRect(MarkdownCanvas* canvas, RectF rect,
                                       const MarkdownAttachmentRectStyle& style,
                                       MarkdownContext* markdown_context) {
   if (style.color_ == 0 && style.gradient_ == nullptr)
@@ -134,7 +134,7 @@ void MarkdownTextAttachment::DrawRect(tttext::ICanvasHelper* canvas, RectF rect,
       CalculateLength(length_context, style.stroke_width_.get(), 0));
   float radius = CalculateLength(length_context, style.radius_.get(), 0);
   if (style.gradient_ != nullptr) {
-    painter->SetFillColor(tttext::TTColor::WHITE);
+    painter->SetFillColor(0xffffffffu);
     if (radius == 0) {
       style.gradient_->DrawOnRect(canvas, rect, painter.get());
     } else {
@@ -195,8 +195,8 @@ MarkdownPath CreatePath(
   return path;
 }
 
-void MarkdownTextAttachment::DrawLine(tttext::ICanvasHelper* canvas,
-                                      PointF start, PointF end,
+void MarkdownTextAttachment::DrawLine(MarkdownCanvas* canvas, PointF start,
+                                      PointF end,
                                       const MarkdownLengthContext& context,
                                       const MarkdownAttachmentLineStyle& style,
                                       float width,
@@ -213,7 +213,7 @@ void MarkdownTextAttachment::DrawLine(tttext::ICanvasHelper* canvas,
     auto path = CreatePath(start, end, context, style);
     if (style.gradient_ != nullptr) {
       const auto bounds = MakeLineBounds(start, end, width);
-      painter->SetStrokeColor(tttext::TTColor::WHITE);
+      painter->SetStrokeColor(0xffffffffu);
       style.gradient_->DrawOnPath(canvas, &path, bounds, painter.get());
     } else {
       const auto canvas_extend =

@@ -39,7 +39,7 @@ class MarkdownUnorderedListMarkDelegate : public MarkdownDrawable {
 
   float GetAdvance() const override { return width_; }
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {
     canvas->Save();
     canvas->Translate(x, y);
     canvas->Translate(style_.block_.margin_left_, style_.block_.margin_top_);
@@ -88,7 +88,7 @@ class MarkdownTaskListMarkerDelegate : public MarkdownDrawable {
         style_(style),
         baseline_(CenteredInlineBaseline(style.width_, font_size)) {}
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  protected:
   MeasureResult OnMeasure(MeasureSpec spec) override {
@@ -106,7 +106,7 @@ class MarkdownTaskListMarkerDelegate : public MarkdownDrawable {
 class MarkdownEmptySpaceDelegate : public MarkdownDrawable {
  public:
   explicit MarkdownEmptySpaceDelegate(float space) : width_(space) {}
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {}
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {}
 
  private:
   float width_;
@@ -120,21 +120,20 @@ class MarkdownEmptySpaceDelegate : public MarkdownDrawable {
 class MarkdownRefDelegate : public MarkdownDrawable {
  public:
   MarkdownRefDelegate(MarkdownContext* context,
-                      std::unique_ptr<tttext::Paragraph> paragraph,
+                      std::unique_ptr<MarkdownTextParagraph> paragraph,
                       MarkdownRefStyle style, float base_text_size)
       : context_(context),
         paragraph_(std::move(paragraph)),
         style_(std::move(style)),
         base_text_height_(base_text_size * 0.9f) {}
   ~MarkdownRefDelegate() override = default;
-  bool Equals(RunDelegate* other) override { return this == other; }
   void Layout() override;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  private:
   MarkdownContext* context_{nullptr};
-  std::unique_ptr<tttext::Paragraph> paragraph_;
-  std::unique_ptr<tttext::LayoutRegion> page_;
+  std::unique_ptr<MarkdownTextParagraph> paragraph_;
+  std::unique_ptr<MarkdownTextRegion> page_;
   bool layout_{false};
   float width_{};
   float height_{};
@@ -152,15 +151,15 @@ class MarkdownRefDelegate : public MarkdownDrawable {
 class MarkdownTextDelegate : public MarkdownDrawable {
  public:
   MarkdownTextDelegate(MarkdownContext* context,
-                       std::unique_ptr<tttext::Paragraph> text, float width,
+                       std::unique_ptr<MarkdownTextParagraph> text, float width,
                        float height);
   MarkdownTextDelegate(MarkdownContext* context,
-                       std::unique_ptr<tttext::Paragraph> text,
+                       std::unique_ptr<MarkdownTextParagraph> text,
                        MarkdownBlockStylePart block, float width, float height);
 
   void Layout() override;
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  private:
   MarkdownContext* context_{nullptr};
@@ -168,8 +167,8 @@ class MarkdownTextDelegate : public MarkdownDrawable {
   float ascent_{0};
   float descent_{0};
   float advance_{0};
-  std::unique_ptr<tttext::Paragraph> text_;
-  std::unique_ptr<tttext::LayoutRegion> page_;
+  std::unique_ptr<MarkdownTextParagraph> text_;
+  std::unique_ptr<MarkdownTextRegion> page_;
   float width_;
   float height_;
   MarkdownBlockStylePart block_style_{};
@@ -191,7 +190,7 @@ class MarkdownInlineBorderDelegate : public MarkdownDrawable {
                                MarkdownBorderStylePart border_style,
                                MarkdownBlockStylePart block_style,
                                uint32_t background_color, uint32_t char_offset);
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
   void SetEnable(bool enable) { enable_ = enable; }
   void UpdateDrawRect(std::vector<RectF>&& rect);
   const std::vector<RectF>& GetDrawRect() const { return draw_rect_; }
@@ -204,7 +203,7 @@ class MarkdownInlineBorderDelegate : public MarkdownDrawable {
     border_rect_type_ = rect_type;
   }
   MarkdownSelection::RectType GetRectType() const { return border_rect_type_; }
-  void DrawOnRects(tttext::ICanvasHelper* canvas, float x, float y,
+  void DrawOnRects(MarkdownCanvas* canvas, float x, float y,
                    const std::vector<RectF>& rects);
 
  private:
@@ -241,7 +240,7 @@ class MarkdownInlineViewWrapper : public MarkdownDrawable {
         font_size_(font_size),
         use_view_vertical_align_(use_view_vertical_align) {}
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {
     view_->Draw(canvas, x, y);
   }
 
@@ -299,7 +298,7 @@ class BlockViewWrapper : public MarkdownDrawable {
         indent_(indent),
         delegate_(std::move(delegate)) {}
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {
     canvas->Save();
     float offset = (max_width_ - delegate_->GetAdvance()) / 2;
     canvas->Translate(x - indent_, 0);
@@ -315,7 +314,7 @@ class BlockViewWrapper : public MarkdownDrawable {
  protected:
   MeasureResult OnMeasure(MeasureSpec spec) override {
     spec.width_ = max_width_;
-    spec.width_mode_ = tttext::LayoutMode::kDefinite;
+    spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
     const auto child = delegate_->Measure(spec);
     return {.width_ = max_width_,
             .height_ = child.height_,
@@ -330,7 +329,7 @@ class RoundRectImageWrapper : public MarkdownDrawable {
                         float radius)
       : context_(context), radius_(radius), delegate_(std::move(delegate)) {}
   ~RoundRectImageWrapper() override = default;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  private:
   MarkdownContext* context_{nullptr};
@@ -349,7 +348,7 @@ class CircleDelegate : public MarkdownDrawable {
   CircleDelegate(float radius, uint32_t color)
       : radius_(radius), color_(color) {}
   ~CircleDelegate() override = default;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  private:
   float radius_{0};
@@ -365,7 +364,7 @@ class ImageWithCaption final : public MarkdownDrawable {
  public:
   ImageWithCaption(
       MarkdownContext* context, std::shared_ptr<MarkdownDrawable> image,
-      std::unique_ptr<tttext::Paragraph> caption, const float max_width,
+      std::unique_ptr<MarkdownTextParagraph> caption, const float max_width,
       const MarkdownCaptionPosition position = MarkdownCaptionPosition::kBottom,
       const MarkdownTextAlign align = MarkdownTextAlign::kCenter)
       : context_(context),
@@ -375,13 +374,13 @@ class ImageWithCaption final : public MarkdownDrawable {
         caption_position_(position),
         align_(align) {}
   void Layout() override;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  private:
   MarkdownContext* context_{nullptr};
   std::shared_ptr<MarkdownDrawable> image_;
-  std::unique_ptr<tttext::Paragraph> caption_;
-  std::unique_ptr<tttext::LayoutRegion> region_;
+  std::unique_ptr<MarkdownTextParagraph> caption_;
+  std::unique_ptr<MarkdownTextRegion> region_;
   float max_width_;
   MarkdownCaptionPosition caption_position_;
   MarkdownTextAlign align_;

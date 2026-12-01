@@ -1,6 +1,7 @@
 checker-config:
   file-type-checker:
     binary-files-allow-list:
+      - "markdown/testing/markdown/fonts/markdown_fixture.ttf"
       - "markdown/example/android/gradle/wrapper/gradle-wrapper.jar"
       - "markdown/platform/android/serval_markdown/gradle/wrapper/gradle-wrapper.jar"
 

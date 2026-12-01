@@ -17,13 +17,12 @@
 namespace serval::markdown {
 class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
  public:
-  MarkdownCharTypewriterDrawer(MarkdownContext* context,
-                               tttext::ICanvasHelper* canvas,
+  MarkdownCharTypewriterDrawer(MarkdownContext* context, MarkdownCanvas* canvas,
                                int32_t max_char_count,
                                MarkdownResourceLoader* loader,
                                const MarkdownTypewriterCursorStyle& style,
                                bool draw_cursor_if_complete,
-                               tttext::RunDelegate* custom_typewriter_cursor);
+                               MarkdownInlineObject* custom_typewriter_cursor);
   ~MarkdownCharTypewriterDrawer() override = default;
 
   void DrawPage(const MarkdownPage& page) override;
@@ -37,21 +36,19 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
   void DrawRegion(const MarkdownPage& page, uint32_t region_index) override;
 
  protected:
-  std::unique_ptr<tttext::RunDelegate> CreateEllipsis(float text_size,
-                                                      uint32_t color);
-  PointF CalculateCursorPosition(tttext::TextLine* cursor_line,
+  std::unique_ptr<MarkdownInlineObject> CreateEllipsis(float text_size,
+                                                       uint32_t color);
+  PointF CalculateCursorPosition(const textra_text_line_metrics_t* cursor_line,
                                  PointF cursor_position, PointF region_offset,
-                                 tttext::RunDelegate* cursor, float page_width,
+                                 MarkdownInlineObject* cursor, float page_width,
                                  MarkdownVerticalAlign align);
   void DrawTypewriterCursor();
 
-  void DrawTextRegion(tttext::LayoutRegion* page,
-                      tttext::LayoutDrawer* drawer) override;
+  void DrawTextRegion(MarkdownTextRegion* page) override;
   void DrawTable(const MarkdownTableRegion& table,
-                 const MarkdownElement& element, tttext::LayoutDrawer* drawer,
-                 int32_t row_count) override;
+                 const MarkdownElement& element, int32_t row_count) override;
 
-  tttext::RunDelegate* LoadTypewriterCursor(float size, uint32_t color);
+  MarkdownInlineObject* LoadTypewriterCursor(float size, uint32_t color);
   int32_t GetAttachmentMaxCharCount(const MarkdownPage& page) const override;
 
  private:
@@ -64,9 +61,9 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
   int32_t draw_char_count_{0};
   bool draw_cursor_if_complete_{false};
 
-  tttext::RunDelegate* typewriter_cursor_{nullptr};
-  std::unique_ptr<tttext::RunDelegate> default_typewriter_cursor_{nullptr};
-  tttext::RunDelegate* custom_typewriter_cursor_{nullptr};
+  MarkdownInlineObject* typewriter_cursor_{nullptr};
+  std::unique_ptr<MarkdownInlineObject> default_typewriter_cursor_{nullptr};
+  MarkdownInlineObject* custom_typewriter_cursor_{nullptr};
 
   PointF cursor_position_{0, 0};
   float max_draw_height_{0};

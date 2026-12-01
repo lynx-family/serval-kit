@@ -40,8 +40,8 @@ class MarkdownResourceLoaderIOS final : public MarkdownResourceLoader {
                                                    float max_width,
                                                    float max_height) override;
 
-  void* _Nullable LoadFont(const char* family,
-                           MarkdownFontWeight weight) override;
+  textra_host::FontDescriptor LoadFont(const char* family,
+                                       MarkdownFontWeight weight) override;
 
   MarkdownReplacementView LoadReplacementView(void* ud, int32_t id,
                                               float max_width,

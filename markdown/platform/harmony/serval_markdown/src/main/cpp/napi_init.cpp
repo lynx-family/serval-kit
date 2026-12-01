@@ -246,10 +246,10 @@ static napi_value NAPI_Global_measureMarkdown(napi_env env,
   };
   const auto result = holder->measurer_->Measure(
       {.width_ = static_cast<float>(get_number("width", 0)),
-       .width_mode_ = static_cast<tttext::LayoutMode>(
+       .width_mode_ = static_cast<textra_layout_mode_t>(
            static_cast<int32_t>(get_number("widthMode", 0))),
        .height_ = static_cast<float>(get_number("height", 0)),
-       .height_mode_ = static_cast<tttext::LayoutMode>(
+       .height_mode_ = static_cast<textra_layout_mode_t>(
            static_cast<int32_t>(get_number("heightMode", 0)))});
 
   napi_value object;
