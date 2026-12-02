@@ -3,7 +3,11 @@
   "version": "1.0.0",
   "description": "ServalSVG is a high-performance SVG rendering library.",
   "main": "Index.ets",
-  "author": "dongjiajian",
+  "author": {
+    "name": "dongjiajian",
+    "email": "lynx.authors@gmail.com",
+    "url": "https://github.com/lynx-family/serval-kit"
+  },
   "tags": [
     "SVG",
     "ServalKit",
