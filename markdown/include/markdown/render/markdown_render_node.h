@@ -14,6 +14,7 @@
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_node.h"
 #include "textra/i_canvas_helper.h"
+#include "textra/style.h"
 namespace serval::markdown {
 class MarkdownDrawable;
 class MarkdownCanvasExtend;
@@ -108,8 +109,16 @@ class MarkdownRenderNode : protected MarkdownNode {
                                          int32_t char_pos_start,
                                          int32_t char_pos_end, RectType type,
                                          RectCoordinate coordinate);
+  RectF GetSelectionClosedRectByCharPos(
+      int32_t char_pos_start, int32_t char_pos_end,
+      RectType type = RectType::kSelection,
+      RectCoordinate coordinate = RectCoordinate::kAbsolute);
   virtual void GetContentByCharPos(std::string* result, int32_t char_pos_start,
                                    int32_t char_pos_end);
+  // Render-thread drawing updates over an absolute, exclusive-end character
+  // range. Writes directly to shared paragraphs; existing glyphs, line layout
+  // and geometry remain unchanged.
+  virtual void ApplyStyleInRange(const tttext::Style& style, Range range);
 
  protected:
   // Content traversal never receives a cursor resource or cursor geometry.

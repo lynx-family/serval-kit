@@ -124,6 +124,16 @@ bool StringToInt(const std::string& input, int* output, uint8_t base) {
   return true;
 }
 
+void TrimLineBreaks(std::string* text) {
+  const auto first_content = text->find_first_not_of("\r\n");
+  if (first_content == std::string::npos) {
+    text->clear();
+    return;
+  }
+  text->erase(text->find_last_not_of("\r\n") + 1);
+  text->erase(0, first_content);
+}
+
 std::string_view Trim(std::string_view value) {
   size_t begin = 0;
   while (begin < value.size() &&

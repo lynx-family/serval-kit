@@ -17,6 +17,7 @@
 #include "markdown/utils/markdown_textlayout_headers.h"
 namespace serval::markdown {
 class MarkdownCanvasExtend;
+class MarkdownSourceMap;
 class MarkdownAttachmentLineStyle {
  public:
   MarkdownLineType line_type_{MarkdownLineType::kNone};
@@ -47,6 +48,9 @@ class L_EXPORT MarkdownTextAttachment {
  public:
   MarkdownTextAttachment() = default;
   ~MarkdownTextAttachment() = default;
+  // Convert absolute source indices to parsed indices local to the owner.
+  void ResolveSourceRange(const MarkdownSourceMap& source_map,
+                          int32_t char_origin = 0);
   void DrawOnRect(tttext::ICanvasHelper* canvas, RectF rect,
                   MarkdownCanvasExtend* canvas_extend = nullptr) const;
   void DrawOnMultiLines(tttext::ICanvasHelper* canvas,

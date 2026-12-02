@@ -324,6 +324,11 @@ void MarkdownParserEmbed::OnParagraphEnd() {
              !context_.current_table_->Empty()) {
     auto table = std::make_shared<MarkdownTableElement>();
     GenerateTable(table.get());
+    table->SetMarkdownSourceType(MarkdownSyntaxType::kTable);
+    table->SetMarkdownSourceRange({MarkdownSourceByteIndexToCharIndex(
+                                       context_.markdown_source_range_.start_),
+                                   MarkdownSourceByteIndexToCharIndex(
+                                       context_.markdown_source_range_.end_)});
     document_->AddParagraph(std::move(table));
   }
   if (type == HDR) {
@@ -603,7 +608,7 @@ void MarkdownParserEmbed::OnParagraphText(line* text_line) {
           context_.current_paragraph_->GetCharCount() + context_.char_offset_;
       auto markdown_start = text_line->markdown_offset + line_start;
       auto markdown_end = text_line->markdown_offset + line_end;
-      document_->markdown_index_to_char_index_.emplace_back(
+      document_->source_map_.AddMapping(
           Range{MarkdownSourceByteIndexToCharIndex(markdown_start),
                 MarkdownSourceByteIndexToCharIndex(markdown_end)},
           Range{char_start, char_end});
@@ -1096,8 +1101,10 @@ void MarkdownParserEmbed::ParseInlineSyntax(
       context_.extra_class_ = node->GetClass();
     }
   }
+  mapped_paragraph_ = para;
   AppendNodeToParagraph(result.get(), para, base_style, char_offset,
                         markdown_offset);
+  mapped_paragraph_ = nullptr;
 }
 
 void MarkdownParserEmbed::AppendLinkToParagraph(MarkdownLinkNode* node,
@@ -1134,6 +1141,7 @@ void MarkdownParserEmbed::AppendImgToParagraph(MarkdownImageNode* node,
                                                uint32_t char_offset,
                                                uint32_t markdown_offset) {
   std::string url(node->GetUrl());
+  const auto char_start = para->GetCharCount();
   float max_height = -1;
   bool is_inline_view = BeginsWith(url, kInlineViewSchema);
   bool is_block_view = BeginsWith(url, kBlockViewSchema);
@@ -1170,15 +1178,11 @@ void MarkdownParserEmbed::AppendImgToParagraph(MarkdownImageNode* node,
               std::move(delegate), max_width, max_height,
               base_style.GetTextSize(), /*use_view_vertical_align=*/true);
         }
-        const uint32_t char_start = para->GetCharCount();
         document_->SetShapeRunAltString(char_offset + char_start,
                                         node->GetAltText());
         para->AddShapeRun(&base_style, std::move(delegate), false);
         para->GetParagraphStyle().SetLineHeightInPxAtLeast(
             para->GetParagraphStyle().GetLineHeightInPx());
-        AddMarkdownIndexToCharIndexMap(
-            char_offset, char_start, para->GetCharCount(), markdown_offset,
-            static_cast<int32_t>(markdown_offset + node->GetText().length()));
       }
     }
   } else {
@@ -1224,15 +1228,11 @@ void MarkdownParserEmbed::AppendImgToParagraph(MarkdownImageNode* node,
               style_.image_caption_.image_caption_.caption_position_,
               style_.image_caption_.base_.text_align_);
         }
-        const uint32_t char_start = para->GetCharCount();
         document_->SetShapeRunAltString(char_offset + char_start,
                                         node->GetAltText());
         para->AddShapeRun(&base_style, std::move(delegate), false);
         para->GetParagraphStyle().SetLineHeightInPxAtLeast(
             para->GetParagraphStyle().GetLineHeightInPx());
-        AddMarkdownIndexToCharIndexMap(
-            char_offset, char_start, para->GetCharCount(), markdown_offset,
-            static_cast<int32_t>(markdown_offset + node->GetText().length()));
       } else {
         need_alt_text = style_.image_.image_.enable_alt_text_;
       }
@@ -1270,6 +1270,9 @@ void MarkdownParserEmbed::AppendImgToParagraph(MarkdownImageNode* node,
           para->GetParagraphStyle().GetLineHeightInPx());
     }
   }
+  AddMarkdownIndexToCharIndexMap(
+      para, char_offset, char_start, markdown_offset,
+      static_cast<int32_t>(markdown_offset + node->GetText().length()));
   context_.line_height_rule_ = tttext::RulerType::kAtLeast;
 }
 
@@ -1388,32 +1391,32 @@ void MarkdownParserEmbed::AppendRawText(MarkdownInlineNode* node,
   std::string piece_str;
   if (node->GetSyntax() == MarkdownInlineSyntax::kHtmlEntity) {
     piece_str = static_cast<MarkdownHtmlEntityNode*>(node)->GetEntity();
-    piece_end = piece_start + 1;
   } else {
     piece_str = std::string(
         node->GetText().substr(piece_start, piece_end - piece_start));
   }
   uint32_t char_start = para->GetCharCount();
   para->AddTextRun(&base_style, piece_str.c_str());
-  uint32_t char_end = para->GetCharCount();
   int32_t markdown_start = markdown_offset + piece_start;
   int32_t markdown_end = markdown_offset + piece_end;
-  AddMarkdownIndexToCharIndexMap(char_offset, char_start, char_end,
-                                 markdown_start, markdown_end);
+  AddMarkdownIndexToCharIndexMap(para, char_offset, char_start, markdown_start,
+                                 markdown_end);
 }
 
-void MarkdownParserEmbed::AddMarkdownIndexToCharIndexMap(uint32_t char_offset,
-                                                         uint32_t char_start,
-                                                         uint32_t char_end,
-                                                         int32_t markdown_start,
-                                                         int32_t markdown_end) {
+void MarkdownParserEmbed::AddMarkdownIndexToCharIndexMap(
+    const tttext::Paragraph* para, uint32_t char_offset, uint32_t char_start,
+    int32_t markdown_start, int32_t markdown_end) {
+  const auto char_end = para->GetCharCount();
+  if (para != mapped_paragraph_ || char_end == char_start) {
+    return;
+  }
   if (context_.line_index_ > 0 &&
       context_.line_index_ < context_.lines_offset_.size()) {
     const auto offset = context_.lines_offset_[context_.line_index_];
     markdown_start += offset;
     markdown_end += offset;
   }
-  document_->markdown_index_to_char_index_.emplace_back(
+  document_->source_map_.AddMapping(
       Range{MarkdownSourceByteIndexToCharIndex(markdown_start),
             MarkdownSourceByteIndexToCharIndex(markdown_end)},
       Range{static_cast<int32_t>(char_start + char_offset),
@@ -1641,6 +1644,8 @@ void MarkdownParserEmbed::ParsePlainText(const char* src, int size) {
     para_element->SetParagraph(std::move(para));
     document_->AddParagraph(std::move(para_element));
   }
+  const Range range{0, static_cast<int32_t>(char_count)};
+  document_->source_map_.AddMapping(range, range);
 }
 
 }  // namespace serval::markdown

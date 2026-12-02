@@ -13,6 +13,7 @@
 #include "markdown/draw/markdown_path.h"
 #include "markdown/element/markdown_context.h"
 #include "markdown/render/markdown_render_table.h"
+#include "markdown/utils/markdown_paragraph_text.h"
 #include "markdown/utils/markdown_platform.h"
 
 namespace serval::markdown {
@@ -24,6 +25,17 @@ MarkdownLayoutTableCell::MarkdownLayoutTableCell(MarkdownContext* context)
     : MarkdownLayoutNode(context) {}
 
 MarkdownLayoutTableCell::~MarkdownLayoutTableCell() = default;
+
+void MarkdownLayoutTableCell::AppendTextToRow(std::string* row,
+                                              bool has_next_cell) const {
+  const auto cell_start = row->size();
+  std::vector<std::string> lines;
+  CollectLineTexts(&lines);
+  for (const auto& line : lines) {
+    row->append(line);
+  }
+  FinishTableCellText(row, cell_start, has_next_cell);
+}
 
 MarkdownLayoutNode::LayoutResult MarkdownLayoutTableCell::OnLayout(
     LayoutParams params) {
@@ -72,7 +84,22 @@ MarkdownLayoutTableRow::~MarkdownLayoutTableRow() = default;
 
 void MarkdownLayoutTableRow::CollectLineEndCharIndices(
     std::vector<int32_t>* result, int32_t char_offset) const {
-  result->push_back(char_offset + GetCharCount());
+  if (GetLineCount() > 0) {
+    result->push_back(char_offset + GetCharCount());
+  }
+}
+
+void MarkdownLayoutTableRow::CollectLineTexts(
+    std::vector<std::string>* result) const {
+  if (GetLineCount() == 0) {
+    return;
+  }
+  auto& row = result->emplace_back();
+  for (auto* cell : layout_children_) {
+    static_cast<const MarkdownLayoutTableCell*>(cell)->AppendTextToRow(
+        &row, cell != layout_children_.back());
+  }
+  row.push_back('\n');
 }
 
 MarkdownLayoutNode::TypewriterInfo

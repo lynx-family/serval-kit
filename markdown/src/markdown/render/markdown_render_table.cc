@@ -5,6 +5,7 @@
 #include "markdown/render/markdown_render_table.h"
 #include "markdown/draw/markdown_canvas.h"
 #include "markdown/draw/markdown_path.h"
+#include "markdown/utils/markdown_paragraph_text.h"
 
 #include <algorithm>
 #include <string>
@@ -16,12 +17,7 @@ void MarkdownRenderTableCell::GetContentByCharPos(std::string* result,
                                                   int32_t char_pos_end) {
   auto length_before = result->length();
   MarkdownRenderNode::GetContentByCharPos(result, char_pos_start, char_pos_end);
-  if (result->length() > length_before && result->back() == '\n') {
-    result->pop_back();
-    if (GetNext() != nullptr) {
-      result->push_back(' ');
-    }
-  }
+  FinishTableCellText(result, length_before, GetNext() != nullptr);
 }
 void MarkdownRenderTableRow::GetContentByCharPos(std::string* result,
                                                  int32_t char_pos_start,

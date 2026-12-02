@@ -1,5 +1,8 @@
 # Layout and render trees
 
+Remaining Document-to-tree migration work is tracked in
+[the migration gap checklist](MIGRATION_GAPS.md).
+
 `MarkdownLayoutNode` and its paragraph/list/quote/table subclasses belong to the
 layout thread. They measure content, resolve constraints, truncate it and align
 nodes' absolute positions and character offsets. They do not draw, keep scroll
@@ -16,8 +19,9 @@ nodes, keeping any existing nodes until the caller clears or destroys it.
 Each call creates independent render nodes and copies geometry and border values.
 Paragraphs, completed line regions and measured list markers are shared, so the
 same completed layout can produce multiple render trees. Render paragraphs hold
-a const region reference; keep shared results and measured resources unchanged
-while render trees use them. Nodes do not own their children, and neither tree
+a const region reference; keep paragraph content and measured resources unchanged
+while render trees use them. Drawing style updates write directly to shared
+paragraphs, as described below. Nodes do not own their children, and neither tree
 retains nodes from the other tree.
 
 The `TTTextContext` stays as a value member on the layout paragraph. Its lifetime
@@ -31,6 +35,24 @@ changes the viewport without reflowing measured content. Moving or scrolling a
 render subtree updates its presentation coordinates, keeping character indices
 and layout nodes unchanged. `Render()` uses a node-local canvas; its parent or
 platform view supplies the origin.
+
+After `Layout()`, `GetLineTexts()` returns one string per laid-out line,
+including empty lines. Each table row contributes one string even when a cell
+wraps. Text extraction applies paragraph replacement text and trims leading
+and trailing CR/LF from each complete line. Spaces and tabs are preserved.
+
+`GetCharIndexByLineIndex(i)` returns the absolute, exclusive end of line
+`i` (zero-based within the queried node). Negative line numbers return the
+node's starting index and out-of-range positive numbers return the laid-out end.
+`GetLineIndexByCharIndex(pos)` returns the first line ending at or after
+`pos`. At or beyond the final end it returns the line count. For example, with
+line ends `[2, 4, 6]`, positions 2, 3 and 6 map to lines 0, 1 and 3.
+
+On the render thread, `GetSelectionClosedRectByCharPos(start, end)` encloses the
+selection rectangles for the absolute character range `[start, end)`. It
+defaults to absolute coordinates and viewport-clipped selection rectangles.
+Pass the same rectangle type and coordinate mode as `GetSelectionRectByCharPos()`
+for other bounds. An empty selection yields an empty rectangle.
 
 Animation runs on the layout thread. `GetLineEndCharIndices()` collects line
 ends from completed layout, including one animation step per table row, and
@@ -87,6 +109,15 @@ defaulting to zero. Handoff copies each layout node's sign to its corresponding
 render node, preserving identity when other nodes are truncated. Subsequent sign
 changes belong to each tree independently.
 
+To keep horizontal scroll positions across a rebuild, assign each scrollable
+node a stable, nonzero sign. On the render thread, capture the current owner's
+`GetScrollState()` before releasing it and call `ApplyScrollState(state)` on
+the replacement owner before its first draw or child-view alignment. The
+snapshot stores each node's local offset by value. A sign must be unique among
+scrollable nodes under the active root in both trees to match. Matches survive
+reordering, and each restored offset is clamped to the new viewport and content
+width. Unmatched nodes keep their current offsets.
+
 Publish the caller-created `unique_ptr<MarkdownRenderNodeOwner>` through the
 host's thread handoff. Keep this owner alive while using its `GetRoot()`. On the
 render thread, configure backgrounds and quote/table painting styles and use
@@ -120,7 +151,7 @@ render_owner->Clear();
 ```
 
 Textra's shared line records refer to paragraph runs. Keep paragraph content and
-styles unchanged while a published render tree uses it. Textra updates paragraph
+completed layout unchanged while a published render tree uses it. Textra updates paragraph
 shaping caches during layout: use fresh paragraph inputs for another layout pass
 while an older render tree is alive, even if only its constraints change. Debug
 builds assert this invariant. The layout owner can be cleared or destroyed after
@@ -132,6 +163,124 @@ render trees still use the previous measured resources. Background drawables and
 cursor resources belong to the render thread and are never stored on layout
 nodes.
 
+`MarkdownRenderNode::ApplyStyleInRange(style, range)` updates drawing styles on
+the existing render tree. Pass a `tttext::Style` and an absolute parsed character
+range with an exclusive end. Containers dispatch to their paragraphs, including
+table cells; each render paragraph writes the style directly into its intersecting
+paragraph range through Textra's `ApplyStyleInRange()`. Later updates override
+attributes supplied in earlier updates and retain attributes omitted from the
+new style.
+
+The style update persists in the paragraph and drawing reads it directly. Render
+trees sharing the same paragraph observe the same style changes. Apply updates
+and draw on the render thread. No layout pass or new render tree is required;
+selection geometry,
+character indices, scroll offsets and typewriter budgets keep their existing
+values. Drawing properties read by Textra, such as text/background colors,
+decorations, text stroke, shadow, skew and baseline offset, take effect.
+Font selection, size, weight and other shaping/measurement properties retain
+the existing shaped glyphs and layout; this API does not reshape them.
+
+Each layout/render paragraph stores its own alternative text records. Register
+`SetShapeRunAltString(char_offset, text)` in increasing character order, using
+indices relative to that paragraph. A record replaces one parsed character,
+including a shape run or the selectable character for a block view; empty text
+removes it from copied content. Use `RemoveLastShapeRunAltString()` to discard the last
+record at a matching index, or `ClearShapeRunAltStrings()` when replacing content.
+`GetShapeRunAltStrings()` exposes the records stored on that paragraph.
+
+`TakeRenderTree()` copies these values into the corresponding render paragraphs.
+`GetContentByCharPos()` retains absolute parsed character indices and directly
+scans the paragraph's replacement records. Replacement text does not change
+layout, character counts or later selection indices. Paragraph newlines and table
+separators keep their existing copy behavior. Published paragraphs retain their
+own records after layout paragraphs are cleared or their replacement data
+changes. Populate new paragraphs during DOM
+conversion; the production converter still uses the legacy Document registry.
+
+`MarkdownSourceMap` maps between absolute Unicode character offsets in the
+original Markdown and in the parsed content. Ranges use an exclusive end.
+DOM conversion records the source spans supplied by the parser for text, line
+breaks, images and replacement views, using the number of characters actually
+emitted. When publishing the render tree, call
+`render_owner->SetSourceMap(document.GetSourceMap())` to copy the map for that
+content. The owner keeps the full map through truncation and clears it with
+`ClearSemanticData()` or `Clear()`.
+
+Use `GetSourceMap().MarkdownOffsetToCharOffset()` and
+`CharOffsetToMarkdownOffset()` for individual offsets. In gaps, the default
+`kInclusive` selects the next span's start and `kExclusive` selects the
+previous span's end. At the start of a mapped span both select its start.
+Offsets outside the map resolve to the nearest endpoint. An empty map returns
+zero. `MarkdownRangeToCharRange()` uses an inclusive start and exclusive end.
+`GetSyntaxSourceRanges(tag)` returns the original ranges of `codeBlock`,
+`quote`, `orderedList`, `unorderedList` or `table` in document order.
+
+`MarkdownRenderNodeOwner` also holds document-level link and image metadata.
+Register `Link{url, content, char_range}` with `AddLink()` and
+`Image{url, char_index, drawable}` with `AddImage()` when assembling the owner.
+Ranges use absolute parsed character indices from `Align()`, with exclusive
+ends; an image occupies one character. Images retain a shared measured drawable,
+and links retain their displayed text as a value. These records do not retain
+layout nodes or raw paragraph pointers. Populate each newly published owner;
+`TakeRenderTree()` transfers geometry and does not register semantic data.
+After publication, metadata and queries belong to the render thread.
+
+`GetLinkByTouchPosition()` and `GetImageByTouchPosition()` return const metadata
+pointers, or `nullptr` for no hit. Pass a point relative to the root's viewport.
+Both follow the legacy Document lookup: resolve the nearest character through
+`GetCharRangeByPoint()`, then match the first link range or image index.
+`GetLinksByViewRect()` and `GetImageByViewRect()` take an absolute view rectangle.
+They resolve its top-left and bottom-right corners to characters, form the range
+`[top_left.start, bottom_right.end)`, then select overlapping link ranges or image
+indices within that range. These queries use the tree's current hit testing after
+moves and scrolling, without an additional visible-bounds or rectangle-area test.
+
+`GetLinks()`, `GetImages()` and `GetAllImageUrl()` enumerate all registered data,
+including hidden content and duplicate URLs. Hits and rectangle results follow
+insertion order. Returned pointers remain valid until the corresponding metadata
+vector is changed or the owner is cleared/destroyed. Use `ClearSemanticData()` to
+replace records while retaining nodes; `Clear()` releases both. When reusing an
+owner for different content, clear its old semantic data and populate records
+with the new tree's character indices.
+
+Register ordinary inline/block views with
+`AddInlineView({id, absolute_char_index, is_block_view, drawable})`. The owner
+keeps a shared drawable; `GetInlineViews()` enumerates these records.
+`GetInlineViewOrigin(id)` returns an absolute `PointF` from the current character
+bounds, or `{0, 0}` when the character/ID has no layout. Block views retain the
+legacy x = 0 convention. `GetAllInlineViewId()` and `GetAllInlineViewOrigin()`
+preserve insertion order, including registered content omitted by truncation.
+`AlignChildViews()` aligns ordinary views, images and the custom truncation
+delegate using their current origins.
+
+Custom truncation views remain separate: use `SetTruncationView(id, drawable)`
+and query `GetTruncationDelegate()` / `GetTruncationOrigin()`. Configure the same
+drawable as the paragraph's ellipsis on the layout thread. When truncation is
+laid out, handoff records the delegate, its fixed paragraph-local origin and
+the owning render paragraph directly in the owner. This includes ellipsis appended to the last full paragraph
+when a following block is truncated. The query adds current node positions and
+scroll offsets to the stored origin in O(1), without traversing the tree.
+Each handoff replaces this position record, including when an owner retains
+nodes from earlier trees. Truncation IDs are included in ID enumeration;
+their origins are enumerated only when the legacy nonzero-origin rule matches.
+
+`GetVisibleInlineViews(animation_step, content_complete)` follows the legacy
+character-budget rule. The step is relative to the root; ordinary views appear
+when their absolute index is below the visible character end. Set
+`SetTypewriterCursorId()` to include a cursor ID while content is incomplete or
+the budget has not reached the laid-out end. A laid-out custom truncation view
+appears at that end. This query does not filter by viewport rectangles.
+
+Call `UpdateInlineViewBounds()` after moving/scrolling the render tree, or pass
+the changed subtree to update only its views. Its optional `animation_step`
+argument updates visible views with their measured sizes and sets empty bounds
+on views beyond the budget. The root update also hides omitted ordinary views
+and inactive truncation views. Platform views use empty bounds to update their
+visibility. Node bounds/scroll setters continue to update geometry; callers
+schedule the platform bounds update. `ClearSemanticData()` clears all view/ID
+registrations along with links and images; `Clear()` also releases the nodes.
+
 Render nodes own their text attachments and box decorations. Configure them on
 the render thread with `AddAttachment()` or `SetAttachments()` after publishing
 the tree. Use `ClearAttachments()` to remove them. Attachments are not shared or
@@ -139,8 +288,11 @@ copied when another render tree is built. Attach a global mark to the root, and
 attach a mark belonging to one element to that element's render node.
 
 `MarkdownTextAttachment::start_index_` and `end_index_` are an exclusive-end
-character range relative to the owning node. Resolve source indices before
-attaching; render nodes do not retain source mappings. Negative indices use the
+character range relative to the owning node. For source-indexed attributes,
+pass the owner's source map and the node's `GetAbsoluteCharPos()` to
+`MarkdownStyleReader::ReadTextAttachments()`. For a programmatic attachment,
+call `ResolveSourceRange(map, node->GetAbsoluteCharPos())` before adding it.
+Negative parsed indices use the
 owner's current visible character count (`-1` is the visible end). A positive
 range retains its full decoration length during partial reveal, so gradients
 and calculated lengths do not change as characters appear. As in the legacy

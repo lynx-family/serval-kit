@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -223,10 +224,46 @@ TEST_F(MarkdownLayoutAnimationTest, CollectsLineEndsBeforeAlignment) {
   std::vector<int32_t> ends;
   root.GetLineEndCharIndices(&ends);
   EXPECT_EQ(ends, (std::vector<int32_t>{2, 4, 6}));
+  EXPECT_EQ(root.GetLineTexts(), (std::vector<std::string>{"ab", "cd", "ef"}));
   root.Align({.absolute_position = {100, 200}, .absolute_char_pos = 7});
   ends.clear();
   root.GetLineEndCharIndices(&ends);
   EXPECT_EQ(ends, (std::vector<int32_t>{9, 11, 13}));
+}
+
+TEST_F(MarkdownLayoutAnimationTest, MapsLineEndsIncludingEmptyLines) {
+  MarkdownLayoutNode root(context_.get());
+  TrailingEmptyLineParagraph first(context_.get(), MakeAnimationText("ab"));
+  AnimationParagraph second(context_.get(), MakeAnimationText("cd"));
+  first.SetShapeRunAltString(0, "\r\n甲乙");
+  first.SetShapeRunAltString(1, " \r\n");
+  root.AppendChild(&first);
+  root.AppendChild(&second);
+  Layout(&root, 100);
+  root.Align({.absolute_char_pos = 7});
+
+  EXPECT_EQ(root.GetLineTexts(), (std::vector<std::string>{"甲乙 ", "", "cd"}));
+  EXPECT_EQ(root.GetCharIndexByLineIndex(-1), 7);
+  EXPECT_EQ(root.GetCharIndexByLineIndex(0), 9);
+  EXPECT_EQ(root.GetCharIndexByLineIndex(1), 9);
+  EXPECT_EQ(root.GetCharIndexByLineIndex(2), 11);
+  EXPECT_EQ(root.GetCharIndexByLineIndex(3), 11);
+  EXPECT_EQ(root.GetLineIndexByCharIndex(-1), 0);
+  EXPECT_EQ(root.GetLineIndexByCharIndex(7), 0);
+  EXPECT_EQ(root.GetLineIndexByCharIndex(9), 0);
+  EXPECT_EQ(root.GetLineIndexByCharIndex(10), 2);
+  EXPECT_EQ(root.GetLineIndexByCharIndex(11), 3);
+  EXPECT_EQ(root.GetLineIndexByCharIndex(12), 3);
+  EXPECT_EQ(first.GetLineIndexByCharIndex(9), 2);
+}
+
+TEST_F(MarkdownLayoutAnimationTest, OmittedRowHasNoQueryableLines) {
+  MarkdownLayoutTableRow row(context_.get());
+  Layout(&row, 40, 0);
+  row.Align({.absolute_char_pos = 7});
+  EXPECT_TRUE(row.GetLineTexts().empty());
+  EXPECT_EQ(row.GetCharIndexByLineIndex(0), 7);
+  EXPECT_EQ(row.GetLineIndexByCharIndex(7), 0);
 }
 
 TEST_F(MarkdownLayoutAnimationTest, QueriesOnlyElementOnTargetPath) {
@@ -326,6 +363,9 @@ TEST_F(MarkdownLayoutAnimationTest, ExcludesLinesOmittedByTruncation) {
   std::vector<int32_t> ends;
   root.GetLineEndCharIndices(&ends);
   EXPECT_EQ(ends, (std::vector<int32_t>{2}));
+  EXPECT_EQ(root.GetLineTexts(), (std::vector<std::string>{"ab"}));
+  EXPECT_EQ(root.GetCharIndexByLineIndex(2), 2);
+  EXPECT_EQ(root.GetLineIndexByCharIndex(3), 1);
   EXPECT_FALSE(second.HasLayout());
   EXPECT_EQ(root.GetCharCount(), 2);
 }
@@ -637,6 +677,10 @@ TEST_F(MarkdownLayoutAnimationTest, UsesTableRowsForLineEndsAndVisibleHeight) {
   std::vector<int32_t> ends;
   table.GetLineEndCharIndices(&ends);
   EXPECT_EQ(ends, (std::vector<int32_t>{6, 8}));
+  EXPECT_EQ(table.GetLineTexts(), (std::vector<std::string>{"a bcdef", "gh"}));
+  EXPECT_EQ(table.GetCharIndexByLineIndex(0), 6);
+  EXPECT_EQ(table.GetLineIndexByCharIndex(6), 0);
+  EXPECT_EQ(table.GetLineIndexByCharIndex(7), 1);
   const auto partial = table.CalculateTypewriterInfo(1);
   EXPECT_FLOAT_EQ(partial.max_height, first.GetLayoutRect().GetBottom());
   EXPECT_FALSE(partial.has_cursor);

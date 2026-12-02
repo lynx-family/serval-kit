@@ -5,6 +5,8 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_PARAGRAPH_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_PARAGRAPH_H_
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,6 +25,17 @@ class MarkdownLayoutParagraph : public MarkdownLayoutNode {
     layout_region_ = nullptr;
   }
   tttext::Paragraph* GetParagraph() const { return paragraph_.get(); }
+  // One-character replacements at paragraph-relative indices. Register in
+  // increasing character order, as in the legacy Document. Handoff copies values.
+  void SetShapeRunAltString(int32_t char_offset, std::string_view content) {
+    shape_run_alt_strings_.emplace_back(char_offset, content);
+  }
+  void RemoveLastShapeRunAltString(int32_t char_offset);
+  void ClearShapeRunAltStrings() { shape_run_alt_strings_.clear(); }
+  const std::vector<std::pair<int32_t, std::string>>& GetShapeRunAltStrings()
+      const {
+    return shape_run_alt_strings_;
+  }
   void SetTextOverflow(MarkdownTextOverflow overflow) {
     text_overflow_ = overflow;
   }
@@ -34,6 +47,7 @@ class MarkdownLayoutParagraph : public MarkdownLayoutNode {
   LayoutResult OnLayout(LayoutParams params) override;
   void CollectLineEndCharIndices(std::vector<int32_t>* result,
                                  int32_t char_offset) const override;
+  void CollectLineTexts(std::vector<std::string>* result) const override;
   TypewriterInfo OnCalculateTypewriterInfo(
       int32_t max_char_count,
       const TypewriterCursorMetrics* cursor) const override;
@@ -41,12 +55,14 @@ class MarkdownLayoutParagraph : public MarkdownLayoutNode {
   bool ForceAddTruncation() override;
   tttext::TextLine* GetMarkerBaseLine() override;
   std::shared_ptr<tttext::Paragraph> paragraph_;
+  std::vector<std::pair<int32_t, std::string>> shape_run_alt_strings_;
   std::shared_ptr<tttext::LayoutRegion> layout_region_;
   // Text shaping can also happen when ellipsis is appended after layout.
   tttext::TTTextContext text_context_;
   PointF region_offset_;
   MarkdownTextOverflow text_overflow_{MarkdownTextOverflow::kClip};
   MarkdownTextAlign last_line_align_{MarkdownTextAlign::kUndefined};
+  bool has_truncation_{false};
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_PARAGRAPH_H_

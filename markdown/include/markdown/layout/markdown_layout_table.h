@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "markdown/layout/markdown_layout_node.h"
@@ -32,6 +33,7 @@ class MarkdownLayoutTableCell : public MarkdownLayoutNode {
     has_definite_width_ = true;
   }
   void ApplyTableCellHeight(float height);
+  void AppendTextToRow(std::string* row, bool has_next_cell) const;
 
  protected:
   LayoutResult OnLayout(LayoutParams params) override;
@@ -55,6 +57,7 @@ class MarkdownLayoutTableRow : public MarkdownLayoutNode {
   LayoutResult OnLayout(LayoutParams params) override;
   void CollectLineEndCharIndices(std::vector<int32_t>* result,
                                  int32_t char_offset) const override;
+  void CollectLineTexts(std::vector<std::string>* result) const override;
   TypewriterInfo OnCalculateTypewriterInfo(
       int32_t max_char_count,
       const TypewriterCursorMetrics* cursor) const override;

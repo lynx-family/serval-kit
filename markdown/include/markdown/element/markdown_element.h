@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "markdown/parser/markdown_source_map.h"
 #include "markdown/style/markdown_style.h"
 #include "markdown/style/markdown_style_initializer.h"
 #include "markdown/utils/markdown_definition.h"
@@ -21,17 +22,6 @@ enum class MarkdownBorder {
   kRight = 1 << 2,
   kBottom = 1 << 3,
   kRect = kLeft + kTop + kRight + kBottom
-};
-enum class MarkdownSyntaxType : uint8_t {
-  kUndefined = 0,
-  kSource,
-  kParagraph,
-  kUnorderedList,
-  kOrderedList,
-  kCodeBlock,
-  kQuote,
-  kTable,
-  kSplit,
 };
 
 class MarkdownElement {

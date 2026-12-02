@@ -14,6 +14,7 @@
 #include "markdown/element/markdown_table.h"
 #include "markdown/parser/impl/markdown_parser_impl.h"
 #include "markdown/parser/markdown_dom_node.h"
+#include "markdown/render/markdown_render_node_owner.h"
 #include "markdown/style/markdown_style_initializer.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
@@ -104,6 +105,140 @@ void AppendText(MarkdownDomNode* parent, MarkdownDomRawText* text,
                 const char* content) {
   text->SetText(content);
   parent->AppendChild(text);
+}
+
+TEST(MarkdownConverterTest, MapsDomSourceRangesAcrossTextAndReplacementRuns) {
+  RecordingResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  document->SetMarkdownContent("> **甲😀**![x](u)<v>末");
+  MarkdownDomNode root(MarkdownDomType::kSource);
+  MarkdownDomNode quote(MarkdownDomType::kQuote);
+  MarkdownDomNode paragraph(MarkdownDomType::kParagraph);
+  MarkdownDomNode bold(MarkdownDomType::kBold);
+  MarkdownDomRawText text(MarkdownDomType::kRawText),
+      last(MarkdownDomType::kRawText);
+  MarkdownDomImage image;
+  MarkdownDomPlaceHolder view;
+  root.AppendChild(&quote);
+  quote.AppendChild(&paragraph);
+  paragraph.AppendChild(&bold);
+  AppendText(&bold, &text, "甲😀");
+  paragraph.AppendChild(&image);
+  paragraph.AppendChild(&view);
+  AppendText(&paragraph, &last, "末");
+  image.SetUrl("u");
+  quote.SetSourceRange({0, 19});
+  bold.SetSourceRange({2, 8});
+  text.SetSourceRange({4, 6});
+  image.SetSourceRange({8, 15});
+  view.SetSourceRange({15, 18});
+  last.SetSourceRange({18, 19});
+  TestMarkdownParserImpl::ConvertDomTree(document.get(), &root);
+
+  MarkdownRenderNodeOwner owner;
+  owner.SetSourceMap(document->GetSourceMap());
+  document->SetMarkdownContent("新\n😀");
+  MarkdownParserImpl::ParsePlainText(document.get());
+  EXPECT_TRUE(document->GetSyntaxSourceRanges("quote").empty());
+  EXPECT_EQ(document->CharOffsetToMarkdownOffset(2), 2);
+  EXPECT_EQ(document->MarkdownOffsetToCharOffset(19), 3);
+
+  const auto& map = owner.GetSourceMap();
+  const auto quotes = map.GetSyntaxSourceRanges("quote");
+  ASSERT_EQ(quotes.size(), 1u);
+  EXPECT_EQ(quotes.front().start_, 0);
+  EXPECT_EQ(quotes.front().end_, 19);
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(0), 4);
+  EXPECT_EQ(map.MarkdownOffsetToCharOffset(5), 1);
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(2), 8);
+  EXPECT_EQ(map.MarkdownOffsetToCharOffset(14), 3);
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(3), 15);
+  EXPECT_EQ(map.MarkdownOffsetToCharOffset(18), 4);
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(5), 19);
+  owner.ClearSemanticData();
+  EXPECT_TRUE(map.GetSyntaxSourceRanges("quote").empty());
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(2), 0);
+}
+
+TEST(MarkdownConverterTest, KeepsSyntaxRangesForFlattenedAndEmptyBlocks) {
+  MockMarkdownResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  MarkdownDomNode root(MarkdownDomType::kSource);
+  MarkdownDomList ordered(MarkdownDomType::kOrderedList);
+  MarkdownDomListItem item;
+  MarkdownDomList unordered(MarkdownDomType::kUnorderedList);
+  MarkdownDomListItem nested_item;
+  MarkdownDomNode first(MarkdownDomType::kParagraph),
+      nested(MarkdownDomType::kParagraph);
+  MarkdownDomRawText a(MarkdownDomType::kRawText), b(MarkdownDomType::kRawText);
+  MarkdownDomCodeBlock empty_code, code;
+  MarkdownDomRawText c(MarkdownDomType::kRawText);
+  root.AppendChild(&ordered);
+  ordered.AppendChild(&item);
+  item.AppendChild(&first);
+  AppendText(&first, &a, "a");
+  item.AppendChild(&unordered);
+  unordered.AppendChild(&nested_item);
+  nested_item.AppendChild(&nested);
+  AppendText(&nested, &b, "b");
+  root.AppendChild(&empty_code);
+  root.AppendChild(&code);
+  AppendText(&code, &c, "c");
+  ordered.SetSourceRange({0, 11});
+  item.SetSourceRange({0, 11});
+  unordered.SetSourceRange({8, 11});
+  nested_item.SetSourceRange({8, 11});
+  empty_code.SetSourceRange({13, 20});
+  code.SetSourceRange({22, 31});
+  TestMarkdownParserImpl::ConvertDomTree(document.get(), &root);
+
+  const auto& map = document->GetSourceMap();
+  const auto lists = map.GetSyntaxSourceRanges("orderedList");
+  ASSERT_EQ(lists.size(), 1u);
+  EXPECT_EQ(lists[0].start_, 0);
+  EXPECT_EQ(lists[0].end_, 11);
+  const auto nested_lists = map.GetSyntaxSourceRanges("unorderedList");
+  ASSERT_EQ(nested_lists.size(), 1u);
+  EXPECT_EQ(nested_lists[0].start_, 8);
+  EXPECT_EQ(nested_lists[0].end_, 11);
+  const auto blocks = map.GetSyntaxSourceRanges("codeBlock");
+  ASSERT_EQ(blocks.size(), 2u);
+  EXPECT_EQ(blocks[0].start_, 13);
+  EXPECT_EQ(blocks[0].end_, 20);
+  EXPECT_EQ(blocks[1].start_, 22);
+  EXPECT_EQ(blocks[1].end_, 31);
+  EXPECT_TRUE(map.GetSyntaxSourceRanges("codeblock").empty());
+}
+
+TEST(MarkdownConverterTest, EmbeddedParserMapsUnicodeTableCellsAndSyntax) {
+  auto document = MakeDocument(nullptr);
+  document->SetMarkdownContent("前\n\n| A | B |\n| --- | --- |\n| 甲 | 😀 |");
+  MarkdownParserImpl::ParseMarkdown("", document.get());
+  const auto& map = document->GetSourceMap();
+  const auto tables = map.GetSyntaxSourceRanges("table");
+  ASSERT_EQ(tables.size(), 1u);
+  EXPECT_EQ(tables[0].start_, 3);
+  EXPECT_EQ(tables[0].end_, 36);
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(4), 33);
+  EXPECT_EQ(map.MarkdownOffsetToCharOffset(33), 4);
+}
+
+TEST(MarkdownConverterTest, EmbeddedParserMapsOnlySelectableReplacementText) {
+  auto document = MakeDocument(nullptr);
+  auto style = document->GetStyle();
+  style.image_.image_.enable_alt_text_ = true;
+  document->SetStyle(style);
+  document->SetMarkdownContent("abcd![替代](u)[[12345]]末&amp;");
+  MarkdownParserImpl::ParseMarkdown("", document.get());
+
+  const auto& map = document->GetSourceMap();
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(4), 4);
+  EXPECT_EQ(map.MarkdownOffsetToCharOffset(10), 5);
+  EXPECT_EQ(map.MarkdownOffsetToCharOffset(18), 5);
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(5), 21);
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(6), 22);
+  EXPECT_EQ(map.MarkdownOffsetToCharOffset(26), 7);
+  EXPECT_EQ(map.CharOffsetToMarkdownOffset(7), 27);
 }
 
 TEST(MarkdownConverterTest, ConvertsLogicalTextAlignments) {

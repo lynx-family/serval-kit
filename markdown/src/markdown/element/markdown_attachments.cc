@@ -9,10 +9,22 @@
 
 #include "markdown/draw/markdown_canvas.h"
 #include "markdown/draw/markdown_path.h"
+#include "markdown/parser/markdown_source_map.h"
 #include "markdown/utils/markdown_float_comparison.h"
 #include "markdown/utils/markdown_platform.h"
 #include "markdown/utils/markdown_screen_metrics.h"
 namespace serval::markdown {
+void MarkdownTextAttachment::ResolveSourceRange(
+    const MarkdownSourceMap& source_map, int32_t char_origin) {
+  if (index_type_ == CharIndexType::kSource) {
+    const auto range =
+        source_map.MarkdownRangeToCharRange({start_index_, end_index_});
+    // Negative parsed indices are reserved for animation-relative positions.
+    start_index_ = std::max(0, range.start_ - char_origin);
+    end_index_ = std::max(0, range.end_ - char_origin);
+    index_type_ = CharIndexType::kParsedContent;
+  }
+}
 
 namespace {
 

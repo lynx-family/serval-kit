@@ -227,6 +227,38 @@ TEST_F(MarkdownRenderScrollTest, ClipsSelectionAndPreservesRawBoundingRects) {
   EXPECT_FLOAT_EQ(rects[0].GetWidth(), 5);
 }
 
+TEST_F(MarkdownRenderScrollTest, EnclosesSelectionAcrossMovedAndScrolledNodes) {
+  MarkdownLayoutNode root(context_.get());
+  MarkdownLayoutParagraph first(context_.get(), MakeScrollText("abcdefghij"));
+  MarkdownLayoutParagraph second(context_.get(), MakeScrollText("kl"));
+  first.SetScrollX(true);
+  root.AppendChild(&first);
+  root.AppendChild(&second);
+  Layout(&root);
+  render_.Get(&first)->SetPosition({30, 0});
+  render_.Get(&second)->SetPosition({-5, 25});
+  ASSERT_TRUE(render_.Get(&first)->SetScrollXOffset(-20));
+
+  auto* render = render_.Root();
+  const auto rects = Rects(&root, 0, 12);
+  ASSERT_EQ(rects.size(), 2u);
+  EXPECT_EQ(
+      render->GetSelectionClosedRectByCharPos(7, 19),
+      RectF::MakeLTRB(5, rects.front().GetTop(), 80, rects.back().GetBottom()));
+  EXPECT_TRUE(render->GetSelectionClosedRectByCharPos(7, 8).IsEmpty());
+  EXPECT_TRUE(render->GetSelectionClosedRectByCharPos(17, 17).IsEmpty());
+  auto* scroller = render_.Get(&first);
+  const auto raw = scroller->GetSelectionClosedRectByCharPos(
+      7, 8, MarkdownRenderNode::RectType::kCharBounding);
+  EXPECT_FLOAT_EQ(raw.GetLeft(), 20);
+  EXPECT_FLOAT_EQ(raw.GetWidth(), 10);
+  const auto local = scroller->GetSelectionClosedRectByCharPos(
+      7, 8, MarkdownRenderNode::RectType::kCharBounding,
+      MarkdownRenderNode::RectCoordinate::kRelative);
+  EXPECT_FLOAT_EQ(local.GetLeft(), 0);
+  EXPECT_FLOAT_EQ(local.GetWidth(), raw.GetWidth());
+}
+
 TEST_F(MarkdownRenderScrollTest, ClipsHeightWithoutEnablingHorizontalScroll) {
   MarkdownLayoutParagraph paragraph(context_.get(), MakeScrollText("a"));
   paragraph.SetClipToBounds(true);

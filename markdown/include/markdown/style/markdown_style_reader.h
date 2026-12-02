@@ -15,6 +15,7 @@ namespace serval::markdown {
 class MarkdownResourceLoader;
 class MarkdownTextAttachment;
 class MarkdownDocument;
+class MarkdownSourceMap;
 class MarkdownContext;
 class L_EXPORT MarkdownStyleReader {
  public:
@@ -23,6 +24,10 @@ class L_EXPORT MarkdownStyleReader {
                                  MarkdownContext* context = nullptr);
   static std::vector<std::unique_ptr<MarkdownTextAttachment>>
   ReadTextAttachments(Value* array, MarkdownDocument* document);
+  static std::vector<std::unique_ptr<MarkdownTextAttachment>>
+  ReadTextAttachments(Value* array, const MarkdownSourceMap& source_map,
+                      MarkdownResourceLoader* loader, MarkdownContext* context,
+                      int32_t char_origin = 0);
   static MarkdownBaseStylePart ReadBaseStyle(
       const ValueMap& map, MarkdownResourceLoader* loader,
       MarkdownContext* context = nullptr);

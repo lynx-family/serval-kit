@@ -18,6 +18,7 @@
 #include "markdown/element/markdown_paragraph.h"
 #include "markdown/markdown_event_listener.h"
 #include "markdown/parser/markdown_resource_loader.h"
+#include "markdown/parser/markdown_source_map.h"
 #include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_marco.h"
@@ -122,9 +123,12 @@ class L_EXPORT MarkdownDocument {
     return para_vec_;
   }
   void AddParagraph(std::shared_ptr<MarkdownElement> element) {
+    source_map_.AddSyntaxRange(element->GetMarkdownSourceType(),
+                               element->GetMarkdownSourceRange());
     para_vec_.emplace_back(std::move(element));
   }
 
+  const MarkdownSourceMap& GetSourceMap() const { return source_map_; }
   std::vector<Range> GetSyntaxSourceRanges(std::string_view tag);
   static MarkdownSyntaxType TagToSyntaxType(std::string_view tag);
   std::vector<std::string> GetAllImageUrl();
@@ -231,7 +235,7 @@ class L_EXPORT MarkdownDocument {
   float touch_down_region_origin_scroll_offset_{0};
   MarkdownTouchState touch_state_;
 
-  std::vector<std::pair<Range, Range>> markdown_index_to_char_index_;
+  MarkdownSourceMap source_map_;
 
   std::vector<ScrollState> inherited_scroll_state_;
 

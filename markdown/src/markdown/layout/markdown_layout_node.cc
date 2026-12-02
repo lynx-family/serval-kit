@@ -10,6 +10,7 @@
 #include <limits>
 #include "markdown/render/markdown_render_node.h"
 #include "markdown/render/markdown_render_node_owner.h"
+#include "markdown/utils/markdown_string_utils.h"
 namespace serval::markdown {
 MarkdownLayoutNode::MarkdownLayoutNode(MarkdownContext* context)
     : context_(context) {}
@@ -94,6 +95,45 @@ void MarkdownLayoutNode::CollectLineEndCharIndices(std::vector<int32_t>* result,
   for (auto* child : layout_children_) {
     child->CollectLineEndCharIndices(result, char_offset);
     char_offset += child->GetCharCount();
+  }
+}
+
+int32_t MarkdownLayoutNode::GetCharIndexByLineIndex(int32_t line_index) const {
+  if (line_index < 0) {
+    return absolute_char_pos_;
+  }
+  std::vector<int32_t> ends;
+  GetLineEndCharIndices(&ends);
+  if (ends.empty()) {
+    return absolute_char_pos_;
+  }
+  return static_cast<size_t>(line_index) < ends.size() ? ends[line_index]
+                                                       : ends.back();
+}
+
+int32_t MarkdownLayoutNode::GetLineIndexByCharIndex(int32_t char_index) const {
+  std::vector<int32_t> ends;
+  GetLineEndCharIndices(&ends);
+  if (ends.empty() || char_index >= ends.back()) {
+    return static_cast<int32_t>(ends.size());
+  }
+  return std::lower_bound(ends.begin(), ends.end(), char_index) - ends.begin();
+}
+
+std::vector<std::string> MarkdownLayoutNode::GetLineTexts() const {
+  std::vector<std::string> lines;
+  lines.reserve(GetLineCount());
+  CollectLineTexts(&lines);
+  for (auto& line : lines) {
+    TrimLineBreaks(&line);
+  }
+  return lines;
+}
+
+void MarkdownLayoutNode::CollectLineTexts(
+    std::vector<std::string>* result) const {
+  for (const auto* child : layout_children_) {
+    child->CollectLineTexts(result);
   }
 }
 
@@ -345,6 +385,7 @@ MarkdownRenderNode* MarkdownLayoutNode::CreateRenderNode(
 }
 MarkdownRenderNode* MarkdownLayoutNode::TakeRenderTree(
     MarkdownRenderNodeOwner* owner) {
+  owner->truncation_position_.reset();
   Align({.absolute_position = absolute_position_,
          .absolute_char_pos = absolute_char_pos_});
   auto* root = BuildRenderTree(owner);

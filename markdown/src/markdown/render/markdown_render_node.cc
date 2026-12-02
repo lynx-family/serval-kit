@@ -368,6 +368,22 @@ void MarkdownRenderNode::GetSelectionRectByCharPos(std::vector<RectF>* result,
                                             char_pos_end, type, coordinate);
   }
 }
+RectF MarkdownRenderNode::GetSelectionClosedRectByCharPos(
+    int32_t char_pos_start, int32_t char_pos_end, RectType type,
+    RectCoordinate coordinate) {
+  std::vector<RectF> rects;
+  GetSelectionRectByCharPos(&rects, char_pos_start, char_pos_end, type,
+                            coordinate);
+  if (rects.empty()) {
+    return {};
+  }
+  RectF bounds = rects.front();
+  for (size_t i = 1; i < rects.size(); ++i) {
+    bounds.Union(rects[i]);
+  }
+  return bounds;
+}
+
 void MarkdownRenderNode::GetContentByCharPos(std::string* result,
                                              int32_t char_pos_start,
                                              int32_t char_pos_end) {
@@ -380,6 +396,18 @@ void MarkdownRenderNode::GetContentByCharPos(std::string* result,
       continue;
     }
     render_child->GetContentByCharPos(result, char_pos_start, char_pos_end);
+  }
+}
+void MarkdownRenderNode::ApplyStyleInRange(const tttext::Style& style,
+                                           Range range) {
+  for (auto* child : render_children_) {
+    if (child->absolute_char_pos_ >= range.end_) {
+      break;
+    }
+    if (child->absolute_char_pos_ + child->GetCharCount() <= range.start_) {
+      continue;
+    }
+    child->ApplyStyleInRange(style, range);
   }
 }
 void MarkdownRenderNode::OnRender(DrawParams params) {

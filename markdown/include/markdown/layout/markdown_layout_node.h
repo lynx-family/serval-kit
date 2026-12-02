@@ -5,6 +5,7 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_NODE_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_NODE_H_
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "markdown/style/markdown_style.h"
@@ -108,6 +109,12 @@ class MarkdownLayoutNode : protected MarkdownNode {
   int32_t GetLineCount() const;
   // Line-end queries use completed layout and work before Align().
   void GetLineEndCharIndices(std::vector<int32_t>* result) const;
+  // Line numbers are zero-based and character indices are absolute. A line
+  // maps to its exclusive end. An interior end maps back to the earlier line,
+  // and the final end maps to the number of laid-out lines.
+  int32_t GetCharIndexByLineIndex(int32_t line_index) const;
+  int32_t GetLineIndexByCharIndex(int32_t char_index) const;
+  std::vector<std::string> GetLineTexts() const;
   // Query after Align(). Cursor metrics are measured on the layout thread;
   // no drawable is retained.
   TypewriterInfo CalculateTypewriterInfo(
@@ -122,6 +129,8 @@ class MarkdownLayoutNode : protected MarkdownNode {
   virtual void OnAlign(AlignParams params);
   virtual void CollectLineEndCharIndices(std::vector<int32_t>* result,
                                          int32_t char_offset) const;
+  // Keep paragraph and cell separators until the complete logical line is built.
+  virtual void CollectLineTexts(std::vector<std::string>* result) const;
   // Internal queries and results use absolute character and position offsets.
   virtual TypewriterInfo OnCalculateTypewriterInfo(
       int32_t char_pos, const TypewriterCursorMetrics* cursor) const;

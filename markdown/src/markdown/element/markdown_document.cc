@@ -9,22 +9,6 @@
 #include "markdown/parser/embed/markdown_parser_embed.h"
 #include "markdown/utils/markdown_string_utils.h"
 
-namespace {
-
-void TrimLineBreaks(std::string* text) {
-  const auto first_content = text->find_first_not_of("\r\n");
-  if (first_content == std::string::npos) {
-    text->clear();
-    return;
-  }
-  text->erase(0, first_content);
-  while (!text->empty() && (text->back() == '\n' || text->back() == '\r')) {
-    text->pop_back();
-  }
-}
-
-}  // namespace
-
 namespace serval::markdown {
 const MarkdownLink* MarkdownDocument::GetLinkByTouchPosition(PointF point) {
   if (links_.empty()) {
@@ -262,6 +246,7 @@ void MarkdownDocument::RemoveLastShapeRunAltString(uint32_t char_offset) {
 }
 
 void MarkdownDocument::ClearForParse() {
+  source_map_ = {};
   inline_views_.clear();
   links_.clear();
   para_vec_.clear();
@@ -286,31 +271,11 @@ void MarkdownDocument::UpdateTruncation(float width) {
 
 std::vector<Range> MarkdownDocument::GetSyntaxSourceRanges(
     std::string_view tag) {
-  std::vector<Range> ranges;
-  auto type = TagToSyntaxType(tag);
-  if (type == MarkdownSyntaxType::kUndefined)
-    return ranges;
-  for (auto& para : para_vec_) {
-    if (para->GetMarkdownSourceType() == type) {
-      ranges.emplace_back(para->GetMarkdownSourceRange());
-    }
-  }
-  return ranges;
+  return source_map_.GetSyntaxSourceRanges(tag);
 }
 
 MarkdownSyntaxType MarkdownDocument::TagToSyntaxType(std::string_view tag) {
-  static const std::vector<std::pair<std::string_view, MarkdownSyntaxType>>
-      tags_map = {{"codeBlock", MarkdownSyntaxType::kCodeBlock},
-                  {"quote", MarkdownSyntaxType::kQuote},
-                  {"unorderedList", MarkdownSyntaxType::kUnorderedList},
-                  {"orderedList", MarkdownSyntaxType::kOrderedList},
-                  {"table", MarkdownSyntaxType::kTable}};
-  for (auto& [str, type] : tags_map) {
-    if (tag == str) {
-      return type;
-    }
-  }
-  return MarkdownSyntaxType::kUndefined;
+  return MarkdownSourceMap::TagToSyntaxType(tag);
 }
 
 std::vector<std::string> MarkdownDocument::GetAllImageUrl() {
@@ -513,57 +478,18 @@ void MarkdownDocument::ApplyStyleInRange(const MarkdownBaseStylePart& style,
 
 int32_t MarkdownDocument::MarkdownOffsetToCharOffset(
     int32_t markdown_offset, MarkdownOffsetBoundaryType boundary_type) {
-  if (markdown_index_to_char_index_.empty()) {
-    return 0;
-  }
-  auto iter =
-      std::lower_bound(markdown_index_to_char_index_.begin(),
-                       markdown_index_to_char_index_.end(), markdown_offset,
-                       [](const std::pair<Range, Range>& pair, int32_t offset) {
-                         return pair.first.end_ <= offset;
-                       });
-  if (iter == markdown_index_to_char_index_.end()) {
-    return markdown_index_to_char_index_.back().second.end_;
-  }
-  if (markdown_offset < iter->first.start_) {
-    if (boundary_type == MarkdownOffsetBoundaryType::kExclusive &&
-        iter != markdown_index_to_char_index_.begin()) {
-      return (iter - 1)->second.end_;
-    }
-    return iter->second.start_;
-  }
-  if (markdown_offset > iter->first.end_) {
-    return iter->second.end_;
-  }
-  return std::min(iter->second.start_ + (markdown_offset - iter->first.start_),
-                  iter->second.end_);
+  return source_map_.MarkdownOffsetToCharOffset(
+      markdown_offset, boundary_type == MarkdownOffsetBoundaryType::kExclusive
+                           ? MarkdownSourceMap::Boundary::kExclusive
+                           : MarkdownSourceMap::Boundary::kInclusive);
 }
 
 int32_t MarkdownDocument::CharOffsetToMarkdownOffset(
     int32_t char_offset, MarkdownOffsetBoundaryType boundary_type) {
-  if (markdown_index_to_char_index_.empty()) {
-    return 0;
-  }
-  auto iter =
-      std::lower_bound(markdown_index_to_char_index_.begin(),
-                       markdown_index_to_char_index_.end(), char_offset,
-                       [](const std::pair<Range, Range>& pair, int32_t offset) {
-                         return pair.second.end_ <= offset;
-                       });
-  if (iter == markdown_index_to_char_index_.end()) {
-    return markdown_index_to_char_index_.back().first.end_;
-  }
-  if (char_offset < iter->second.start_) {
-    if (boundary_type == MarkdownOffsetBoundaryType::kExclusive &&
-        iter != markdown_index_to_char_index_.begin()) {
-      return (iter - 1)->first.end_;
-    }
-    return iter->first.start_;
-  }
-  if (char_offset > iter->second.end_) {
-    return iter->first.end_;
-  }
-  return iter->first.start_ + (char_offset - iter->second.start_);
+  return source_map_.CharOffsetToMarkdownOffset(
+      char_offset, boundary_type == MarkdownOffsetBoundaryType::kExclusive
+                       ? MarkdownSourceMap::Boundary::kExclusive
+                       : MarkdownSourceMap::Boundary::kInclusive);
 }
 
 int32_t MarkdownDocument::GetCharIndexByTouchPosition(

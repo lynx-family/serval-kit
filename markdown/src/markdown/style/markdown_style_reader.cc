@@ -1635,25 +1635,28 @@ MarkdownStyle MarkdownStyleReader::ReadStyle(
 std::vector<std::unique_ptr<MarkdownTextAttachment>>
 MarkdownStyleReader::ReadTextAttachments(Value* array,
                                          MarkdownDocument* document) {
+  return ReadTextAttachments(array, document->GetSourceMap(),
+                             document->GetResourceLoader(),
+                             document->GetContextPtr());
+}
+
+std::vector<std::unique_ptr<MarkdownTextAttachment>>
+MarkdownStyleReader::ReadTextAttachments(Value* array,
+                                         const MarkdownSourceMap& source_map,
+                                         MarkdownResourceLoader* loader,
+                                         MarkdownContext* context,
+                                         int32_t char_origin) {
   if (array->GetType() != ValueType::kArray) {
     return {};
   }
   std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments;
   auto& values = array->AsArray();
+  MarkdownStyleReaderImpl impl(loader, context);
   for (auto& value : values) {
     if (value->GetType() == ValueType::kMap) {
-      MarkdownStyleReaderImpl impl(document->GetResourceLoader(),
-                                   document->GetContextPtr());
       auto attachment = std::make_unique<MarkdownTextAttachment>();
       impl.ReadMarkdownAttachment(value->AsMap(), attachment.get());
-      if (attachment->index_type_ == CharIndexType::kSource) {
-        attachment->start_index_ = document->MarkdownOffsetToCharOffset(
-            attachment->start_index_,
-            MarkdownDocument::MarkdownOffsetBoundaryType::kInclusive);
-        attachment->end_index_ = document->MarkdownOffsetToCharOffset(
-            attachment->end_index_,
-            MarkdownDocument::MarkdownOffsetBoundaryType::kExclusive);
-      }
+      attachment->ResolveSourceRange(source_map, char_origin);
       attachments.emplace_back(std::move(attachment));
     }
   }

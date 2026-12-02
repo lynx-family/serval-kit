@@ -436,6 +436,103 @@ TEST_F(MarkdownRenderTreeTest, SetSizeChangesViewportAndClampsScroll) {
   EXPECT_EQ(render->GetLineCount(), 1);
 }
 
+TEST_F(MarkdownRenderTreeTest, RestoresScrollBySignAfterReorderAndResize) {
+  MarkdownLayoutNode layout(context_.get());
+  MarkdownLayoutParagraph first(context_.get(), MakeRenderText("abcdefghij"));
+  MarkdownLayoutParagraph second(context_.get(), MakeRenderText("klmnopqrst"));
+  first.SetSign(1);
+  second.SetSign(2);
+  first.SetScrollX(true);
+  second.SetScrollX(true);
+  layout.AppendChild(&first);
+  layout.AppendChild(&second);
+  Layout(&layout);
+  MarkdownRenderNodeOwner owner;
+  auto* root = layout.TakeRenderTree(&owner);
+  ASSERT_TRUE(root->GetFirstChild()->SetScrollXOffset(-55));
+  ASSERT_TRUE(root->GetLastChild()->SetScrollXOffset(-15));
+  const auto state = owner.GetScrollState();
+  owner.Clear();
+
+  layout.RemoveChild(&second);
+  layout.PrependChild(&second);
+  Layout(&layout, 80);
+  root = layout.TakeRenderTree(&owner);
+  owner.ApplyScrollState(state);
+
+  EXPECT_EQ(root->GetFirstChild()->GetSign(), 2);
+  EXPECT_FLOAT_EQ(root->GetFirstChild()->GetScrollXOffset(), -15);
+  EXPECT_FLOAT_EQ(root->GetLastChild()->GetScrollXOffset(), -20);
+}
+
+TEST_F(MarkdownRenderTreeTest, RestoresNestedOffsetsOnlyOnCurrentRoot) {
+  MarkdownLayoutNode layout(context_.get());
+  MarkdownLayoutParagraph paragraph(context_.get(),
+                                    MakeRenderText("abcdefghij"));
+  layout.SetSign(1);
+  paragraph.SetSign(2);
+  layout.SetScrollX(true);
+  paragraph.SetScrollX(true);
+  layout.AppendChild(&paragraph);
+  Layout(&layout);
+  MarkdownRenderNodeOwner owner;
+  auto* old = layout.TakeRenderTree(&owner);
+  auto* old_child = old->GetFirstChild();
+  old_child->SetSize({60, old_child->GetSize().height_});
+  ASSERT_TRUE(old->SetScrollXOffset(-30));
+  ASSERT_TRUE(old_child->SetScrollXOffset(-18));
+  const auto state = owner.GetScrollState();
+  ASSERT_TRUE(old->SetScrollXOffset(-35));
+
+  auto* root = layout.TakeRenderTree(&owner);
+  root->SetPosition({100, 20});
+  auto* child = root->GetFirstChild();
+  child->SetSize({90, child->GetSize().height_});
+  owner.ApplyScrollState(state);
+
+  EXPECT_FLOAT_EQ(old->GetScrollXOffset(), -35);
+  EXPECT_FLOAT_EQ(old_child->GetScrollXOffset(), -18);
+  EXPECT_FLOAT_EQ(root->GetScrollXOffset(), -30);
+  EXPECT_FLOAT_EQ(child->GetScrollXOffset(), -10);
+  const auto viewport = root->GetScrollViewportByCharPos(0);
+  EXPECT_EQ(viewport.content_origin, (PointF{60, 20}));
+  EXPECT_EQ(viewport.scroll_offset, (PointF{-40, 0}));
+  EXPECT_EQ(owner.GetScrollState().size(), 2u);
+}
+
+TEST_F(MarkdownRenderTreeTest, SkipsMissingAndAmbiguousScrollSigns) {
+  MarkdownLayoutNode layout(context_.get());
+  MarkdownLayoutParagraph first(context_.get(), MakeRenderText("abcdefghij"));
+  MarkdownLayoutParagraph second(context_.get(), MakeRenderText("klmnopqrst"));
+  layout.SetSign(9);
+  second.SetSign(9);
+  first.SetScrollX(true);
+  second.SetScrollX(true);
+  layout.AppendChild(&first);
+  layout.AppendChild(&second);
+  Layout(&layout);
+  MarkdownRenderNodeOwner owner;
+  auto* root = layout.TakeRenderTree(&owner);
+  auto* first_render = root->GetFirstChild();
+  auto* second_render = root->GetLastChild();
+  ASSERT_TRUE(first_render->SetScrollXOffset(-5));
+  const auto state = owner.GetScrollState();
+  ASSERT_EQ(state.size(), 1u);
+  EXPECT_FLOAT_EQ(state.at(9), 0);
+
+  first_render->SetSign(9);
+  ASSERT_TRUE(second_render->SetScrollXOffset(-20));
+  EXPECT_TRUE(owner.GetScrollState().empty());
+  owner.ApplyScrollState(state);
+  EXPECT_FLOAT_EQ(first_render->GetScrollXOffset(), -5);
+  EXPECT_FLOAT_EQ(second_render->GetScrollXOffset(), -20);
+
+  first_render->SetSign(17);
+  owner.ApplyScrollState(state);
+  EXPECT_FLOAT_EQ(first_render->GetScrollXOffset(), -5);
+  EXPECT_FLOAT_EQ(second_render->GetScrollXOffset(), 0);
+}
+
 TEST_F(MarkdownRenderTreeTest,
        SetBoundsCombinesMovementResizeAndScrollClamping) {
   MarkdownLayoutNode layout(context_.get());

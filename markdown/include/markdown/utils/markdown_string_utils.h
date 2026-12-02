@@ -67,6 +67,7 @@ bool StringToFloat(const std::string& input, float& output,
 bool StringToFloat(std::string_view input, float& output,
                    bool error_on_nan_or_inf = false);
 std::string_view Trim(std::string_view value);
+void TrimLineBreaks(std::string* text);
 std::string ToLower(std::string_view value);
 size_t FindMatchingParenthesis(std::string_view value, size_t open_index);
 std::vector<std::string_view> SplitTopLevel(std::string_view value, char split);

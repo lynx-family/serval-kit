@@ -3,6 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 #include "markdown/render/markdown_render_paragraph.h"
+#include "markdown/utils/markdown_paragraph_text.h"
 #include "markdown/utils/markdown_string_utils.h"
 
 #include <algorithm>
@@ -14,11 +15,28 @@
 namespace serval::markdown {
 MarkdownRenderParagraph::MarkdownRenderParagraph(
     std::shared_ptr<tttext::Paragraph> paragraph,
-    std::shared_ptr<const tttext::LayoutRegion> region, PointF region_offset)
+    std::shared_ptr<const tttext::LayoutRegion> region, PointF region_offset,
+    std::vector<std::pair<int32_t, std::string>> shape_run_alt_strings)
     : paragraph_(std::move(paragraph)),
+      shape_run_alt_strings_(std::move(shape_run_alt_strings)),
       region_(std::move(region)),
       region_offset_(region_offset) {}
 MarkdownRenderParagraph::~MarkdownRenderParagraph() = default;
+void MarkdownRenderParagraph::RemoveLastShapeRunAltString(int32_t char_offset) {
+  if (!shape_run_alt_strings_.empty() &&
+      shape_run_alt_strings_.back().first == char_offset) {
+    shape_run_alt_strings_.pop_back();
+  }
+}
+void MarkdownRenderParagraph::ApplyStyleInRange(const tttext::Style& style,
+                                                Range range) {
+  range.start_ = std::max(0, range.start_ - absolute_char_pos_);
+  range.end_ = std::min(GetCharCount(), range.end_ - absolute_char_pos_);
+  if (range.start_ < range.end_) {
+    paragraph_->ApplyStyleInRange(style, range.start_,
+                                  range.end_ - range.start_);
+  }
+}
 void MarkdownRenderParagraph::OnRender(DrawParams params) {
   DrawBackground(params);
   DrawBorder(params);
@@ -231,14 +249,8 @@ void MarkdownRenderParagraph::GetContentByCharPos(std::string* result,
   char_pos_start = std::max(0, char_pos_start - absolute_char_pos_);
   char_pos_end =
       std::min(char_pos_end - absolute_char_pos_, geometry_.char_count);
-  const int32_t char_count = char_pos_end - char_pos_start;
-  if (char_count <= 0) {
-    return;
-  }
-  result->append(paragraph->GetContentString(char_pos_start, char_count));
-  if (char_pos_end >= static_cast<int32_t>(paragraph->GetCharCount())) {
-    result->append("\n");
-  }
+  AppendParagraphText(result, *paragraph, shape_run_alt_strings_,
+                      char_pos_start, char_pos_end);
 }
 
 }  // namespace serval::markdown

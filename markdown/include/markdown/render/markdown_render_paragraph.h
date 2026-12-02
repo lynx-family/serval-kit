@@ -14,11 +14,22 @@
 namespace serval::markdown {
 class MarkdownRenderParagraph : public MarkdownRenderNode {
  public:
-  MarkdownRenderParagraph(std::shared_ptr<tttext::Paragraph> paragraph,
-                          std::shared_ptr<const tttext::LayoutRegion> region,
-                          PointF region_offset);
+  MarkdownRenderParagraph(
+      std::shared_ptr<tttext::Paragraph> paragraph,
+      std::shared_ptr<const tttext::LayoutRegion> region, PointF region_offset,
+      std::vector<std::pair<int32_t, std::string>> shape_run_alt_strings = {});
   ~MarkdownRenderParagraph() override;
   const tttext::Paragraph* GetParagraph() const { return paragraph_.get(); }
+  // One-character replacements at paragraph-relative indices, in character order.
+  void SetShapeRunAltString(int32_t char_offset, std::string_view content) {
+    shape_run_alt_strings_.emplace_back(char_offset, content);
+  }
+  void RemoveLastShapeRunAltString(int32_t char_offset);
+  void ClearShapeRunAltStrings() { shape_run_alt_strings_.clear(); }
+  const std::vector<std::pair<int32_t, std::string>>& GetShapeRunAltStrings()
+      const {
+    return shape_run_alt_strings_;
+  }
 
   Range GetCharRangeByPoint(PointF point, CharRangeType type) override;
   void GetSelectionRectByCharPos(std::vector<RectF>* result,
@@ -27,6 +38,7 @@ class MarkdownRenderParagraph : public MarkdownRenderNode {
                                  RectCoordinate coordinate) override;
   void GetContentByCharPos(std::string* result, int32_t char_pos_start,
                            int32_t char_pos_end) override;
+  void ApplyStyleInRange(const tttext::Style& style, Range range) override;
 
   int32_t FindLineByY(float y) const;
   static std::pair<int32_t, int32_t> ExpandToSentence(std::string_view content,
@@ -36,9 +48,11 @@ class MarkdownRenderParagraph : public MarkdownRenderNode {
   void OnRender(DrawParams params) override;
 
  private:
-  // Completed paragraph/region results are shared and read-only while rendered.
+  // Completed paragraph/region results are shared. Painting styles are updated
+  // directly on the paragraph; existing line layout and glyphs are retained.
   // The shaping context belongs exclusively to the layout node.
   std::shared_ptr<tttext::Paragraph> paragraph_;
+  std::vector<std::pair<int32_t, std::string>> shape_run_alt_strings_;
   std::shared_ptr<const tttext::LayoutRegion> region_;
   PointF region_offset_;
 };

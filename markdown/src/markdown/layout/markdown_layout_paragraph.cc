@@ -11,6 +11,7 @@
 
 #include "markdown/element/markdown_context.h"
 #include "markdown/render/markdown_render_paragraph.h"
+#include "markdown/utils/markdown_paragraph_text.h"
 #include "markdown/utils/markdown_platform.h"
 
 namespace serval::markdown {
@@ -23,6 +24,12 @@ MarkdownLayoutParagraph::MarkdownLayoutParagraph(
     : MarkdownLayoutNode(context), paragraph_(std::move(paragraph)) {}
 
 MarkdownLayoutParagraph::~MarkdownLayoutParagraph() = default;
+void MarkdownLayoutParagraph::RemoveLastShapeRunAltString(int32_t char_offset) {
+  if (!shape_run_alt_strings_.empty() &&
+      shape_run_alt_strings_.back().first == char_offset) {
+    shape_run_alt_strings_.pop_back();
+  }
+}
 
 void MarkdownLayoutParagraph::CollectLineEndCharIndices(
     std::vector<int32_t>* result, int32_t char_offset) const {
@@ -32,6 +39,22 @@ void MarkdownLayoutParagraph::CollectLineEndCharIndices(
   for (uint32_t index = 0; index < layout_region_->GetLineCount(); index++) {
     result->push_back(char_offset +
                       layout_region_->GetLine(index)->GetEndCharPos());
+  }
+}
+
+void MarkdownLayoutParagraph::CollectLineTexts(
+    std::vector<std::string>* result) const {
+  if (layout_region_ == nullptr) {
+    return;
+  }
+  int32_t start = 0;
+  for (uint32_t index = 0; index < layout_region_->GetLineCount(); ++index) {
+    const auto* line = layout_region_->GetLine(index);
+    const int32_t end = line->GetEndCharPos();
+    auto& text = result->emplace_back();
+    AppendParagraphText(&text, *line->GetParagraph(), shape_run_alt_strings_,
+                        start, end);
+    start = end;
   }
 }
 
@@ -129,6 +152,7 @@ MarkdownLayoutParagraph::OnCalculateTypewriterInfo(
 MarkdownLayoutNode::LayoutResult MarkdownLayoutParagraph::OnLayout(
     LayoutParams params) {
   layout_region_ = nullptr;
+  has_truncation_ = false;
   if (paragraph_ == nullptr || paragraph_->GetCharCount() == 0) {
     return {};
   }
@@ -239,6 +263,9 @@ MarkdownLayoutNode::LayoutResult MarkdownLayoutParagraph::OnLayout(
       inner_top + inner_bottom;
   result.overflow = full_filled;
   result.truncated = full_filled;
+  has_truncation_ =
+      text_overflow_ == MarkdownTextOverflow::kEllipsis &&
+      paragraph_->GetCharCount() > static_cast<uint32_t>(result.char_count);
   return result;
 }
 
@@ -263,6 +290,7 @@ bool MarkdownLayoutParagraph::ForceAddTruncation() {
   const float width_after =
       MarkdownPlatform::GetMdLayoutRegionWidth(layout_region_.get());
   layout_result_.width += std::max(0.f, width_after - width_before);
+  has_truncation_ = true;
   return true;
 }
 
@@ -272,7 +300,17 @@ tttext::TextLine* MarkdownLayoutParagraph::GetMarkerBaseLine() {
 
 MarkdownRenderNode* MarkdownLayoutParagraph::CreateRenderNode(
     MarkdownRenderNodeOwner* owner) {
-  return owner->CreateNode<MarkdownRenderParagraph>(paragraph_, layout_region_,
-                                                    region_offset_);
+  auto* render = owner->CreateNode<MarkdownRenderParagraph>(
+      paragraph_, layout_region_, region_offset_, shape_run_alt_strings_);
+  if (has_truncation_) {
+    auto delegate = paragraph_->GetParagraphStyle().GetEllipsisDelegate();
+    if (delegate != nullptr) {
+      owner->SetTruncationPosition(
+          render, delegate,
+          region_offset_ +
+              PointF{delegate->GetXOffset(), delegate->GetYOffset()});
+    }
+  }
+  return render;
 }
 }  // namespace serval::markdown

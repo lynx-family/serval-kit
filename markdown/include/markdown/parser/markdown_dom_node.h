@@ -53,6 +53,8 @@ class MarkdownDomNode : public MarkdownNode {
  public:
   explicit MarkdownDomNode(const MarkdownDomType type) : type_(type) {}
   ~MarkdownDomNode() override = default;
+  // Half-open Unicode character offsets in the original Markdown. Text leaves
+  // with a source range occur in source order. An unset range is {0, 0}.
   Range GetSourceRange() const { return source_range_; }
   void SetSourceRange(Range range) { source_range_ = range; }
   MarkdownDomType GetType() const { return type_; }

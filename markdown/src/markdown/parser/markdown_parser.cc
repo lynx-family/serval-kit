@@ -151,6 +151,7 @@ class MarkdownConverter {
   void ConvertBlockChild(MarkdownDomNode* node);
   void ConvertInlineChild(MarkdownDomNode* node);
   void ConvertInlineNode(MarkdownDomNode* node);
+  void MapNodeText(const MarkdownDomNode* node, uint32_t start, uint32_t end);
 
   void ConvertParagraph(MarkdownDomNode* node);
   void ConvertBlock(MarkdownDomNode* node);
@@ -253,6 +254,7 @@ std::unique_ptr<MarkdownElement> MarkdownConverter::ReplaceBlockNode(
     element->SetParagraph(std::move(para));
     element->SetCharStart(context_.char_offset_);
     element->SetCharCount(1);
+    MapNodeText(node, context_.char_offset_, context_.char_offset_ + 1);
     context_.char_offset_++;
     return element;
   }
@@ -419,6 +421,7 @@ std::unique_ptr<MarkdownElement> MarkdownConverter::ConvertNode(
     context_.hn_ = reinterpret_cast<MarkdownDomHeader*>(node)->GetHN();
   }
   PushState(element.get(), type);
+  element->SetMarkdownSourceRange(node->GetSourceRange());
   PushMaxWidth(element.get());
   if (type == MarkdownDomType::kParagraph ||
       type == MarkdownDomType::kCodeBlock || type == MarkdownDomType::kHeader) {
@@ -509,8 +512,19 @@ void MarkdownConverter::ReplaceInlineNode(MarkdownDomNode* node) {
         std::move(view), max_width, document_->GetMaxHeight(),
         style.GetTextSize());
     current_para->AddShapeRun(&style, std::move(delegate), false);
+    MapNodeText(node, char_offset,
+                context_.char_offset_ + current_para->GetCharCount());
     current_para->GetParagraphStyle().SetLineHeightInPxAtLeast(
         current_para->GetParagraphStyle().GetLineHeightInPx());
+  }
+}
+
+void MarkdownConverter::MapNodeText(const MarkdownDomNode* node, uint32_t start,
+                                    uint32_t end) {
+  const auto source = node->GetSourceRange();
+  if (source.start_ < source.end_ && start < end) {
+    document_->source_map_.AddMapping(
+        source, {static_cast<int32_t>(start), static_cast<int32_t>(end)});
   }
 }
 
@@ -559,6 +573,11 @@ void MarkdownConverter::ConvertInlineNode(MarkdownDomNode* node) {
     ConvertInlineChild(node);
   }
   const auto char_end = context_.GetParagraph()->GetCharCount();
+  if (type == MarkdownDomType::kRawText ||
+      type == MarkdownDomType::kBreakLine || type == MarkdownDomType::kImage) {
+    MapNodeText(node, context_.char_offset_ + char_start,
+                context_.char_offset_ + char_end);
+  }
   UpdateDecorationStyle(char_start, char_end);
   UpdateInlineBorderRight(type, context_.char_offset_ + char_start,
                           context_.char_offset_ + char_end);
@@ -972,10 +991,13 @@ MarkdownBorder MarkdownConverter::GetBorderTypeByType(MarkdownDomType type) {
 }
 
 MarkdownSyntaxType MarkdownConverter::GetSyntaxType(MarkdownDomType type) {
-  if (type == MarkdownDomType::kTable) {
-    return MarkdownSyntaxType::kTable;
-  }
   switch (type) {
+    case MarkdownDomType::kTable:
+      return MarkdownSyntaxType::kTable;
+    case MarkdownDomType::kOrderedList:
+      return MarkdownSyntaxType::kOrderedList;
+    case MarkdownDomType::kUnorderedList:
+      return MarkdownSyntaxType::kUnorderedList;
     case MarkdownDomType::kParagraph:
     case MarkdownDomType::kHeader:
       return MarkdownSyntaxType::kParagraph;
@@ -1019,6 +1041,9 @@ void MarkdownConverter::MakeElementPlain(
     if (para->GetCharCount() > 0) {
       element->SetBlockStyle(block_style);
       target->AddParagraph(std::move(element));
+    } else {
+      target->source_map_.AddSyntaxRange(element->GetMarkdownSourceType(),
+                                         element->GetMarkdownSourceRange());
     }
   } else if (element->GetType() == MarkdownElementType::kTable ||
              (element->GetMarkdownSourceType() == MarkdownSyntaxType::kSplit &&
@@ -1035,6 +1060,10 @@ void MarkdownConverter::MakeElementPlain(
       marker->Layout();
       auto width = marker->GetAdvance();
       none_first_space = width;
+    } else {
+      // Record the enclosing syntax before flattening its children.
+      target->source_map_.AddSyntaxRange(element->GetMarkdownSourceType(),
+                                         element->GetMarkdownSourceRange());
     }
     if (element->GetMarkdownSourceType() == MarkdownSyntaxType::kQuote &&
         element->GetBorderType() == MarkdownBorder::kLeft) {
