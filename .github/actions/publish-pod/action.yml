@@ -1,0 +1,118 @@
+name: Publish Pod to Lynx Specs
+
+description: Validate and publish a podspec to lynx-family/Specs using a GitHub App.
+
+inputs:
+  podspec:
+    description: Podspec file in the repository root
+    required: true
+  version:
+    description: Pod version
+    required: true
+  commit-id:
+    description: Serval Kit source commit
+    required: true
+  app-id:
+    description: Specs repository GitHub App ID
+    required: true
+  private-key:
+    description: Specs repository GitHub App private key
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Generate and validate podspec
+      shell: bash
+      env:
+        LANG: en_US.UTF-8
+        PODSPEC: ${{ inputs.podspec }}
+        POD_VERSION: ${{ inputs.version }}
+        SERVAL_KIT_COMMIT_ID: ${{ inputs.commit-id }}
+      run: |
+        set -euo pipefail
+        bundle exec pod ipc spec "$PODSPEC" > "$RUNNER_TEMP/$PODSPEC.json"
+        bundle exec pod spec lint "$RUNNER_TEMP/$PODSPEC.json" \
+          --sources=https://github.com/lynx-family/Specs.git,https://cdn.cocoapods.org/ \
+          --skip-import-validation --allow-warnings --verbose
+
+    - name: Create Specs repo GitHub App token
+      id: specs_app_token
+      uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+      with:
+        app-id: ${{ inputs.app-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: lynx-family
+        repositories: Specs
+        permission-contents: write
+
+    - name: Download Specs Repo
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      with:
+        repository: lynx-family/Specs
+        token: ${{ steps.specs_app_token.outputs.token }}
+        ref: master
+        path: .specs
+        fetch-depth: 0
+        persist-credentials: false
+
+    - name: Publish to Lynx Specs Repo
+      shell: bash
+      env:
+        PODSPEC: ${{ inputs.podspec }}
+        POD_VERSION: ${{ inputs.version }}
+        SPECS_TOKEN: ${{ steps.specs_app_token.outputs.token }}
+      run: |
+        set -euo pipefail
+
+        # Pass authentication to git processes without persisting it in git config.
+        auth_header=$(printf 'x-access-token:%s' "$SPECS_TOKEN" | base64 | tr -d '\n')
+        echo "::add-mask::$auth_header"
+        export GIT_CONFIG_COUNT=1
+        export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+        export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth_header"
+
+        pod_name="${PODSPEC%.podspec}"
+        generated_spec="$RUNNER_TEMP/$PODSPEC.json"
+        spec_path="$pod_name/$POD_VERSION/$pod_name.podspec.json"
+        target_path=".specs/$spec_path"
+        if [ -e "$target_path" ]; then
+          if cmp -s "$generated_spec" "$target_path"; then
+            echo "$pod_name $POD_VERSION is already published with identical content."
+            exit 0
+          fi
+          echo "$pod_name $POD_VERSION already exists with different content."
+          exit 1
+        fi
+
+        mkdir -p "$(dirname "$target_path")"
+        cp "$generated_spec" "$target_path"
+
+        git -C .specs config user.name "lynx.authors"
+        git -C .specs config user.email "lynx.authors@users.noreply.github.com"
+        git -C .specs add "$spec_path"
+        git -C .specs commit -m "[Update] $pod_name ($POD_VERSION)"
+
+        for attempt in 1 2 3; do
+          git -C .specs fetch origin master
+
+          if git -C .specs cat-file -e "origin/master:$spec_path" 2>/dev/null; then
+            git -C .specs show "origin/master:$spec_path" > "$RUNNER_TEMP/remote-podspec.json"
+            if cmp -s "$generated_spec" "$RUNNER_TEMP/remote-podspec.json"; then
+              echo "$pod_name $POD_VERSION was published concurrently with identical content."
+              exit 0
+            fi
+            echo "$pod_name $POD_VERSION was published concurrently with different content."
+            exit 1
+          fi
+
+          git -C .specs rebase origin/master
+          if git -C .specs push origin HEAD:master; then
+            exit 0
+          fi
+
+          echo "Push attempt $attempt failed; retrying."
+        done
+
+        echo "Failed to publish $pod_name $POD_VERSION after 3 attempts."
+        exit 1
