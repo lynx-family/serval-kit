@@ -54,43 +54,15 @@ jobs:
           export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
           bundle config set --local path .bundle
           bundle install
-      - name: Checkout shared Specs publisher
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          repository: lynx-family/lynx-textra
-          ref: fbe06d891d2ecb79efa112e0c3e0ec59dc83e40e
-          path: .specs-publisher
-          sparse-checkout: tools/ios_tools/publish_specs.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-
-      - name: Generate versioned Podspec
+      - name: Publish to CocoaPods Repo
         env:
+          COCOAPODS_TRUNK_TOKEN: ${{ secrets.REPO_SERVAL_KIT_COCOAPODS_TRUNK_TOKEN }}
           POD_VERSION: ${{ needs.get-version.outputs.version }}
           SERVAL_KIT_COMMIT_ID: ${{ github.sha }}
         run: |-
-          set -euo pipefail
           export LANG=en_US.UTF-8
-          mkdir -p out/ios-release
-          bundle exec pod ipc spec ServalMarkdown.podspec > out/ios-release/ServalMarkdown.podspec.json
-
-      - name: Create Specs repo GitHub App token
-        id: specs_app_token
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
-        with:
-          app-id: ${{ vars.SPECS_REPO_APP_ID }}
-          private-key: ${{ secrets.SPECS_REPO_APP_PRIVATE_KEY }}
-          owner: lynx-family
-          repositories: Specs
-          permission-contents: write
-
-      - name: Publish to Lynx Specs
-        env:
-          LANG: en_US.UTF-8
-          SPECS_REPO_GITHUB_APP_TOKEN: ${{ steps.specs_app_token.outputs.token }}
-        run: |
-          python3 .specs-publisher/tools/ios_tools/publish_specs.py \
-            --spec out/ios-release/ServalMarkdown.podspec.json
+          bundle exec pod repo add-cdn trunk https://cdn.cocoapods.org/
+          COCOAPODS_TRUNK_TOKEN=$COCOAPODS_TRUNK_TOKEN  POD_VERSION=$POD_VERSION SERVAL_KIT_COMMIT_ID=$SERVAL_KIT_COMMIT_ID bundle exec pod trunk push ServalMarkdown.podspec --skip-import-validation --allow-warnings --verbose
 
       - name: Prepare iOS Artifact For GitHub Release
         if: ${{ github.event_name != 'workflow_dispatch' }}
@@ -99,7 +71,7 @@ jobs:
           VERSION="${{ needs.get-version.outputs.version }}"
           ASSET_DIR="github-release-assets/ios"
           mkdir -p "$ASSET_DIR"
-          cp out/ios-release/ServalMarkdown.podspec.json "$ASSET_DIR/ServalMarkdown-${VERSION}.podspec.json"
+          cp ServalMarkdown.podspec "$ASSET_DIR/ServalMarkdown-${VERSION}.podspec"
 
       - name: Upload iOS Artifact to GitHub Release
         if: ${{ github.event_name != 'workflow_dispatch' }}
@@ -107,7 +79,7 @@ jobs:
         with:
           tag_name: ${{ needs.get-version.outputs.version }}
           files: |
-            github-release-assets/ios/ServalMarkdown-${{ needs.get-version.outputs.version }}.podspec.json
+            github-release-assets/ios/ServalMarkdown-${{ needs.get-version.outputs.version }}.podspec
           overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
