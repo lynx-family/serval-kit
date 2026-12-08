@@ -48,8 +48,8 @@ class MockMarkdownResourceLoader : public MarkdownResourceLoader {
                                               float max_height) override {
     return {};
   }
-  textra_host::FontDescriptor LoadFont(const char* family,
-                                       MarkdownFontWeight weight) override {
+  serval::text::FontDescriptor LoadFont(const char* family,
+                                        MarkdownFontWeight weight) override {
     std::string font = family;
     if (weight > MarkdownFontWeight::kBold) {
       font += "_" + std::to_string(static_cast<int32_t>(weight)) + "_";

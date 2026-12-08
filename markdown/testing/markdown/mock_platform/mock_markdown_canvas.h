@@ -31,21 +31,21 @@ class MockMarkdownCanvas final : public MarkdownCanvas,
   void ClipRect(float left, float top, float right, float bottom,
                 bool antialias);
   void DrawLine(float x1, float y1, float x2, float y2,
-                const textra_backend_paint_t* painter);
+                const textra_paint_t* painter);
   void DrawRect(float left, float top, float right, float bottom,
-                const textra_backend_paint_t* painter);
+                const textra_paint_t* painter);
   void DrawCircle(float x, float y, float radius,
-                  const textra_backend_paint_t* painter);
-  void DrawGlyphs(void* font, uint32_t glyph_count, const uint16_t* glyphs,
-                  const char* text, uint32_t text_bytes, float origin_x,
-                  float origin_y, float* x, float* y,
-                  const textra_backend_paint_t* painter);
+                  const textra_paint_t* painter);
+  void DrawGlyphs(const textra_font_t* font, uint32_t glyph_count,
+                  const uint16_t* glyphs, float origin_x, float origin_y,
+                  const float* x, const float* y,
+                  const textra_paint_t* painter);
   void DrawImage(const char* src, float left, float top, float right,
-                 float bottom, const textra_backend_paint_t* painter);
+                 float bottom, const textra_paint_t* painter);
   void DrawView(const char* src, float left, float top, float right,
                 float bottom);
   void DrawRoundRect(float left, float top, float right, float bottom,
-                     float radius, const textra_backend_paint_t* painter);
+                     float radius, const textra_paint_t* painter);
   void StartPaint();
   void EndPaint();
   void ClipPath(MarkdownPath* path) override;
@@ -69,7 +69,7 @@ class MockMarkdownCanvas final : public MarkdownCanvas,
   rapidjson::Value MakeRect(float left, float top, float right, float bottom);
   rapidjson::Value MakePoint(float x, float y);
   rapidjson::Value MakePoints(float* x, float* y, uint32_t count);
-  rapidjson::Value MakePainter(const textra_backend_paint_t* painter);
+  rapidjson::Value MakePainter(const textra_paint_t* painter);
   rapidjson::Value MakePainter(const MarkdownPaint* painter);
   rapidjson::Value MakeGradient(MarkdownLinearGradient* gradient);
   rapidjson::Value MakeFont(uint32_t id);

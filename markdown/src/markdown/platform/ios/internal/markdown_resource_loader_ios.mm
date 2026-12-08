@@ -93,7 +93,7 @@ std::shared_ptr<MarkdownDrawable> MarkdownResourceLoaderIOS::LoadInlineView(
   return std::make_shared<MarkdownInlineViewRunDelegate>(handle);
 }
 
-textra_host::FontDescriptor MarkdownResourceLoaderIOS::LoadFont(
+serval::text::FontDescriptor MarkdownResourceLoaderIOS::LoadFont(
     const char* family, MarkdownFontWeight weight) {
   if (delegate_ == nil || family == nullptr) {
     return nullptr;

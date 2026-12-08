@@ -10,7 +10,8 @@
 #include <memory>
 #include <vector>
 
-#include <textra/capi/host/skity_canvas_callbacks.h>
+#include <textra/platform/textra_capi_skity.h>
+#include <skity/hpp/skity_bridge.hpp>
 #include "markdown/draw/markdown_canvas.h"
 #include "markdown/draw/markdown_path.h"
 #include "skity/skity.hpp"
@@ -20,16 +21,20 @@ namespace serval::markdown::example {
 class SkityMarkdownCanvas final : public MarkdownCanvas,
                                   public MarkdownCanvasExtend {
  public:
-  explicit SkityMarkdownCanvas(skity::Canvas* canvas) : canvas_(canvas) {}
-  ~SkityMarkdownCanvas() override = default;
+  explicit SkityMarkdownCanvas(skity::Canvas* canvas)
+      : canvas_(canvas), bridge_(skity_canvas_from_native(canvas)) {}
+  ~SkityMarkdownCanvas() override {
+    ResetAdapters();
+    skity_canvas_destroy(bridge_);
+  }
 
   textra_canvas_options_t NativeOptions() override {
     textra_canvas_options_t options{};
     options.struct_size = sizeof(options);
     options.backend =
         textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
-    options.native_canvas = canvas_;
-    options.callbacks = &textra_host::SkityCanvasCallbacks();
+    options.native_canvas = bridge_;
+    Record(textra_skity_canvas_callbacks_initialize(&options));
     return options;
   }
 
@@ -241,6 +246,7 @@ class SkityMarkdownCanvas final : public MarkdownCanvas,
 
  private:
   skity::Canvas* canvas_{nullptr};
+  skity_canvas bridge_ = nullptr;
   skity::Paint paint_;
 };
 

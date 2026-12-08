@@ -5,8 +5,10 @@
 #ifndef MARKDOWN_EXAMPLE_SKITY_DEMO_SKITY_DEMO_FONT_MANAGER_H_
 #define MARKDOWN_EXAMPLE_SKITY_DEMO_SKITY_DEMO_FONT_MANAGER_H_
 
-#include <textra/capi/host/capi_handle.h>
-#include <textra/capi/host/skity_font_callbacks.h>
+#include <textra/platform/textra_capi_skity.h>
+#include <skity/hpp/skity_bridge.hpp>
+#include <skity/text/typeface.hpp>
+#include "markdown/utils/textra_handle.h"
 
 #include <filesystem>
 #include <memory>
@@ -45,24 +47,23 @@ class SkityDemoFontManager {
     }
   }
 
-  textra_host::FontDescriptor GetFont(const char* family) const {
+  serval::text::FontDescriptor GetFont(const char* family) const {
     auto face = Match(family);
     if (!face)
       return {};
-    textra_host::FontDescriptor descriptor;
-    if (textra_host::CreateHandle(descriptor, textra_font_descriptor_create) !=
+    serval::text::FontDescriptor descriptor;
+    if (serval::text::CreateHandle(descriptor, textra_font_descriptor_create) !=
         TEXTRA_STATUS_OK)
       return {};
     void* native = nullptr;
-    if (textra_host::AdoptSkityTypeface(std::move(face), &native) !=
-        TEXTRA_STATUS_OK)
+    if (WrapTypeface(std::move(face), &native) != TEXTRA_STATUS_OK)
       return {};
     textra_typeface_options_t options{};
     options.struct_size = sizeof(options);
     options.backend =
         textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
     options.native_font = native;
-    options.callbacks = &textra_host::SkityTypefaceCallbacks();
+    options.callbacks = TypefaceCallbacks();
     if (textra_font_descriptor_set_typeface(descriptor.get(), &options) !=
         TEXTRA_STATUS_OK) {
       options.callbacks->destroy(nullptr, native);
@@ -71,11 +72,44 @@ class SkityDemoFontManager {
     return descriptor;
   }
 
+  static const textra_backend_typeface_api_t* TypefaceCallbacks() {
+    static const auto* callbacks = [] {
+      textra_font_manager_options_t options{};
+      options.struct_size = sizeof(options);
+      if (textra_skity_font_manager_callbacks_initialize(&options) !=
+          TEXTRA_STATUS_OK)
+        return static_cast<const textra_backend_typeface_api_t*>(nullptr);
+      const auto* table = options.typeface_callbacks;
+      options.manager_callbacks->destroy(options.userdata,
+                                         options.font_manager);
+      return table;
+    }();
+    return callbacks;
+  }
+
+  static textra_status_t WrapTypeface(std::shared_ptr<skity::Typeface> face,
+                                      void** out) {
+    *out = nullptr;
+    if (!face)
+      return TEXTRA_STATUS_OK;
+    auto bridge = skity_typeface_from_native(face.get());
+    if (!bridge)
+      return TEXTRA_STATUS_OUT_OF_MEMORY;
+    textra_typeface_options_t options{};
+    options.struct_size = sizeof(options);
+    options.native_font = bridge;
+    auto status = textra_skity_typeface_callbacks_initialize(&options);
+    skity_typeface_destroy(bridge);
+    if (status == TEXTRA_STATUS_OK)
+      *out = const_cast<void*>(options.native_font);
+    return status;
+  }
+
   static const textra_backend_font_manager_api_t& Callbacks() {
     static const auto callbacks = [] {
       textra_backend_font_manager_api_t api{};
       api.struct_size = sizeof(api);
-      api.version = TEXTRA_FONT_MANAGER_API_VERSION;
+      api.version = TEXTRA_ABI_VERSION;
       api.destroy = [](void*, void* value) {
         delete static_cast<std::shared_ptr<SkityDemoFontManager>*>(value);
       };
@@ -85,8 +119,7 @@ class SkityDemoFontManager {
       };
       api.match_family_style = [](void*, void* value, const char* family,
                                   const textra_font_style_t*, void** result) {
-        return textra_host::AdoptSkityTypeface(Manager(value).Match(family),
-                                               result);
+        return WrapTypeface(Manager(value).Match(family), result);
       };
       api.match_generic_family = api.match_family_style;
       api.match_family_style_literal = api.match_family_style;
@@ -97,15 +130,14 @@ class SkityDemoFontManager {
              const char* const*, uint32_t, uint32_t character, void** result) {
             for (const auto& item : Manager(value).font_map_) {
               if (item.second->UnicharToGlyph(character))
-                return textra_host::AdoptSkityTypeface(item.second, result);
+                return WrapTypeface(item.second, result);
             }
             *result = nullptr;
             return TEXTRA_STATUS_OK;
           };
       api.make_from_file = [](void*, void*, const char* path, int32_t,
                               void** result) {
-        return textra_host::AdoptSkityTypeface(
-            skity::Typeface::MakeFromFile(path), result);
+        return WrapTypeface(skity::Typeface::MakeFromFile(path), result);
       };
       return api;
     }();

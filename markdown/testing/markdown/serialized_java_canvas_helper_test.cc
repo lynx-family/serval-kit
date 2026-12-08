@@ -8,16 +8,48 @@
 #include <vector>
 
 #include "markdown/platform/android/internal/serialized_java_canvas_helper.h"
+#include "markdown/utils/textra_handle.h"
 
 namespace serval {
 namespace markdown {
 
 namespace {
-textra_backend_paint_t DefaultPaint() {
-  textra_backend_paint_t paint{};
-  paint.struct_size = sizeof(paint);
-  paint.text_size = 14;
+serval::text::Paint DefaultPaint() {
+  serval::text::Paint paint;
+  serval::text::CreateHandle(paint, textra_paint_create);
+  textra_paint_set_text_size(paint.get(), 14);
   return paint;
+}
+serval::text::Font ProtocolFont(uintptr_t id, float size) {
+  textra_backend_typeface_api_t api{};
+  api.struct_size = sizeof(api);
+  api.version = TEXTRA_ABI_VERSION;
+  api.destroy = [](void*, void*) {
+  };
+  api.font_style = [](void*, void*, textra_font_style_t* out) {
+    *out = {400, 5, 0};
+    return TEXTRA_STATUS_OK;
+  };
+  api.get_native_font = [](void*, void* face, const void** out) {
+    *out = face;
+    return TEXTRA_STATUS_OK;
+  };
+  textra_typeface_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_SKIA;
+  options.native_font = reinterpret_cast<void*>(id);
+  options.callbacks = &api;
+  serval::text::FontDescriptor descriptor;
+  if (serval::text::CreateHandle(descriptor, textra_font_descriptor_create) !=
+          TEXTRA_STATUS_OK ||
+      textra_font_descriptor_set_typeface(descriptor.get(), &options) !=
+          TEXTRA_STATUS_OK)
+    return {};
+  serval::text::Typeface face;
+  if (serval::text::CreateHandle(face, textra_font_descriptor_get_typeface,
+                                 descriptor.get()) != TEXTRA_STATUS_OK)
+    return {};
+  return serval::text::Font(textra_font_create(face.get(), size));
 }
 class CommandReader {
  public:
@@ -67,9 +99,9 @@ TEST(SerializedJavaCanvasHelper,
   internal::SerializedJavaCanvas canvas;
   auto options = canvas.Options();
   const auto& api = *options.callbacks;
-  api.save(options.userdata, options.native_canvas);
-  api.translate(options.userdata, options.native_canvas, 1.f, 2.f);
-  api.restore(options.userdata, options.native_canvas);
+  api.save(options.native_canvas);
+  api.translate(options.native_canvas, 1.f, 2.f);
+  api.restore(options.native_canvas);
   const std::vector<uint8_t> expected = {2, 4, 0, 0,    0x80, 0x3f,
                                          0, 0, 0, 0x40, 3};
   auto& buffer = canvas.GetBuffer();
@@ -78,7 +110,7 @@ TEST(SerializedJavaCanvasHelper,
             expected);
   canvas.ClearBuffer();
   EXPECT_EQ(buffer.GetSize(), 0u);
-  api.save(options.userdata, options.native_canvas);
+  api.save(options.native_canvas);
   ASSERT_EQ(buffer.GetSize(), 1u);
   EXPECT_EQ(buffer.GetBuffer()[0], 2u);
 }
@@ -88,14 +120,14 @@ TEST(SerializedJavaCanvasHelper, PreservesPaintAndLinearGradientEncoding) {
   auto options = canvas.Options();
   const auto& api = *options.callbacks;
   auto paint = DefaultPaint();
-  paint.fill_color = 0xff030201;
-  paint.stroke_width = 1.f;
-  paint.text_size = 16.f;
-  api.draw_rect(options.userdata, options.native_canvas, 1, 2, 3, 4, &paint);
+  textra_paint_set_fill_color(paint.get(), 0xff030201);
+  textra_paint_set_stroke_width(paint.get(), 1.f);
+  textra_paint_set_text_size(paint.get(), 16.f);
+  api.draw_rect(options.native_canvas, 1, 2, 3, 4, paint.get());
   std::vector<uint8_t> expected = {
       14, 0, 0,    0x80, 0x3f, 0,    0,    0,    0x40, 0, 0, 0x40, 0x40,
       0,  0, 0x80, 0x40, 0,    0,    0x80, 0x3f, 1,    2, 3, 0xff, 0,
-      0,  0, 0,    0,    0,    0x80, 0x41, 0,    0,    0, 0, 0};
+      0,  0, 0,    0,    0,    0x80, 0x41, 0,    0,    0, 0, 0x40};
   auto& buffer = canvas.GetBuffer();
   EXPECT_EQ(std::vector<uint8_t>(buffer.GetBuffer(),
                                  buffer.GetBuffer() + buffer.GetSize()),
@@ -103,17 +135,18 @@ TEST(SerializedJavaCanvasHelper, PreservesPaintAndLinearGradientEncoding) {
 
   const uint32_t colors[] = {0xff030201, 0xff060504};
   const float positions[] = {0, 1};
-  textra_backend_gradient_view_t gradient{};
+  textra_resolved_gradient_t gradient{};
   gradient.struct_size = sizeof(gradient);
   gradient.type = TEXTRA_GRADIENT_TYPE_LINEAR;
   gradient.end = {1, 2};
   gradient.colors = colors;
   gradient.positions = positions;
   gradient.stop_count = 2;
-  paint.gradient = &gradient;
+  ASSERT_EQ(textra_paint_set_fill_gradient(paint.get(), &gradient),
+            TEXTRA_STATUS_OK);
   canvas.ClearBuffer();
-  api.draw_rect(options.userdata, options.native_canvas, 1, 2, 3, 4, &paint);
-  expected.back() = 0x20;
+  api.draw_rect(options.native_canvas, 1, 2, 3, 4, paint.get());
+  expected.back() = 0x60;
   const std::vector<uint8_t> gradient_bytes = {
       1, 0, 0, 0, 0, 0,    0, 0, 0, 0,    0, 0x80, 0x3f, 0, 0, 0, 0x40, 2,   0,
       0, 0, 1, 2, 3, 0xff, 4, 5, 6, 0xff, 0, 0,    0,    0, 0, 0, 0x80, 0x3f};
@@ -128,16 +161,14 @@ TEST(SerializedJavaCanvasHelper, PreservesClipAndShapeCommands) {
   auto options = canvas.Options();
   const auto& api = *options.callbacks;
   auto paint = DefaultPaint();
-  api.clip_rect(options.userdata, options.native_canvas, 1, 2, 3, 4,
-                TEXTRA_TRUE);
-  api.draw_line(options.userdata, options.native_canvas, 5, 6, 7, 8, &paint);
-  paint.bold = 1;
-  paint.italic = 1;
-  paint.underline = 1;
-  paint.cap = 1;
-  api.draw_circle(options.userdata, options.native_canvas, 9, 10, 11, &paint);
-  api.draw_round_rect(options.userdata, options.native_canvas, 12, 13, 14, 15,
-                      16, &paint);
+  api.clip_rect(options.native_canvas, 1, 2, 3, 4, TEXTRA_TRUE);
+  api.draw_line(options.native_canvas, 5, 6, 7, 8, paint.get());
+  textra_paint_set_fake_bold(paint.get(), 1);
+  textra_paint_set_fake_italic(paint.get(), 1);
+  textra_paint_set_underline(paint.get(), 1);
+  textra_paint_set_cap(paint.get(), 1);
+  api.draw_circle(options.native_canvas, 9, 10, 11, paint.get());
+  api.draw_round_rect(options.native_canvas, 12, 13, 14, 15, 16, paint.get());
 
   CommandReader reader(canvas.GetBuffer());
   EXPECT_EQ(reader.Read<uint8_t>(), 8u);
@@ -166,18 +197,22 @@ TEST(SerializedJavaCanvasHelper, PreservesGlyphOrderAndOrigin) {
   internal::SerializedJavaCanvas canvas;
   auto options = canvas.Options();
   const auto& api = *options.callbacks;
-  void* const font = reinterpret_cast<void*>(uintptr_t{1});
+  auto font = ProtocolFont(1, 14);
+  ASSERT_NE(font, nullptr);
   auto paint = DefaultPaint();
   const uint16_t glyphs[] = {0x1234, 0x5678};
   float x[] = {2, 5};
   float y[] = {0, 0};
-  api.draw_glyphs(options.userdata, options.native_canvas, font, 0, nullptr,
-                  nullptr, 0, 0, 0, nullptr, nullptr, &paint);
+  api.draw_glyphs(options.native_canvas, font.get(), 0, nullptr,
+                  TEXTRA_WRITE_DIRECTION_LTR, 0, 0, nullptr, nullptr,
+                  paint.get());
   EXPECT_EQ(canvas.GetBuffer().GetSize(), 0u);
   for (uint32_t text_bytes : {0u, 1u}) {
     canvas.ClearBuffer();
-    api.draw_glyphs(options.userdata, options.native_canvas, font, 2, glyphs,
-                    nullptr, text_bytes, 10, 20, x, y, &paint);
+    api.draw_glyphs(
+        options.native_canvas, font.get(), 2, glyphs,
+        text_bytes ? TEXTRA_WRITE_DIRECTION_RTL : TEXTRA_WRITE_DIRECTION_LTR,
+        10, 20, x, y, paint.get());
     CommandReader reader(canvas.GetBuffer());
     EXPECT_EQ(reader.Read<uint8_t>(), 20u);
     EXPECT_EQ(reader.Read<uint32_t>(), 1u);
@@ -199,7 +234,7 @@ TEST(SerializedJavaCanvasHelper, PreservesRadialAndConicGradientEncoding) {
     auto paint = DefaultPaint();
     const uint32_t colors[] = {0xff010203, 0xff040506};
     const float positions[] = {0.25f, 0.75f};
-    textra_backend_gradient_view_t gradient{};
+    textra_resolved_gradient_t gradient{};
     gradient.struct_size = sizeof(gradient);
     gradient.type = type;
     gradient.center = {3, 4};
@@ -209,8 +244,9 @@ TEST(SerializedJavaCanvasHelper, PreservesRadialAndConicGradientEncoding) {
     gradient.colors = colors;
     gradient.positions = positions;
     gradient.stop_count = 2;
-    paint.gradient = &gradient;
-    api.draw_circle(options.userdata, options.native_canvas, 0, 1, 2, &paint);
+    ASSERT_EQ(textra_paint_set_fill_gradient(paint.get(), &gradient),
+              TEXTRA_STATUS_OK);
+    api.draw_circle(options.native_canvas, 0, 1, 2, paint.get());
 
     CommandReader reader(canvas.GetBuffer());
     EXPECT_EQ(reader.Read<uint8_t>(), 16u);

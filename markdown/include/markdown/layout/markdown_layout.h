@@ -52,7 +52,7 @@ class L_EXPORT MarkdownLayout {
   MarkdownDocument* document_{nullptr};
   MarkdownContext* context_{nullptr};
   std::shared_ptr<MarkdownPage> page_{nullptr};
-  textra_host::Context text_context_;
+  serval::text::Context text_context_;
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_H_

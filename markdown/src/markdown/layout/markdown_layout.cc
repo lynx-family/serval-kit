@@ -17,7 +17,7 @@ namespace serval::markdown {
 MarkdownLayout::MarkdownLayout(MarkdownDocument* document)
     : document_(document),
       context_(document == nullptr ? nullptr : document->GetContextPtr()) {
-  textra_host::CreateHandle(text_context_, textra_text_context_create);
+  serval::text::CreateHandle(text_context_, textra_text_context_create);
 }
 std::pair<float, float> MarkdownLayout::Layout(float width, float height,
                                                int text_max_lines) {
@@ -476,7 +476,7 @@ std::unique_ptr<MarkdownTextRegion> MarkdownLayout::LayoutParagraph(
   options.width_mode = region->width_mode;
   options.height_mode = region->height_mode;
   options.max_lines = max_lines > 0 ? max_lines : 0;
-  auto status = textra_host::CreateHandle(
+  auto status = serval::text::CreateHandle(
       region->handle, textra_layout_region_create, &options);
   textra_layout_flow_t flow = TEXTRA_LAYOUT_FLOW_NORMAL;
   if (status == TEXTRA_STATUS_OK)

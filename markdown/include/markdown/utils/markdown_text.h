@@ -4,7 +4,8 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_UTILS_MARKDOWN_TEXT_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_UTILS_MARKDOWN_TEXT_H_
 
-#include <textra/capi/host/capi_handle.h>
+#include "markdown/utils/textra_handle.h"
+#include "markdown/utils/textra_line_metrics.h"
 
 #include <algorithm>
 #include <memory>
@@ -26,11 +27,11 @@ inline MarkdownTextEngine CreateNativeMarkdownEngine() {
     return {};
   return MarkdownTextEngine(layout, textra_text_layout_destroy);
 }
-inline textra_host::FontDescriptor NativeMarkdownFont(const void* font) {
+inline serval::text::FontDescriptor NativeMarkdownFont(const void* font) {
   if (!font)
     return nullptr;
-  textra_host::FontDescriptor descriptor;
-  if (textra_host::CreateHandle(descriptor, textra_font_descriptor_create) !=
+  serval::text::FontDescriptor descriptor;
+  if (serval::text::CreateHandle(descriptor, textra_font_descriptor_create) !=
       TEXTRA_STATUS_OK)
     return nullptr;
   textra_typeface_options_t options{};
@@ -41,25 +42,25 @@ inline textra_host::FontDescriptor NativeMarkdownFont(const void* font) {
     return nullptr;
   return descriptor;
 }
-inline textra_host::ParagraphStyle NewMarkdownParagraphStyle() {
-  textra_host::ParagraphStyle style;
-  textra_host::CreateHandle(style, textra_paragraph_style_create);
+inline serval::text::ParagraphStyle NewMarkdownParagraphStyle() {
+  serval::text::ParagraphStyle style;
+  serval::text::CreateHandle(style, textra_paragraph_style_create);
   return style;
 }
-inline textra_host::ParagraphStyle CopyMarkdownParagraphStyle(
+inline serval::text::ParagraphStyle CopyMarkdownParagraphStyle(
     const textra_paragraph_style_t* source) {
-  textra_host::ParagraphStyle style;
-  textra_host::CreateHandle(style, textra_paragraph_style_clone, source);
+  serval::text::ParagraphStyle style;
+  serval::text::CreateHandle(style, textra_paragraph_style_clone, source);
   return style;
 }
-inline textra_host::Style NewMarkdownTextStyle() {
-  textra_host::Style style;
-  textra_host::CreateHandle(style, textra_style_create);
+inline serval::text::Style NewMarkdownTextStyle() {
+  serval::text::Style style;
+  serval::text::CreateHandle(style, textra_style_create);
   return style;
 }
-inline textra_host::Style CopyMarkdownTextStyle(const textra_style_t* source) {
-  textra_host::Style style;
-  textra_host::CreateHandle(style, textra_style_clone, source);
+inline serval::text::Style CopyMarkdownTextStyle(const textra_style_t* source) {
+  serval::text::Style style;
+  serval::text::CreateHandle(style, textra_style_clone, source);
   return style;
 }
 inline float MarkdownTextSize(const textra_style_t* style) {
@@ -83,9 +84,9 @@ class MarkdownTextParagraph {
       : engine_(std::move(engine)) {
     textra_paragraph_options_t options{};
     options.struct_size = sizeof(options);
-    Record(textra_host::CreateHandle(paragraph_, textra_paragraph_create,
-                                     &options));
-    Record(textra_host::CreateHandle(style_, textra_paragraph_style_create));
+    Record(serval::text::CreateHandle(paragraph_, textra_paragraph_create,
+                                      &options));
+    Record(serval::text::CreateHandle(style_, textra_paragraph_style_create));
   }
   textra_paragraph_t* get() const { return paragraph_.get(); }
   textra_paragraph_style_t* style() const { return style_.get(); }
@@ -127,8 +128,8 @@ class MarkdownTextParagraph {
     return textra_paragraph_apply_style(get(), style, &range);
   }
   void SetStyle(const textra_paragraph_style_t* style) {
-    Record(
-        textra_host::CreateHandle(style_, textra_paragraph_style_clone, style));
+    Record(serval::text::CreateHandle(style_, textra_paragraph_style_clone,
+                                      style));
   }
   void AllowInlineHeight() {
     float height = 0;
@@ -170,16 +171,18 @@ class MarkdownTextParagraph {
       status_ = status;
   }
   MarkdownTextEngine engine_;
-  textra_host::Paragraph paragraph_;
-  textra_host::ParagraphStyle style_;
+  serval::text::Paragraph paragraph_;
+  serval::text::ParagraphStyle style_;
   std::vector<std::shared_ptr<MarkdownInlineObject>> objects_;
   textra_status_t status_ = TEXTRA_STATUS_OK;
 };
 
 // The host retains its available dimensions as well as measured C metrics.
 // Definite boxes use the available size; at-most boxes use measured content.
+using MarkdownLineMetrics = serval::text::LineMetrics;
+
 struct MarkdownTextRegion {
-  textra_host::Region handle;
+  serval::text::Region handle;
   MarkdownTextParagraph* paragraph =
       nullptr;  // Borrowed from the page element.
   float width = 0;
@@ -194,11 +197,9 @@ struct MarkdownTextRegion {
       textra_layout_region_get_metrics(get(), &metrics);
     return metrics;
   }
-  textra_text_line_metrics_t Line(uint32_t index) const {
-    textra_text_line_metrics_t line{};
-    line.struct_size = sizeof(line);
-    if (handle)
-      textra_text_line_get_metrics(get(), index, &line);
+  MarkdownLineMetrics Line(uint32_t index) const {
+    MarkdownLineMetrics line{};
+    serval::text::ReadLineMetrics(get(), index, &line);
     return line;
   }
   uint32_t LineCount() const { return Metrics().line_count; }
@@ -232,11 +233,11 @@ inline std::unique_ptr<MarkdownTextRegion> LayoutMarkdownText(
   options.height = region->height;
   options.width_mode = width_mode;
   options.height_mode = height_mode;
-  if (textra_host::CreateHandle(region->handle, textra_layout_region_create,
-                                &options) != TEXTRA_STATUS_OK)
+  if (serval::text::CreateHandle(region->handle, textra_layout_region_create,
+                                 &options) != TEXTRA_STATUS_OK)
     return nullptr;
-  textra_host::Context context;
-  if (textra_host::CreateHandle(context, textra_text_context_create) !=
+  serval::text::Context context;
+  if (serval::text::CreateHandle(context, textra_text_context_create) !=
       TEXTRA_STATUS_OK)
     return nullptr;
   textra_text_context_set_feature(context.get(),

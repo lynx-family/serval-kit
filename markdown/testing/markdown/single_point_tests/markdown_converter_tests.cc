@@ -32,10 +32,10 @@ textra_horizontal_alignment_t TestAlignment(
   return value;
 }
 float TestDefaultTextSize(const MarkdownTextParagraph* paragraph) {
-  textra_host::Style style;
+  serval::text::Style style;
   EXPECT_EQ(
-      textra_host::CreateHandle(style, textra_paragraph_style_get_default_style,
-                                paragraph->style()),
+      serval::text::CreateHandle(
+          style, textra_paragraph_style_get_default_style, paragraph->style()),
       TEXTRA_STATUS_OK);
   return MarkdownTextSize(style.get());
 }

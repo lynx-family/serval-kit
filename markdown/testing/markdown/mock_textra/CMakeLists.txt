@@ -16,11 +16,12 @@ file(GLOB TEXTRA_SOURCE CONFIGURE_DEPENDS
         ${TEXTRA_ROOT}/src/textlayout/icu_substitute/bidi/algorithm/*.cc
         ${TEXTRA_ROOT}/src/textlayout/icu_substitute/bidi/algorithm/*.cpp
         ${TEXTRA_ROOT}/src/capi/*.cc
+        ${TEXTRA_ROOT}/src/capi/*.c
         ${TEXTRA_ROOT}/src/ports/shaper/skshaper/*.cc
 )
 list(FILTER TEXTRA_SOURCE EXCLUDE REGEX "/utils/icu_wrapper.*")
 list(FILTER TEXTRA_SOURCE EXCLUDE REGEX "/(harfbuzz_lib_runtime|sk_shaper_platform)\\.cc$")
-list(APPEND TEXTRA_SOURCE ${TEXTRA_ROOT}/src/ports/platform_helper.cc)
+list(APPEND TEXTRA_SOURCE ${TEXTRA_ROOT}/src/ports/platform_helper.c)
 
 add_library(markdown_test_textra STATIC ${TEXTRA_SOURCE})
 target_include_directories(markdown_test_textra PRIVATE

@@ -9,6 +9,6 @@
 namespace serval::markdown::testing {
 textra_rendering_backend_t MockMarkdownBackend();
 MarkdownTextEngine CreateMockMarkdownEngine();
-textra_host::FontDescriptor MockMarkdownFont();
+serval::text::FontDescriptor MockMarkdownFont();
 }  // namespace serval::markdown::testing
 #endif  // MARKDOWN_TESTING_MARKDOWN_MOCK_PLATFORM_MOCK_MARKDOWN_FONT_H_

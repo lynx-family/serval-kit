@@ -25,7 +25,7 @@ const textra_backend_typeface_api_t& TypefaceApi() {
   static const auto api = [] {
     textra_backend_typeface_api_t api{};
     api.struct_size = sizeof(api);
-    api.version = TEXTRA_TYPEFACE_API_VERSION;
+    api.version = TEXTRA_ABI_VERSION;
     api.destroy = [](void*, void*) {
     };
     api.font_data = [](void*, void*, const void** out) {
@@ -49,17 +49,18 @@ const textra_backend_typeface_api_t& TypefaceApi() {
               TEXTRA_FONT_SLANT_UPRIGHT};
       return TEXTRA_STATUS_OK;
     };
-    api.horizontal_advance = [](void*, void*, uint16_t, float size,
-                                float* out) {
-      *out = size;
+    api.font_callbacks.horizontal_advance = [](void*, const textra_font_t* font,
+                                               uint16_t, float* out) {
+      *out = textra_font_get_size(font);
       return TEXTRA_STATUS_OK;
     };
-    api.horizontal_advances = [](void*, void*, const uint16_t*, uint32_t count,
-                                 float size, float* out) {
-      for (uint32_t i = 0; i < count; ++i)
-        out[i] = size;
-      return TEXTRA_STATUS_OK;
-    };
+    api.font_callbacks.horizontal_advances =
+        [](void*, const textra_font_t* font, const uint16_t*, uint32_t count,
+           float* out) {
+          for (uint32_t i = 0; i < count; ++i)
+            out[i] = textra_font_get_size(font);
+          return TEXTRA_STATUS_OK;
+        };
     api.unichar_to_glyph = [](void*, void*, uint32_t cp, uint32_t,
                               uint16_t* out) {
       *out = static_cast<uint16_t>(cp);
@@ -71,21 +72,22 @@ const textra_backend_typeface_api_t& TypefaceApi() {
         out[i] = static_cast<uint16_t>(cp[i]);
       return TEXTRA_STATUS_OK;
     };
-    api.width_bound = [](void*, void*, uint16_t, float, textra_rect_t* out) {
+    api.font_callbacks.width_bound = [](void*, const textra_font_t*, uint16_t,
+                                        textra_rect_t* out) {
       *out = {};
       return TEXTRA_STATUS_OK;
     };
-    api.width_bounds = [](void*, void*, const uint16_t*, uint32_t count, float,
-                          textra_rect_t* out) {
+    api.font_callbacks.width_bounds = [](void*, const textra_font_t*,
+                                         const uint16_t*, uint32_t count,
+                                         textra_rect_t* out) {
       for (uint32_t i = 0; i < count; ++i)
         out[i] = {};
       return TEXTRA_STATUS_OK;
     };
-    api.font_info = [](void*, void*, float size,
-                       textra_backend_font_metrics_t* out) {
-      out->ascent = -size;
-      out->descent = size * 0.1f;
-      out->font_size = size;
+    api.font_callbacks.get_metrics = [](void*, const textra_font_t* font,
+                                        textra_font_metrics_t* out) {
+      const float size = textra_font_get_size(font);
+      *out = textra_font_metrics_make(-size, size * 0.1f, size);
       return TEXTRA_STATUS_OK;
     };
     return api;
@@ -96,7 +98,7 @@ const textra_backend_font_manager_api_t& ManagerApi() {
   static const auto api = [] {
     textra_backend_font_manager_api_t api{};
     api.struct_size = sizeof(api);
-    api.version = TEXTRA_FONT_MANAGER_API_VERSION;
+    api.version = TEXTRA_ABI_VERSION;
     api.destroy = [](void*, void*) {
     };
     api.count_families = [](void*, void*, int32_t* count) {
@@ -108,12 +110,12 @@ const textra_backend_font_manager_api_t& ManagerApi() {
       *out = manager;
       return TEXTRA_STATUS_OK;
     };
-    api.create_typeface_from_platform_font = [](void*, void*, const void* font,
-                                                void** out) {
+    api.create_typeface_from_native_font = [](void*, void*, const void* font,
+                                              void** out) {
       *out = const_cast<void*>(font);
       return TEXTRA_STATUS_OK;
     };
-    api.platform_font = [](void*, void*, void* font, const void** out) {
+    api.get_native_font = [](void*, void*, void* font, const void** out) {
       *out = font;
       return TEXTRA_STATUS_OK;
     };
@@ -157,9 +159,9 @@ MarkdownTextEngine CreateMockMarkdownEngine() {
   return MarkdownTextEngine(engine, textra_text_layout_destroy);
 }
 
-textra_host::FontDescriptor MockMarkdownFont() {
-  textra_host::FontDescriptor descriptor;
-  textra_host::CreateHandle(descriptor, textra_font_descriptor_create);
+serval::text::FontDescriptor MockMarkdownFont() {
+  serval::text::FontDescriptor descriptor;
+  serval::text::CreateHandle(descriptor, textra_font_descriptor_create);
   textra_typeface_options_t options{};
   options.struct_size = sizeof(options);
   options.backend = FixtureBackend();

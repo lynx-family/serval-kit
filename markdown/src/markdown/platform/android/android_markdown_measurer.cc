@@ -267,7 +267,7 @@ std::shared_ptr<MarkdownDrawable> AndroidMarkdownMeasurer::LoadFormula(
       bounds[2]);
 }
 
-textra_host::FontDescriptor AndroidMarkdownMeasurer::LoadFont(
+serval::text::FontDescriptor AndroidMarkdownMeasurer::LoadFont(
     const char* family, MarkdownFontWeight weight) {
   auto* env = MarkdownClassCache::GetEnv();
   auto typeface = LoadFont(family, ConvertToAndroidFontWeight(weight), 0);

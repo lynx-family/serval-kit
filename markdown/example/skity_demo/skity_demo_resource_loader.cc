@@ -162,7 +162,7 @@ std::shared_ptr<MarkdownDrawable> SkityDemoResourceLoader::LoadInlineView(
       id_selector == nullptr ? "" : id_selector, max_width, max_height);
 }
 
-textra_host::FontDescriptor SkityDemoResourceLoader::LoadFont(
+serval::text::FontDescriptor SkityDemoResourceLoader::LoadFont(
     const char* family, MarkdownFontWeight weight) {
   (void)weight;
   if (font_manager_ == nullptr) {

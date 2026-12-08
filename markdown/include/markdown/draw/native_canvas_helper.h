@@ -16,6 +16,7 @@ class NativeCanvasHelper : public MarkdownCanvas {
     options.struct_size = sizeof(options);
     options.backend = backend_;
     options.native_canvas = target_;
+    Record(textra_native_canvas_callbacks_initialize(&options));
     return options;
   }
 

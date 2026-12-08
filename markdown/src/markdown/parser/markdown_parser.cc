@@ -89,8 +89,8 @@ void MarkdownParserImpl::ParsePlainText(MarkdownDocument* document) {
 enum class ConvertState : uint8_t { kBlock, kParagraph, kTable };
 struct MarkdownConverterState {
   MarkdownElement* element_;
-  textra_host::Style run_style_ = NewMarkdownTextStyle();
-  textra_host::ParagraphStyle paragraph_style_ = NewMarkdownParagraphStyle();
+  serval::text::Style run_style_ = NewMarkdownTextStyle();
+  serval::text::ParagraphStyle paragraph_style_ = NewMarkdownParagraphStyle();
   MarkdownDomType node_type_;
 };
 MarkdownConverterState CloneConverterState(

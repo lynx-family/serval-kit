@@ -308,7 +308,7 @@ std::shared_ptr<MarkdownDrawable> NativeMarkdownMeasurer::LoadFormula(
                  : nullptr;
 }
 
-textra_host::FontDescriptor NativeMarkdownMeasurer::LoadFont(
+serval::text::FontDescriptor NativeMarkdownMeasurer::LoadFont(
     const char* family, MarkdownFontWeight weight) {
   return NativeMarkdownFont(
       loader_ == nullptr ? nullptr

@@ -38,7 +38,7 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
  protected:
   std::unique_ptr<MarkdownInlineObject> CreateEllipsis(float text_size,
                                                        uint32_t color);
-  PointF CalculateCursorPosition(const textra_text_line_metrics_t* cursor_line,
+  PointF CalculateCursorPosition(const MarkdownLineMetrics* cursor_line,
                                  PointF cursor_position, PointF region_offset,
                                  MarkdownInlineObject* cursor, float page_width,
                                  MarkdownVerticalAlign align);

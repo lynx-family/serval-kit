@@ -228,7 +228,7 @@ class L_EXPORT MarkdownDocument {
 
   std::u16string truncation_text_;
   std::shared_ptr<MarkdownDrawable> truncation_delegate_;
-  textra_host::RunDelegate truncation_handle_;
+  serval::text::RunDelegate truncation_handle_;
 
   bool allow_break_around_punctuation = false;
   bool enable_syntax_completion_{false};

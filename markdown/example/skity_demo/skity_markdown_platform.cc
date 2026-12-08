@@ -21,7 +21,7 @@ SkityMarkdownPlatform::SkityMarkdownPlatform(std::filesystem::path font_root)
   fonts.struct_size = sizeof(fonts);
   fonts.font_manager = owner.get();
   fonts.manager_callbacks = &SkityDemoFontManager::Callbacks();
-  fonts.typeface_callbacks = &textra_host::SkityTypefaceCallbacks();
+  fonts.typeface_callbacks = SkityDemoFontManager::TypefaceCallbacks();
   textra_text_layout_options_t options{};
   options.struct_size = sizeof(options);
   options.backend =

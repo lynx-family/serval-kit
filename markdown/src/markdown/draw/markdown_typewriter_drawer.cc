@@ -9,7 +9,7 @@
 namespace serval::markdown {
 
 PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
-    const textra_text_line_metrics_t* cursor_line,
+    const MarkdownLineMetrics* cursor_line,
     serval::markdown::PointF cursor_position, PointF region_offset,
     MarkdownInlineObject* cursor, float page_width,
     MarkdownVerticalAlign align) {
@@ -158,7 +158,7 @@ PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
     return region_info.offset_;
   }
   auto char_index_in_region = max_char_count - region_info.char_pos_offset_;
-  textra_text_line_metrics_t line{};
+  MarkdownLineMetrics line{};
   uint32_t line_index = 0;
   for (uint32_t i = 0; i < region->LineCount(); i++) {
     line = region->Line(i);

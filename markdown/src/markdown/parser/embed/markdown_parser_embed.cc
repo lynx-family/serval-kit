@@ -387,9 +387,9 @@ void MarkdownParserEmbed::SetParagraphStyle(
     textra_paragraph_style_set_first_line_indent(style,
                                                  base_style_part.text_indent_);
   }
-  textra_host::Style default_style;
-  textra_host::CreateHandle(default_style,
-                            textra_paragraph_style_get_default_style, style);
+  serval::text::Style default_style;
+  serval::text::CreateHandle(default_style,
+                             textra_paragraph_style_get_default_style, style);
   SetTTStyleByMarkdownBaseStyle(document, base_style_part, default_style.get());
   textra_paragraph_style_set_default_style(style, default_style.get());
 }
@@ -405,7 +405,7 @@ void MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(
     auto font = loader->LoadFont(base_style_part.font_.c_str(),
                                  base_style_part.font_weight_);
     if (!font)
-      textra_host::CreateHandle(font, textra_font_descriptor_create);
+      serval::text::CreateHandle(font, textra_font_descriptor_create);
     textra_style_set_font_descriptor(style, font.get());
   }
   if (base_style_part.font_style_ != MarkdownFontStyle::kUndefined) {
@@ -902,13 +902,13 @@ void MarkdownParserEmbed::HandleTableLines(line* text_line) {
   line_count -= 1;
 
   auto cell_base = style_.table_cell_.base_;
-  textra_host::ParagraphStyle paragraph_style;
-  textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create);
+  serval::text::ParagraphStyle paragraph_style;
+  serval::text::CreateHandle(paragraph_style, textra_paragraph_style_create);
   SetParagraphStyle(cell_base, paragraph_style.get(), nullptr);
-  textra_host::ParagraphStyle header_paragraph_style;
-  textra_host::CreateHandle(header_paragraph_style,
-                            textra_paragraph_style_clone,
-                            paragraph_style.get());
+  serval::text::ParagraphStyle header_paragraph_style;
+  serval::text::CreateHandle(header_paragraph_style,
+                             textra_paragraph_style_clone,
+                             paragraph_style.get());
   SetParagraphStyle(style_.table_header_.base_, header_paragraph_style.get(),
                     nullptr);
   auto run_style = NewMarkdownTextStyle();
@@ -1740,8 +1740,8 @@ void MarkdownParserEmbed::ParsePlainText(const char* src, int size) {
   for (auto line : lines) {
     auto para = CreateMarkdownParagraph(document_->GetContextPtr());
     auto& style = document_->GetStyle().normal_text_;
-    textra_host::ParagraphStyle paragraph_style;
-    textra_host::CreateHandle(paragraph_style, textra_paragraph_style_create);
+    serval::text::ParagraphStyle paragraph_style;
+    serval::text::CreateHandle(paragraph_style, textra_paragraph_style_create);
     auto run_style = NewMarkdownTextStyle();
     SetParagraphStyle(style.base_, paragraph_style.get(), nullptr);
     SetTTStyleByMarkdownBaseStyle(style.base_, run_style.get());
