@@ -12,6 +12,7 @@
 
 #include "markdown/element/markdown_document.h"
 #include "markdown/element/markdown_element.h"
+#include "markdown/element/markdown_list_item.h"
 #include "markdown/element/markdown_paragraph.h"
 #include "markdown/element/markdown_table.h"
 #include "markdown/parser/embed/markdown_inline_node.h"
@@ -67,7 +68,6 @@ struct MarkdownParseContext {
   int list_level_{0};
   int list_extra_level_{0};
   int quote_level_{0};
-  int quote_start_para_{-1};
   int list_start_index_{1};
   int hn_{-1};
   bool have_normal_text_{false};
@@ -79,7 +79,6 @@ struct MarkdownParseContext {
   uint32_t markdown_end_{std::numeric_limits<uint32_t>::max()};
   uint32_t processed_markdown_length_{0};
   bool enable_split_render_{true};
-  float indent_{0};
   Range markdown_source_range_{0, 0};
   std::vector<int32_t> lines_offset_;
   uint32_t line_index_{0};
@@ -108,8 +107,9 @@ class MarkdownParserEmbed {
   static void OnParagraphAlign(int align_type, void* ud) {
     reinterpret_cast<MarkdownParserEmbed*>(ud)->OnParagraphAlign(align_type);
   }
-  static void OnListCheck(int checked, void* ud) {
-    reinterpret_cast<MarkdownParserEmbed*>(ud)->OnListCheck(checked);
+  static void OnListCheck(int checked, int start, int end, void* ud) {
+    reinterpret_cast<MarkdownParserEmbed*>(ud)->OnListCheck(checked, start,
+                                                            end);
   }
   static void OnParagraphEnd(void* ud) {
     reinterpret_cast<MarkdownParserEmbed*>(ud)->OnParagraphEnd();
@@ -126,7 +126,7 @@ class MarkdownParserEmbed {
   void OnParagraphText(line* line);
   void OnHeaderNumber(int hn);
   void OnParagraphAlign(int align_type);
-  void OnListCheck(int checked);
+  void OnListCheck(int checked, int start, int end);
   void OnListIndex(int index);
   void OnListExtraLevel(int level);
   void OnParagraphEnd();
@@ -222,11 +222,15 @@ class MarkdownParserEmbed {
   static tttext::ParagraphHorizontalAlignment ConvertTextAlign(
       MarkdownTextAlign align);
 
+  void AppendElement(std::shared_ptr<MarkdownElement> element);
+  static void SetQuoteBlockStyle(MarkdownBlockElement& block,
+                                 const MarkdownStyle& style, bool nested);
   void GenerateElement(MarkdownElement* element);
   void GenerateParagraph(int type);
   void GenerateTable(MarkdownTableElement* table);
-  float AppendOrderedListNumber();
-  float AppendListMark(int list_type, int checked);
+  static std::shared_ptr<MarkdownParagraphElement> CreateListMarker(
+      MarkdownDocument& document, bool ordered, int index, int level,
+      int checked, tttext::Style text_style);
 
   static const MarkdownBaseStylePart& GetHNStyle(const MarkdownStyle& style,
                                                  int hn);

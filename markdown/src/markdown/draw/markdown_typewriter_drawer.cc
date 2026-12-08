@@ -122,8 +122,8 @@ void MarkdownCharTypewriterDrawer::DrawRegion(const MarkdownPage& page,
     return;
   page_ = &page;
   const auto* region = page.GetRegion(region_index);
-  const int32_t char_start = region->element_->GetCharStart();
-  const int32_t char_end = char_start + region->element_->GetCharCount();
+  const int32_t char_start = region->GetCharStart();
+  const int32_t char_end = region->GetCharEnd();
   if (char_start >= max_char_count_)
     return;
   draw_char_count_ = char_start;

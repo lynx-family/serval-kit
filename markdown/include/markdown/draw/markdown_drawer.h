@@ -23,13 +23,22 @@ class MarkdownDrawer {
 
   virtual void DrawPage(const MarkdownPage& page);
   virtual void DrawRegion(const MarkdownPage& page, uint32_t region_index);
-  void DrawQuoteBorder(const MarkdownPage& page, uint32_t border_index);
+  void DrawBlockBorder(const MarkdownPage& page, uint32_t border_index);
+
+ private:
+  void DrawBlock(const MarkdownPage& page, const MarkdownPageBlockRegion& block,
+                 tttext::LayoutDrawer* drawer);
+  void DrawLeaf(const MarkdownPage& page, const MarkdownPageRegion& region,
+                tttext::LayoutDrawer* drawer, bool clip_scroll = true);
 
  protected:
-  void DrawQuoteLine(const MarkdownQuoteBorder& border);
+  void DrawBlockBorder(const MarkdownBlockBorder& border);
   void DrawBorder(const MarkdownPageRegionBorder& border);
   void DrawRegion(const MarkdownPageRegion& region,
                   tttext::LayoutDrawer* drawer);
+  void DrawListMarker(const MarkdownPage& page,
+                      const MarkdownPageRegion& region,
+                      tttext::LayoutDrawer* drawer);
   void DrawTableBorder(const MarkdownTableRegion& table,
                        const MarkdownElement& element, int32_t row_count);
   void DrawTableBackground(const MarkdownTableRegion& table,

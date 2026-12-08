@@ -76,9 +76,7 @@ struct MarkdownConverterContext {
   std::vector<MarkdownDomType> list_type_stack_;
   std::vector<int32_t> list_index_stack_;
   int32_t node_id_{0};
-  int32_t list_level_{0};
-  MarkdownListItem* pending_list_item_{nullptr};
-  MarkdownTaskState task_state_{MarkdownTaskState::kNone};
+  bool needs_empty_list_space_{false};
 
   int32_t hn_{0};
 
@@ -121,10 +119,6 @@ class MarkdownConverter {
 
  protected:
   std::shared_ptr<MarkdownElement> ConvertNode(MarkdownDomNode* node);
-  static void MakeElementPlain(std::shared_ptr<MarkdownElement> block_element,
-                               MarkdownDocument* target, float left = 0,
-                               float top = 0, float right = 0, float bottom = 0,
-                               float parent_max_width = 0);
   void ConvertBlockChild(MarkdownDomNode* node);
   void ConvertInlineChild(MarkdownDomNode* node);
   void ConvertInlineNode(MarkdownDomNode* node);
@@ -151,7 +145,6 @@ class MarkdownConverter {
   void UpdateInlineBorderLeft(MarkdownDomType type);
   void UpdateInlineBorderRight(MarkdownDomType type, uint32_t char_start,
                                uint32_t char_end);
-  void UpdateListItemMarker(MarkdownDomListItem* item);
   void AppendEmptyListParagraph();
 
   static std::shared_ptr<MarkdownElement> GenerateElement(MarkdownDomType type);
@@ -174,9 +167,6 @@ class MarkdownConverter {
   std::shared_ptr<MarkdownParser> parser_;
   MarkdownDocument* document_{nullptr};
 
-  MarkdownDomNode* root_{};
-
-  std::shared_ptr<MarkdownElement> root_element_;
   MarkdownConverterContext context_;
 };
 
@@ -185,10 +175,10 @@ void MarkdownConverter::Convert(MarkdownDocument* document,
   if (document == nullptr || dom_node == nullptr)
     return;
   document_ = document;
-  root_ = dom_node;
   document_->ClearForParse();
-  root_element_ = ConvertNode(root_);
-  MakeElementPlain(std::move(root_element_), document_);
+  if (auto root = ConvertNode(dom_node)) {
+    document_->AddElement(std::move(root));
+  }
 }
 
 std::shared_ptr<MarkdownDrawable> MarkdownConverter::DeferReplacement(
@@ -234,37 +224,11 @@ void MarkdownConverter::ConvertParagraph(MarkdownDomNode* node) {
   auto* para = para_element->GetParagraph();
   auto& state = context_.GetCurrentState();
   para->SetParagraphStyle(&state.paragraph_style_);
-  auto* item = context_.pending_list_item_;
-  if (item) {
-    auto run_style = state.run_style_;
-    if (context_.task_state_ != MarkdownTaskState::kNone) {
-      const bool checked = context_.task_state_ == MarkdownTaskState::kChecked;
-      auto marker = std::make_shared<MarkdownTaskListMarkerDelegate>(
-          checked, document_->GetStyle().task_list_marker_,
-          run_style.GetTextSize());
-      const float width = document_->GetStyle().task_list_marker_.GetAdvance();
-      item->SetMarker(marker, width);
-      auto& style = para->GetParagraphStyle();
-      style.SetHangingIndentInPx(width);
-      style.SetLineHeightInPxAtLeast(style.GetLineHeightInPx());
-      para_element->AddShapeRunAltText(0, checked ? "[x] " : "[ ] ");
-      run_style.SetVerticalAlignment(
-          tttext::CharacterVerticalAlignment::kBaseLine);
-      para_element->AddShapeRun(&run_style, std::move(marker));
-    } else {
-      run_style.SetVerticalAlignment(
-          tttext::CharacterVerticalAlignment::kMiddle);
-      para_element->AddGhostShapeRun(&run_style, item->GetMarker());
-    }
-    context_.pending_list_item_ = nullptr;
-  }
   para_element->SetCharStart(context_.char_offset_);
   ConvertInlineChild(node);
-  if (item && context_.GetParagraph()->GetCharCount() == 0) {
-    // Ordinary list markers are ghost runs and need a character for layout.
-    context_.GetParagraph()->AddTextRun(&context_.GetCurrentState().run_style_,
-                                        " ");
-  }
+  if (context_.needs_empty_list_space_ && para->GetCharCount() == 0)
+    para->AddTextRun(&context_.GetCurrentState().run_style_, " ");
+  context_.needs_empty_list_space_ = false;
   para_element->SetCharCount(context_.GetParagraph()->GetCharCount());
   context_.char_offset_ += para_element->GetCharCount();
 }
@@ -272,23 +236,42 @@ void MarkdownConverter::ConvertParagraph(MarkdownDomNode* node) {
 void MarkdownConverter::ConvertBlock(MarkdownDomNode* node) {
   const auto type = node->GetType();
   if (type == MarkdownDomType::kListItem) {
-    UpdateListItemMarker(static_cast<MarkdownDomListItem*>(node));
-    context_.list_index_stack_.back()++;
+    const auto task = static_cast<MarkdownDomListItem*>(node)->GetTaskState();
+    auto text_style = context_.GetCurrentState().run_style_;
+    MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(
+        document_, *GetBaseStyleByType(MarkdownDomType::kParagraph),
+        &text_style);
+    auto marker = MarkdownParserEmbed::CreateListMarker(
+        *document_,
+        context_.list_type_stack_.back() == MarkdownDomType::kOrderedList,
+        context_.list_index_stack_.back(),
+        static_cast<int>(context_.list_type_stack_.size()),
+        task == MarkdownTaskState::kNone
+            ? -1
+            : static_cast<int>(task == MarkdownTaskState::kChecked),
+        text_style);
+    auto& item = *context_.GetListItem();
+    item.SetMarker(
+        std::move(marker),
+        context_.GetCurrentState().paragraph_style_.GetWriteDirection(),
+        task != MarkdownTaskState::kNone);
+    context_.char_offset_ += item.GetMarker()->GetCharCount();
+    context_.needs_empty_list_space_ = task == MarkdownTaskState::kNone;
   } else if (type == MarkdownDomType::kOrderedList ||
              type == MarkdownDomType::kUnorderedList) {
     auto* list_node = reinterpret_cast<MarkdownDomList*>(node);
     auto start_index = list_node->GetStart();
-    context_.list_level_++;
     context_.list_type_stack_.emplace_back(type);
     context_.list_index_stack_.emplace_back(start_index);
   }
   ConvertBlockChild(node);
-  if (type == MarkdownDomType::kListItem && context_.pending_list_item_) {
-    AppendEmptyListParagraph();
+  if (type == MarkdownDomType::kListItem) {
+    if (context_.needs_empty_list_space_)
+      AppendEmptyListParagraph();
+    ++context_.list_index_stack_.back();
   }
   if (type == MarkdownDomType::kOrderedList ||
       type == MarkdownDomType::kUnorderedList) {
-    context_.list_level_--;
     context_.list_type_stack_.pop_back();
     context_.list_index_stack_.pop_back();
   }
@@ -410,10 +393,9 @@ std::shared_ptr<MarkdownElement> MarkdownConverter::ConvertNode(
     MarkdownDomNode* node) {
   context_.node_id_++;
   const auto type = node->GetType();
-  if (context_.pending_list_item_ &&
+  if (context_.needs_empty_list_space_ &&
       (type == MarkdownDomType::kPlaceHolder ||
-       type == MarkdownDomType::kCodeBlock || type == MarkdownDomType::kTable ||
-       type == MarkdownDomType::kSplit ||
+       type == MarkdownDomType::kTable || type == MarkdownDomType::kSplit ||
        type == MarkdownDomType::kOrderedList ||
        type == MarkdownDomType::kUnorderedList)) {
     AppendEmptyListParagraph();
@@ -425,16 +407,22 @@ std::shared_ptr<MarkdownElement> MarkdownConverter::ConvertNode(
   if (type == MarkdownDomType::kHeader) {
     context_.hn_ = reinterpret_cast<MarkdownDomHeader*>(node)->GetHN();
   }
+  element->SetCharStart(context_.char_offset_);
   PushState(element, type);
   if (type == MarkdownDomType::kParagraph ||
       type == MarkdownDomType::kCodeBlock || type == MarkdownDomType::kHeader) {
     ConvertParagraph(node);
   } else if (type == MarkdownDomType::kTable) {
     ConvertTable(node);
-  } else {
+  } else if (type != MarkdownDomType::kSplit) {
     ConvertBlock(node);
+    element->SetCharCount(context_.char_offset_ - element->GetCharStart());
   }
   PopState();
+  if (element->GetType() == MarkdownElementType::kParagraph &&
+      element->GetCharCount() == 0) {
+    return nullptr;
+  }
   return element;
 }
 
@@ -442,7 +430,7 @@ void MarkdownConverter::ConvertBlockChild(MarkdownDomNode* node) {
   auto* child = node->GetFirstChild();
   while (child != nullptr) {
     auto child_element = ConvertNode(reinterpret_cast<MarkdownDomNode*>(child));
-    if (child_element != nullptr) {
+    if (child_element) {
       context_.GetBlock()->AddChild(std::move(child_element));
     }
     child = child->GetNext();
@@ -634,6 +622,9 @@ std::shared_ptr<MarkdownElement> MarkdownConverter::GenerateElement(
   if (type == MarkdownDomType::kListItem) {
     return std::make_shared<MarkdownListItem>();
   }
+  if (type == MarkdownDomType::kSplit) {
+    return std::make_shared<MarkdownElement>(MarkdownElementType::kNone);
+  }
   return std::make_shared<MarkdownBlockElement>();
 }
 void MarkdownConverter::PushInlineState(MarkdownDomType type) {
@@ -682,6 +673,16 @@ void MarkdownConverter::UpdateBaseStyle() {
 void MarkdownConverter::UpdateBlockStyle() {
   auto& [element, run_style, paragraph_style, node_type] =
       context_.GetCurrentState();
+  if (node_type == MarkdownDomType::kQuote) {
+    const auto& states = context_.state_stack_;
+    const bool nested =
+        std::any_of(states.begin(), states.end() - 1, [](const auto& state) {
+          return state.node_type_ == MarkdownDomType::kQuote;
+        });
+    MarkdownParserEmbed::SetQuoteBlockStyle(*context_.GetBlock(),
+                                            document_->GetStyle(), nested);
+    return;
+  }
   if (auto* block_style = GetBlockStyleByType(node_type);
       block_style != nullptr) {
     element->SetBlockStyle(*block_style);
@@ -713,62 +714,12 @@ void MarkdownConverter::UpdateDecorationStyle(uint32_t char_start,
 
 void MarkdownConverter::AppendEmptyListParagraph() {
   MarkdownDomNode empty(MarkdownDomType::kParagraph);
+  // The DOM representation of an empty ordinary list item has one selectable space.
   auto paragraph = std::make_shared<MarkdownParagraphElement>();
   PushState(paragraph, empty.GetType());
   ConvertParagraph(&empty);
   PopState();
   context_.GetBlock()->AddChild(std::move(paragraph));
-}
-
-void MarkdownConverter::UpdateListItemMarker(MarkdownDomListItem* item) {
-  auto type = context_.list_type_stack_.back();
-  auto& style = document_->GetStyle();
-  context_.pending_list_item_ = context_.GetListItem();
-  context_.task_state_ = item->GetTaskState();
-  if (context_.task_state_ != MarkdownTaskState::kNone) {
-    return;
-  }
-  std::shared_ptr<MarkdownDrawable> marker;
-  float width;
-  if (type == MarkdownDomType::kOrderedList) {
-    MarkdownNumberType number_type =
-        style.ordered_list_.ordered_list_.number_type_;
-    if (number_type == MarkdownNumberType::kMixed) {
-      number_type = static_cast<MarkdownNumberType>(
-          (context_.list_level_ - 1) %
-          (static_cast<int>(MarkdownNumberType::kMixed)));
-    }
-    auto number_str = MarkdownParserEmbed::MarkdownNumberTypeToString(
-                          number_type, context_.list_index_stack_.back()) +
-                      ".";
-    auto para = tttext::Paragraph::Create();
-    auto new_style = context_.GetCurrentState().run_style_;
-    MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(
-        document_, style.ordered_list_number_.base_, &new_style);
-    para->SetParagraphStyle(&(context_.GetCurrentState().paragraph_style_));
-    para->AddTextRun(&new_style, number_str.c_str(),
-                     static_cast<uint32_t>(number_str.length()));
-    const auto& block = style.ordered_list_number_.block_;
-    width = MarkdownLayout::MeasureParagraph(
-                document_->GetContextPtr(), para.get(),
-                MeasureSpec::LAYOUT_MAX_SIZE, MeasureSpec::LAYOUT_MAX_SIZE, -1)
-                .first +
-            block.margin_left_ + block.margin_right_;
-    marker = std::make_shared<MarkdownTextDelegate>(
-        document_->GetContextPtr(), std::move(para), block, 0, 0);
-  } else {
-    MarkdownMarkType mark_type =
-        style.unordered_list_marker_.marker_.mark_type_;
-    if (mark_type == MarkdownMarkType::kMixed) {
-      mark_type = static_cast<MarkdownMarkType>(
-          (context_.list_level_ - 1) %
-          (static_cast<int>(MarkdownMarkType::kMixed)));
-    }
-    marker = std::make_shared<MarkdownUnorderedListMarkDelegate>(
-        mark_type, style.unordered_list_marker_);
-    width = marker->GetAdvance();
-  }
-  context_.pending_list_item_->SetMarker(std::move(marker), width);
 }
 
 const MarkdownDecorationStylePart* MarkdownConverter::GetDecorationStyle(
@@ -845,18 +796,12 @@ const MarkdownBlockStylePart* MarkdownConverter::GetBlockStyleByType(
   if (type == MarkdownDomType::kSource) {
     return &style.normal_text_.block_;
   }
-  if (type == MarkdownDomType::kQuote) {
-    return &style.quote_.block_;
-  }
-  if (type == MarkdownDomType::kListItem &&
-      !context_.list_type_stack_.empty()) {
-    if (context_.list_type_stack_.back() == MarkdownDomType::kOrderedList) {
-      return &(style.ordered_list_.block_);
-    }
-    if (context_.list_type_stack_.back() == MarkdownDomType::kUnorderedList) {
-      return &(style.unordered_list_.block_);
-    }
-  }
+  if (type == MarkdownDomType::kOrderedList)
+    return &style.ordered_list_.block_;
+  if (type == MarkdownDomType::kUnorderedList)
+    return &style.unordered_list_.block_;
+  if (type == MarkdownDomType::kListItem)
+    return &style.list_item_.block_;
   if (type == MarkdownDomType::kCodeBlock) {
     return &(style.code_block_.block_);
   }
@@ -880,9 +825,6 @@ const MarkdownBlockStylePart* MarkdownConverter::GetBlockStyleByType(
 const MarkdownBorderStylePart* MarkdownConverter::GetBorderStyleByType(
     MarkdownDomType type) {
   auto& style = document_->GetStyle();
-  if (type == MarkdownDomType::kQuote) {
-    return &style.quote_.border_;
-  }
   if (type == MarkdownDomType::kCodeBlock) {
     return &(style.code_block_.border_);
   }
@@ -914,9 +856,6 @@ const MarkdownScrollStylePart* MarkdownConverter::GetScrollStyleByType(
 }
 
 MarkdownBorder MarkdownConverter::GetBorderTypeByType(MarkdownDomType type) {
-  if (type == MarkdownDomType::kQuote) {
-    return MarkdownBorder::kLeft;
-  }
   if (type == MarkdownDomType::kCodeBlock) {
     return MarkdownBorder::kRect;
   }
@@ -940,6 +879,10 @@ MarkdownSyntaxType MarkdownConverter::GetSyntaxType(MarkdownDomType type) {
     case MarkdownDomType::kParagraph:
     case MarkdownDomType::kHeader:
       return MarkdownSyntaxType::kParagraph;
+    case MarkdownDomType::kOrderedList:
+      return MarkdownSyntaxType::kOrderedList;
+    case MarkdownDomType::kUnorderedList:
+      return MarkdownSyntaxType::kUnorderedList;
     case MarkdownDomType::kListItem:
       if (!context_.list_type_stack_.empty()) {
         if (context_.list_type_stack_.back() == MarkdownDomType::kOrderedList) {
@@ -959,73 +902,6 @@ MarkdownSyntaxType MarkdownConverter::GetSyntaxType(MarkdownDomType type) {
       return MarkdownSyntaxType::kSplit;
     default:
       return MarkdownSyntaxType::kUndefined;
-  }
-}
-
-void MarkdownConverter::MakeElementPlain(
-    std::shared_ptr<MarkdownElement> element, MarkdownDocument* target,
-    float left, float top, float right, float bottom, float parent_max_width) {
-  auto block_style = element->GetBlockStyle();
-  if (parent_max_width > 0) {
-    const auto available = parent_max_width - block_style.margin_left_ -
-                           block_style.margin_right_ -
-                           block_style.padding_left_ -
-                           block_style.padding_right_;
-    block_style.max_width_ = block_style.max_width_ > 0
-                                 ? std::min(block_style.max_width_, available)
-                                 : available;
-  }
-  block_style.margin_left_ += left;
-  block_style.margin_right_ += right;
-  block_style.margin_top_ += top;
-  block_style.margin_bottom_ += bottom;
-  float total_left = block_style.margin_left_ + block_style.padding_left_;
-  float total_right = block_style.margin_right_ + block_style.padding_right_;
-  float total_top = block_style.margin_top_ + block_style.padding_top_;
-  float total_bottom = block_style.margin_bottom_ + block_style.padding_bottom_;
-  if (element->GetType() == MarkdownElementType::kParagraph) {
-    auto* para =
-        static_cast<MarkdownParagraphElement*>(element.get())->GetParagraph();
-    if (para->GetCharCount() > 0) {
-      element->SetBlockStyle(block_style);
-      target->AddParagraph(std::move(element));
-    }
-  } else if (element->GetType() == MarkdownElementType::kTable ||
-             (element->GetMarkdownSourceType() == MarkdownSyntaxType::kSplit &&
-              element->GetBorderType() == MarkdownBorder::kTop)) {
-    element->SetBlockStyle(block_style);
-    target->AddParagraph(std::move(element));
-  } else if (element->GetType() == MarkdownElementType::kBlock ||
-             element->GetType() == MarkdownElementType::kListItem) {
-    float none_first_space = 0;
-    uint32_t para_start = 0;
-    if (element->GetType() == MarkdownElementType::kListItem) {
-      auto* list_item = static_cast<MarkdownListItem*>(element.get());
-      none_first_space = list_item->GetMarkerWidth();
-    }
-    if (element->GetMarkdownSourceType() == MarkdownSyntaxType::kQuote &&
-        element->GetBorderType() == MarkdownBorder::kLeft) {
-      para_start = static_cast<uint32_t>(target->GetParagraphs().size());
-    }
-    auto* block = static_cast<MarkdownBlockElement*>(element.get());
-    for (auto& child : block->GetChildren()) {
-      const bool is_first = &child == &block->GetChildren().front();
-      const bool is_last = &child == &block->GetChildren().back();
-      MakeElementPlain(
-          std::move(child), target,
-          total_left + (is_first ? 0 : none_first_space),
-          is_first ? total_top : 0, total_right, is_last ? total_bottom : 0,
-          block_style.max_width_ - (is_first ? 0 : none_first_space));
-    }
-    if (element->GetMarkdownSourceType() == MarkdownSyntaxType::kQuote &&
-        element->GetBorderType() == MarkdownBorder::kLeft) {
-      uint32_t para_end = static_cast<uint32_t>(target->GetParagraphs().size());
-      target->AddQuoteRange(Range{static_cast<int32_t>(para_start),
-                                  static_cast<int32_t>(para_end)});
-      if (para_start < para_end) {
-        target->GetParagraphs().back()->SetSpaceAfter(0);
-      }
-    }
   }
 }
 

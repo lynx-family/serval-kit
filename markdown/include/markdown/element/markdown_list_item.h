@@ -6,24 +6,34 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_LIST_ITEM_H_
 #include <memory>
 #include <utility>
-#include "markdown/element/markdown_drawable.h"
-#include "markdown/element/markdown_element.h"
-#include "markdown/utils/markdown_textlayout_headers.h"
+
+#include "markdown/element/markdown_paragraph.h"
+
 namespace serval::markdown {
 class MarkdownListItem : public MarkdownBlockElement {
  public:
   MarkdownListItem() { type_ = MarkdownElementType::kListItem; }
-  ~MarkdownListItem() override = default;
-  void SetMarker(std::shared_ptr<MarkdownDrawable> delegate, float width) {
-    marker_ = std::move(delegate);
-    marker_width_ = width;
+  void SetMarker(std::shared_ptr<MarkdownParagraphElement> marker,
+                 tttext::WriteDirection direction, bool selectable,
+                 bool visible = true) {
+    marker_ = std::move(marker);
+    direction_ = direction;
+    marker_visible_ = visible;
+    marker_->SetCharStart(GetCharStart());
+    marker_->SetCharCount(
+        selectable && visible ? marker_->GetParagraph()->GetCharCount() : 0);
   }
-  float GetMarkerWidth() const { return marker_width_; }
-  const std::shared_ptr<MarkdownDrawable>& GetMarker() const { return marker_; }
+  const std::shared_ptr<MarkdownParagraphElement>& GetMarker() const {
+    return marker_;
+  }
+  tttext::WriteDirection GetDirection() const { return direction_; }
+  bool HasVisibleMarker() const { return marker_visible_; }
+  const MarkdownParagraphElement* GetFirstBodyParagraph() const;
 
- protected:
-  std::shared_ptr<MarkdownDrawable> marker_;
-  float marker_width_{0};
+ private:
+  std::shared_ptr<MarkdownParagraphElement> marker_;
+  bool marker_visible_{false};
+  tttext::WriteDirection direction_{tttext::WriteDirection::kAuto};
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_LIST_ITEM_H_

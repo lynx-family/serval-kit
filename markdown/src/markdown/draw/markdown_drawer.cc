@@ -28,37 +28,49 @@ void MarkdownDrawer::DrawPage(const serval::markdown::MarkdownPage& page) {
   for (const auto& attachment : page.GetBorderAttachments()) {
     DrawAttachment(page, attachment.get());
   }
-  auto extra_border = page.quote_borders_.begin();
-  for (auto& region : page.regions_) {
-    // TODO(zhouchaoying): temporarily fix quote border, will be removed next
-    // commit
-    while (extra_border != page.quote_borders_.end() &&
-           (*extra_border)->rect_.GetTop() <= region->rect_.GetTop()) {
-      DrawQuoteLine(*((*extra_border)));
-      extra_border++;
-    }
-    canvas_->Save();
-    if (region->scroll_x_) {
-      canvas_->ClipRect(region->scroll_x_view_rect_.GetLeft(),
-                        region->scroll_x_view_rect_.GetTop(),
-                        region->scroll_x_view_rect_.GetRight(),
-                        region->scroll_x_view_rect_.GetBottom(), true);
-      canvas_->Translate(region->scroll_x_offset_, 0);
-    }
-    if (region->border_ != nullptr) {
-      DrawBorder(*region->border_);
-    }
-    DrawRegion(*region, &drawer);
-    canvas_->Restore();
-    if (terminated_) {
-      break;
-    }
-  }
+  DrawBlock(page, page.GetRoot(), &drawer);
   for (const auto& attachment : attachments) {
     if (attachment->attachment_layer_ == AttachmentLayer::kForeGround) {
       DrawAttachment(page, attachment.get());
     }
   }
+  canvas_->Restore();
+}
+
+void MarkdownDrawer::DrawBlock(const MarkdownPage& page,
+                               const MarkdownPageBlockRegion& block,
+                               tttext::LayoutDrawer* drawer) {
+  if (block.border_)
+    DrawBlockBorder(*block.border_);
+  if (block.standalone_marker_)
+    DrawLeaf(page, *block.marker_, drawer);
+  for (const auto& child : block.children_) {
+    if (terminated_)
+      break;
+    if (child->IsBlock())
+      DrawBlock(page, static_cast<const MarkdownPageBlockRegion&>(*child),
+                drawer);
+    else
+      DrawLeaf(page, *child, drawer);
+  }
+}
+
+void MarkdownDrawer::DrawLeaf(const MarkdownPage& page,
+                              const MarkdownPageRegion& region,
+                              tttext::LayoutDrawer* drawer, bool clip_scroll) {
+  DrawListMarker(page, region, drawer);
+  canvas_->Save();
+  if (region.scroll_x_) {
+    if (clip_scroll) {
+      const auto& clip = region.scroll_x_view_rect_;
+      canvas_->ClipRect(clip.GetLeft(), clip.GetTop(), clip.GetRight(),
+                        clip.GetBottom(), true);
+    }
+    canvas_->Translate(region.scroll_x_offset_, 0);
+  }
+  if (region.border_)
+    DrawBorder(*region.border_);
+  DrawRegion(region, drawer);
   canvas_->Restore();
 }
 
@@ -68,18 +80,19 @@ void MarkdownDrawer::DrawRegion(const MarkdownPage& page,
     return;
   tttext::LayoutDrawer drawer(canvas_);
   canvas_->Save();
-  const auto* region = page.regions_[region_index].get();
+  const auto* region = page.regions_[region_index];
   auto region_rect = page.GetRegionRect(region_index);
   canvas_->ClipRect(region_rect.GetLeft(), region_rect.GetTop(),
                     region_rect.GetRight(), region_rect.GetBottom(), false);
   if (region->scroll_x_) {
-    canvas_->ClipRect(region->scroll_x_view_rect_.GetLeft(),
-                      region->scroll_x_view_rect_.GetTop(),
-                      region->scroll_x_view_rect_.GetRight(),
-                      region->scroll_x_view_rect_.GetBottom(), true);
+    auto visible = region->scroll_x_view_rect_;
+    if (region->list_marker_)
+      visible.Union(region->list_marker_->rect_);
+    canvas_->ClipRect(visible.GetLeft(), visible.GetTop(), visible.GetRight(),
+                      visible.GetBottom(), true);
   }
-  int32_t region_start = region->element_->GetCharStart();
-  int32_t region_end = region->element_->GetCharCount() + region_start;
+  int32_t region_start = region->GetCharStart();
+  int32_t region_end = region->GetCharEnd();
   const auto& attachments = page.GetTextAttachments();
   for (const auto& attachment : attachments) {
     if (attachment->attachment_layer_ == AttachmentLayer::kBackground) {
@@ -89,15 +102,8 @@ void MarkdownDrawer::DrawRegion(const MarkdownPage& page,
   for (const auto& attachment : page.GetBorderAttachments()) {
     DrawAttachmentOnRegion(page, attachment.get(), region_start, region_end);
   }
-  canvas_->Save();
-  if (region->scroll_x_) {
-    canvas_->Translate(region->scroll_x_offset_, 0);
-  }
-  if (region->border_ != nullptr) {
-    DrawBorder(*region->border_);
-  }
-  DrawRegion(*region, &drawer);
-  canvas_->Restore();
+  // The outer clip already covers the viewport unless it also includes a marker.
+  DrawLeaf(page, *region, &drawer, region->list_marker_ != nullptr);
   for (const auto& attachment : attachments) {
     if (attachment->attachment_layer_ == AttachmentLayer::kForeGround) {
       DrawAttachmentOnRegion(page, attachment.get(), region_start, region_end);
@@ -106,7 +112,7 @@ void MarkdownDrawer::DrawRegion(const MarkdownPage& page,
   canvas_->Restore();
 }
 
-void MarkdownDrawer::DrawQuoteBorder(const MarkdownPage& page,
+void MarkdownDrawer::DrawBlockBorder(const MarkdownPage& page,
                                      uint32_t border_index) {
   auto* border = page.GetExtraBorder(border_index);
   if (border == nullptr)
@@ -114,29 +120,31 @@ void MarkdownDrawer::DrawQuoteBorder(const MarkdownPage& page,
   canvas_->Save();
   auto border_rect = border->rect_;
   canvas_->Translate(-border_rect.GetLeft(), -border_rect.GetTop());
-  DrawQuoteLine(*border);
+  DrawBlockBorder(*border);
   canvas_->Restore();
 }
 
-void MarkdownDrawer::DrawQuoteLine(const MarkdownQuoteBorder& border) {
+void MarkdownDrawer::DrawBlockBorder(const MarkdownBlockBorder& border) {
+  if (!border.quote_line_) {
+    DrawBorder(border);
+    return;
+  }
+  const auto& line = *border.quote_line_;
   canvas_->Save();
   auto painter = canvas_->CreatePainter();
-  painter->SetFillColor(border.line_style_.line_.color_);
+  painter->SetFillColor(line.color_);
   const auto rect = RectF::MakeLTWH(
-      border.rect_.GetLeft(),
-      border.rect_.GetTop() + border.line_style_.line_.shrink_,
-      border.line_style_.line_.width_,
-      border.rect_.GetHeight() - border.line_style_.line_.shrink_ * 2);
-  if (border.line_style_.line_.line_type_ == MarkdownLineType::kSolid) {
-    if (border.line_style_.line_.radius_ > 0) {
+      border.rect_.GetLeft(), border.rect_.GetTop() + line.shrink_, line.width_,
+      border.rect_.GetHeight() - line.shrink_ * 2);
+  if (line.line_type_ == MarkdownLineType::kSolid) {
+    if (line.radius_ > 0) {
       canvas_->DrawRoundRect(rect.GetLeft(), rect.GetTop(), rect.GetRight(),
-                             rect.GetBottom(), border.line_style_.line_.radius_,
-                             painter.get());
+                             rect.GetBottom(), line.radius_, painter.get());
     } else {
       canvas_->DrawRect(rect.GetLeft(), rect.GetTop(), rect.GetRight(),
                         rect.GetBottom(), painter.get());
     }
-  } else if (border.line_style_.line_.line_type_ == MarkdownLineType::kDashed) {
+  } else if (line.line_type_ == MarkdownLineType::kDashed) {
     constexpr float kDefaultDashLength = 2.5f;
     constexpr float kDefaultGapLength = 1.5f;
     auto nums = static_cast<int>(std::floor(
@@ -151,9 +159,9 @@ void MarkdownDrawer::DrawQuoteLine(const MarkdownQuoteBorder& border) {
     for (int i = 0; i < num_dashes; i++) {
       const float top = rect.GetTop() + i * (dash_len + gap_len);
       const float bottom = std::min(top + dash_len, rect.GetBottom());
-      if (border.line_style_.line_.radius_ > 0) {
+      if (line.radius_ > 0) {
         canvas_->DrawRoundRect(rect.GetLeft(), top, rect.GetRight(), bottom,
-                               border.line_style_.line_.radius_, painter.get());
+                               line.radius_, painter.get());
       } else {
         canvas_->DrawRect(rect.GetLeft(), top, rect.GetRight(), bottom,
                           painter.get());
@@ -195,12 +203,31 @@ void MarkdownDrawer::DrawBorder(
   canvas_->Restore();
 }
 
+void MarkdownDrawer::DrawListMarker(const MarkdownPage& page,
+                                    const MarkdownPageRegion& region,
+                                    tttext::LayoutDrawer* drawer) {
+  if (!region.list_marker_ || terminated_)
+    return;
+  const auto& marker = *region.list_marker_;
+  if (GetAttachmentMaxCharCount(page) <=
+      static_cast<int32_t>(marker.element_->GetCharStart()))
+    return;
+  canvas_->Save();
+  canvas_->Translate(marker.rect_.GetLeft(), marker.rect_.GetTop());
+  if (marker.element_->GetCharCount()) {
+    DrawTextRegion(marker.region_.get(), drawer);
+  } else {
+    auto* line = marker.region_->GetLine(0);
+    drawer->DrawTextLine(line, 0, line->GetCharCount());
+  }
+  canvas_->Restore();
+}
+
 void MarkdownDrawer::DrawRegion(
     const serval::markdown::MarkdownPageRegion& region,
     tttext::LayoutDrawer* drawer) {
-  if (terminated_) {
+  if (terminated_)
     return;
-  }
   canvas_->Save();
   canvas_->Translate(region.rect_.GetLeft(), region.rect_.GetTop());
   auto type = region.element_->GetType();

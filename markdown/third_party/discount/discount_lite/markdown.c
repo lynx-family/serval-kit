@@ -538,6 +538,7 @@ static Line* listitem(Line* p, int indent, mkd_flag_t* flags, linefn check,
   int z;
 
   for (t = p; t; t = q) {
+    int marker_start = t->markdown_offset;
     UNCHECK(t);
     __mkd_trim_line(t, clip);
 
@@ -551,7 +552,7 @@ static Line* listitem(Line* p, int indent, mkd_flag_t* flags, linefn check,
         checked = marker[1] != ' ';
         __mkd_trim_line(t, t->dle + 3 + (remaining > 3));
       }
-      f->cb->list_check(checked, f->cb->ud);
+      f->cb->list_check(checked, marker_start, t->markdown_offset, f->cb->ud);
     }
 
     if ((q = skipempty(t->next)) == 0) {

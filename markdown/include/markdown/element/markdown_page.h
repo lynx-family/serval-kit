@@ -41,30 +41,31 @@ class L_EXPORT MarkdownPage {
   std::shared_ptr<MarkdownDrawable> GetCustomTypewriterCursor() const {
     return custom_typewriter_cursor_;
   }
+  const MarkdownPageBlockRegion& GetRoot() const { return root_; }
   MarkdownPageRegion* GetRegion(uint32_t index) const {
     if (index >= regions_.size())
       return nullptr;
-    return regions_[index].get();
+    return regions_[index];
   }
   RectF GetRegionRect(uint32_t index) const {
     if (index >= regions_.size())
       return RectF::MakeEmpty();
-    auto* region = regions_[index].get();
-    if (region->border_ != nullptr) {
-      return region->border_->rect_;
-    }
-    return region->rect_;
+    auto* region = regions_[index];
+    auto rect = region->border_ ? region->border_->rect_ : region->rect_;
+    if (region->list_marker_)
+      rect.Union(region->list_marker_->rect_);
+    return rect;
   }
   uint32_t GetRegionCount() const {
     return static_cast<uint32_t>(regions_.size());
   }
-  MarkdownQuoteBorder* GetExtraBorder(uint32_t index) const {
-    if (index >= quote_borders_.size())
+  MarkdownBlockBorder* GetExtraBorder(uint32_t index) const {
+    if (index >= block_borders_.size())
       return nullptr;
-    return quote_borders_[index].get();
+    return block_borders_[index];
   }
   uint32_t GetExtraBorderCount() const {
-    return static_cast<uint32_t>(quote_borders_.size());
+    return static_cast<uint32_t>(block_borders_.size());
   }
 
   void ClearAttachments() { attachments_.clear(); }
@@ -88,13 +89,13 @@ class L_EXPORT MarkdownPage {
   }
   std::vector<ScrollState> GetScrollState() const;
   void ApplyScrollState(const std::vector<ScrollState>& states);
-  void AddRegion(std::unique_ptr<MarkdownPageRegion> region) {
-    regions_.emplace_back(std::move(region));
-  }
+  void AddRegion(std::unique_ptr<MarkdownPageRegion> region);
 
  private:
   std::vector<std::shared_ptr<MarkdownElement>> elements_;
-  std::vector<std::unique_ptr<MarkdownPageRegion>> regions_;
+  void IndexRegion(MarkdownPageRegion& region, PointF origin);
+  MarkdownPageBlockRegion root_;
+  std::vector<MarkdownPageRegion*> regions_;
   std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
   std::vector<std::unique_ptr<MarkdownTextAttachment>> border_attachments_;
   int line_count_{0};
@@ -104,9 +105,7 @@ class L_EXPORT MarkdownPage {
   float max_width_{};
   float max_height_{};
   std::shared_ptr<MarkdownDrawable> custom_typewriter_cursor_{nullptr};
-  // TODO(zhouchaoying): temporarily fix quote border, will be removed next
-  // commit
-  std::vector<std::unique_ptr<MarkdownQuoteBorder>> quote_borders_;
+  std::vector<MarkdownBlockBorder*> block_borders_;
   friend class MarkdownLayout;
   friend class MarkdownDrawer;
   friend class MarkdownParser;

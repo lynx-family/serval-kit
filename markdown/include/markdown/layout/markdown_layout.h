@@ -5,6 +5,7 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_H_
 
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -16,8 +17,8 @@
 
 namespace serval::markdown {
 class MarkdownContext;
-class MarkdownTable;
-class MarkdownTableRegion;
+class MarkdownListItem;
+class MarkdownTableElement;
 class L_EXPORT MarkdownLayout {
  public:
   explicit MarkdownLayout(MarkdownDocument* document);
@@ -30,11 +31,37 @@ class L_EXPORT MarkdownLayout {
                                                   int max_lines);
 
  private:
-  void Layout(const std::shared_ptr<MarkdownElement>& paragraph, int max_lines,
-              bool last);
-  std::unique_ptr<MarkdownPageRegion> LayoutElement(
-      MarkdownElement& paragraph, int max_lines, float max_width,
-      float max_height, float region_left, float region_top, bool last);
+  struct BlockFlow {
+    float bottom;
+    // Adjoining margins combine the largest positive and most negative values.
+    struct CollapsedMargin {
+      void Add(float margin) {
+        positive = std::max(positive, margin);
+        negative = std::min(negative, margin);
+      }
+      float Value() const { return positive + negative; }
+      float positive{0};
+      float negative{0};
+    } margin{};
+    float paragraph_space{};
+    bool has_region{};
+  };
+  struct BlockBox;
+  struct ChildLayout;
+  struct ListItemLayout;
+  RectF LayoutChildren(const MarkdownBlockElement& block, const RectF& content,
+                       BlockFlow& flow, MarkdownPageBlockRegion& output,
+                       const ListItemLayout* list = nullptr);
+  RectF LayoutListItem(const MarkdownListItem& item, const RectF& content,
+                       BlockFlow& flow, MarkdownPageBlockRegion& output);
+  ChildLayout LayoutChild(const std::shared_ptr<MarkdownElement>& element,
+                          const RectF& parent, BlockFlow& flow,
+                          bool standalone_marker = false);
+  RectF LayoutBlock(const MarkdownBlockElement& block, const BlockBox& box,
+                    BlockFlow& flow, MarkdownPageBlockRegion& output);
+  std::unique_ptr<MarkdownPageRegion> LayoutElement(MarkdownElement& element,
+                                                    RectF content,
+                                                    bool standalone_marker);
   friend class MarkdownRunPlaceholder;
   static std::shared_ptr<MarkdownDrawable> LoadDrawable(
       MarkdownDocument* document, MarkdownParagraphElement& element,
@@ -44,21 +71,23 @@ class L_EXPORT MarkdownLayout {
       const MarkdownImageRequest& request, float layout_width,
       float layout_height);
   void ForceAppendEllipsis(MarkdownPageRegion* region);
-  std::unique_ptr<MarkdownTableRegion> LayoutTable(
-      MarkdownContext* context, MarkdownTable* table, float width, float height,
-      float min_width, float delegate_width, int max_lines,
-      MarkdownTextOverflow overflow, bool* full_filled);
+  std::unique_ptr<MarkdownPageRegion> LayoutTable(
+      const MarkdownTableElement& element, const RectF& content, float width,
+      int max_lines);
   std::unique_ptr<tttext::LayoutRegion> LayoutParagraph(
       MarkdownContext* context, tttext::Paragraph* paragraph, float width,
       tttext::LayoutMode width_mode, float height, int max_lines,
-      MarkdownTextOverflow overflow, bool* full_filled, bool last);
+      MarkdownTextOverflow overflow, bool* full_filled = nullptr,
+      bool last = false);
 
- private:
   Paddings paddings_{};
-  float max_width_{0};
-  float max_height_{0};
-  float current_layout_bottom_{0};
-  float current_margin_bottom_{0};
+  int max_lines_{-1};
+  ListItemLayout* list_item_{nullptr};
+  MarkdownPageRegion* last_leaf_{nullptr};
+  float last_leaf_shift_x_{0};
+  float LastLeafRight() const {
+    return last_leaf_->rect_.GetRight() + last_leaf_shift_x_;
+  }
   MarkdownDocument* document_{nullptr};
   MarkdownContext* context_{nullptr};
   std::shared_ptr<MarkdownPage> page_{nullptr};

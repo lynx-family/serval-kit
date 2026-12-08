@@ -65,6 +65,10 @@ class MarkdownElement {
   }
   MarkdownBorder GetBorderType() const { return border_type_; }
   MarkdownElementType GetType() const { return type_; }
+  bool IsBlock() const {
+    return type_ == MarkdownElementType::kBlock ||
+           type_ == MarkdownElementType::kListItem;
+  }
   float GetSpaceAfter() const { return space_after_; }
   void SetSpaceAfter(float space_after) { space_after_ = space_after; }
   void SetTextOverflow(MarkdownTextOverflow overflow) { overflow_ = overflow; }
@@ -121,6 +125,9 @@ class MarkdownBlockElement : public MarkdownElement {
   ~MarkdownBlockElement() override = default;
   void AddChild(std::shared_ptr<MarkdownElement> child) {
     children_.emplace_back(std::move(child));
+  }
+  const std::vector<std::shared_ptr<MarkdownElement>>& GetChildren() const {
+    return children_;
   }
   int32_t GetChildCount() const {
     return static_cast<int32_t>(children_.size());

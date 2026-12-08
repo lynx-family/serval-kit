@@ -111,7 +111,7 @@ class MarkdownBorderDrawable final : public MarkdownDrawable {
       return;
     }
     MarkdownDrawer drawer(canvas, document_->GetContextPtr());
-    drawer.DrawQuoteBorder(*page, border_index_);
+    drawer.DrawBlockBorder(*page, border_index_);
   }
 
  private:
@@ -156,8 +156,7 @@ void MarkdownViewRenderer::SetDocument(
     };
     for (const auto& view : document_->GetInlineViews()) {
       if (view.view_ != nullptr) {
-        update_bounds(view.view_, document_->GetElementOrigin(
-                                      view.char_index_, view.is_block_view_));
+        update_bounds(view.view_, document_->GetInlineViewOrigin(view));
       }
     }
     for (const auto& image : document_->GetImages()) {
@@ -505,18 +504,18 @@ void MarkdownViewRenderer::UpdateVisibleRegionViews(RectF view_rect) {
     }
   }
 
-  const auto border_count = static_cast<int32_t>(page->GetExtraBorderCount());
   const auto visible_borders =
       document_->GetShowedExtraContents(visible_top, visible_bottom);
-  const bool has_visible_borders =
-      border_count > 0 && visible_borders.start_ >= 0 &&
-      visible_borders.start_ <= visible_borders.end_;
-  int32_t visible_border_start = 1;
-  int32_t visible_border_end = 0;
-  if (has_visible_borders) {
-    visible_border_start = std::min(visible_borders.start_, border_count - 1);
-    visible_border_end = std::min(visible_borders.end_, border_count - 1);
-    for (int32_t i = visible_border_start; i <= visible_border_end; ++i) {
+  const auto is_visible = [&](int32_t index) {
+    if (index < visible_borders.start_ || index > visible_borders.end_)
+      return false;
+    const auto& rect = page->GetExtraBorder(index)->rect_;
+    return rect.GetBottom() > visible_top && rect.GetTop() <= visible_bottom;
+  };
+  if (visible_borders.start_ >= 0) {
+    for (int32_t i = visible_borders.start_; i <= visible_borders.end_; ++i) {
+      if (!is_visible(i))
+        continue;
       auto iter = border_views_.find(i);
       bool created = false;
       if (iter == border_views_.end()) {
@@ -540,10 +539,7 @@ void MarkdownViewRenderer::UpdateVisibleRegionViews(RectF view_rect) {
   }
 
   for (auto iter = border_views_.begin(); iter != border_views_.end();) {
-    const bool keep = iter->first >= visible_border_start &&
-                      iter->first <= visible_border_end &&
-                      iter->first < border_count;
-    if (!keep) {
+    if (!is_visible(iter->first)) {
       handle_->RemoveSubView(iter->second.get());
       iter = border_views_.erase(iter);
     } else {

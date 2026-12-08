@@ -101,6 +101,30 @@ TEST(MarkdownInlineViewRenderTest, TableScrollUpdatesBoundsWithoutLayout) {
   EXPECT_EQ(loader.view_->align_count_, align_count);
 }
 
+TEST(MarkdownInlineViewRenderTest, ListBlockViewAlignsWithinTheBody) {
+  InlineViewResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownViewMeasurer measurer(context, &loader);
+  auto style = MarkdownStyleReader::ReadStyle({}, &loader, context.get());
+  style.unordered_list_marker_.size_.width_ = 5;
+  style.unordered_list_marker_.block_.margin_left_ = 0;
+  style.unordered_list_marker_.block_.margin_right_ = 3;
+  measurer.SetStyle(style);
+  measurer.SetContent("- ![](blockview://view)");
+  measurer.Measure(
+      {.width_ = 200, .width_mode_ = tttext::LayoutMode::kDefinite});
+  measurer.Align();
+  const auto document = measurer.GetDocument();
+  ASSERT_EQ(document->GetInlineViews().size(), 1u);
+  EXPECT_FLOAT_EQ(loader.view_->last_spec_.width_, 192);
+  const float expected_x = 8 + (192 - 20) / 2.f;
+  EXPECT_FLOAT_EQ(document->GetInlineViewOrigin("view").first, expected_x);
+  EXPECT_FLOAT_EQ(loader.view_->position_.x_, expected_x);
+  MarkdownViewRenderer renderer;
+  renderer.SetDocument(document);
+  EXPECT_FLOAT_EQ(loader.view_->bounds_.GetLeft(), expected_x);
+}
+
 class MarkdownInlineViewTest
     : public ::testing::TestWithParam<InlineViewAlignmentCase> {};
 

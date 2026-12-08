@@ -6,564 +6,660 @@
 
 #include <algorithm>
 #include <memory>
+#include <numeric>
 
 #include "markdown/element/markdown_context.h"
-#include "markdown/element/markdown_run_delegates.h"
+#include "markdown/element/markdown_list_item.h"
 #include "markdown/element/markdown_table.h"
-#include "markdown/layout/markdown_selection.h"
 #include "markdown/parser/embed/markdown_parser_embed.h"
 #include "markdown/utils/markdown_platform.h"
 namespace serval::markdown {
+
+namespace {
+using tttext::LayoutMode;
+constexpr float kUnbounded = std::numeric_limits<float>::max();
+
+template <typename Alignment>
+float AlignmentOffset(float space, Alignment align, Alignment end) {
+  if (align == Alignment::kCenter)
+    return space / 2;
+  return align == end ? space : 0;
+}
+
+float MarkerAlignmentY(const tttext::TextLine& line,
+                       tttext::CharacterVerticalAlignment alignment) {
+  using Alignment = tttext::CharacterVerticalAlignment;
+  switch (alignment) {
+    case Alignment::kTop:
+      return line.GetLineTop();
+    case Alignment::kBottom:
+      return line.GetLineBottom();
+    case Alignment::kMiddle:
+      return (line.GetLineTop() + line.GetLineBottom()) / 2;
+    case Alignment::kTextTop:
+      return line.GetLineTop() + line.GetContentTop();
+    case Alignment::kTextBottom:
+      return line.GetLineTop() + line.GetContentBottom();
+    default:
+      return line.GetLineBaseLine();
+  }
+}
+}  // namespace
+
 MarkdownLayout::MarkdownLayout(MarkdownDocument* document)
     : document_(document),
-      context_(document == nullptr ? nullptr : document->GetContextPtr()) {
-  text_context_.SetHarmonyShaperForceLowAPI(
-      context_ == nullptr || context_->IsHarmonyShaperForceLowAPI());
-}
+      context_(document ? document->GetContextPtr() : nullptr) {}
 std::pair<float, float> MarkdownLayout::Layout(float width, float height,
                                                int text_max_lines) {
   if (document_ == nullptr)
     return {0, 0};
-  current_layout_bottom_ = paddings_.bottom_;
-  max_width_ = width;
-  max_height_ = height - paddings_.top_ - paddings_.bottom_;
+  BlockFlow flow{paddings_.top_};
+  last_leaf_ = nullptr;
+  max_lines_ = text_max_lines;
   page_ = std::make_shared<MarkdownPage>();
   page_->max_width_ = width;
   page_->max_height_ = height;
-  for (auto& para : document_->para_vec_) {
-    if (page_->FullFilled() ||
-        (text_max_lines > 0 && text_max_lines <= page_->GetLineCount())) {
-      break;
-    }
-    Layout(para,
-           text_max_lines > 0 ? (text_max_lines - page_->GetLineCount()) : -1,
-           &para == &(document_->para_vec_.back()));
-  }
-  page_->layout_height_ += paddings_.bottom_;
-  if (page_->FullFilled() && document_->event_ != nullptr &&
-      !page_->regions_.empty()) {
-    document_->event_->OnTextOverflow(
-        page_->regions_.back()->element_->GetTextOverflow());
-  }
+  const auto content =
+      RectF::MakeLTRB(paddings_.left_, paddings_.top_, width - paddings_.right_,
+                      height - paddings_.bottom_);
+  auto& root = page_->root_;
+  root.content_offset_ = {content.GetLeft(), content.GetTop()};
+  const float right =
+      LayoutChildren(document_->GetRoot(), content, flow, root).GetRight();
+  page_->layout_width_ = std::min(width, right + paddings_.right_);
+  page_->layout_height_ = std::min(height, flow.bottom + paddings_.bottom_);
+  root.rect_ = RectF::MakeWH(page_->layout_width_, page_->layout_height_);
+  page_->IndexRegion(root, {});
+  if (page_->FullFilled() && document_->event_ && last_leaf_)
+    document_->event_->OnTextOverflow(last_leaf_->element_->GetTextOverflow());
   page_->SetElements(document_->para_vec_);
-  auto& attachments = document_->border_attachments_;
-  page_->SetBorderAttachments(std::move(attachments));
-  if (document_->loader_ != nullptr &&
-      !document_->GetStyle()
-           .typewriter_cursor_.typewriter_cursor_.custom_cursor_.empty()) {
-    auto custom_typewriter_cursor = document_->loader_->LoadInlineView(
-        document_->style_.typewriter_cursor_.typewriter_cursor_.custom_cursor_
-            .c_str(),
-        width, height);
-    if (custom_typewriter_cursor != nullptr) {
-      page_->SetCustomTypewriterCursor(std::move(custom_typewriter_cursor));
-    }
+  page_->SetBorderAttachments(std::move(document_->border_attachments_));
+  const auto& cursor =
+      document_->GetStyle()
+          .typewriter_cursor_.typewriter_cursor_.custom_cursor_;
+  if (document_->loader_ && !cursor.empty()) {
+    page_->SetCustomTypewriterCursor(
+        document_->loader_->LoadInlineView(cursor.c_str(), width, height));
   }
-
-  for (auto quote_range : document_->quote_range_) {
-    if (quote_range.start_ < 0 ||
-        quote_range.start_ >= static_cast<int>(page_->regions_.size()))
-      continue;
-    auto& start_para = page_->regions_[quote_range.start_];
-    float top = 0;
-    if (start_para->border_ == nullptr) {
-      top = start_para->rect_.GetTop();
-    } else {
-      top = start_para->border_->rect_.GetTop();
-    }
-    if (quote_range.end_ < 1 ||
-        quote_range.end_ > static_cast<int>(page_->regions_.size()))
-      continue;
-    auto& end_para = page_->regions_[quote_range.end_ - 1];
-    float bottom = 0;
-    if (end_para->border_ == nullptr) {
-      bottom = end_para->rect_.GetBottom();
-    } else {
-      bottom = end_para->border_->rect_.GetBottom();
-    }
-    auto border_left = document_->style_.quote_.block_.margin_left_ +
-                       document_->style_.quote_.border_.border_width_ / 2;
-    auto border_right = max_width_ -
-                        document_->style_.quote_.block_.margin_right_ -
-                        document_->style_.quote_.border_.border_width_ / 2;
-    auto border = std::make_unique<MarkdownQuoteBorder>();
-    border->rect_ =
-        RectF(border_left, top, border_right - border_left, bottom - top);
-    border->line_style_ = document_->style_.quote_border_line_;
-    page_->quote_borders_.emplace_back(std::move(border));
-  }
-  if (!document_->inherited_scroll_state_.empty()) {
-    page_->ApplyScrollState(document_->inherited_scroll_state_);
-    document_->inherited_scroll_state_.clear();
-  }
+  page_->ApplyScrollState(document_->inherited_scroll_state_);
+  document_->inherited_scroll_state_.clear();
   document_->SetPage(page_);
-  return std::make_pair(page_->GetLayoutWidth(), page_->GetLayoutHeight());
+  return {page_->GetLayoutWidth(), page_->GetLayoutHeight()};
 }
 
-void MarkdownLayout::Layout(
-    const std::shared_ptr<MarkdownElement>& paragraph_ptr, int max_lines,
-    bool last) {
-  auto& paragraph = *paragraph_ptr;
-  MarkdownBorder border = paragraph.GetBorderType();
-  if (paragraph.GetBorderStyle().border_type_ == MarkdownBorderType::kNone) {
-    border = MarkdownBorder::kNone;
+struct MarkdownLayout::BlockBox {
+  BlockBox(const MarkdownElement& element, const RectF& parent, float top) {
+    const auto& style = element.GetBlockStyle();
+    const auto& border_style = element.GetBorderStyle();
+    border = border_style.border_type_ == MarkdownBorderType::kNone
+                 ? MarkdownBorder::kNone
+                 : element.GetBorderType();
+    const float stroke = border_style.border_width_;
+    const float side = border == MarkdownBorder::kRect ? stroke : 0;
+    insets = {
+        style.padding_left_ + (border == MarkdownBorder::kLeft ? stroke : side),
+        style.padding_top_ + (border == MarkdownBorder::kTop ? stroke : side),
+        style.padding_right_ + side, style.padding_bottom_ + side};
+
+    const float left = parent.GetLeft() + style.margin_left_;
+    float width = std::max(0.f, parent.GetRight() - style.margin_right_ - left -
+                                    insets.left_ - insets.right_);
+    if (style.max_width_ > 0)
+      width = std::min(width, style.max_width_);
+    if (element.IsBlock())
+      width = std::max(width, style.min_width_);
+    const float right = left + insets.left_ + width;
+    bounds =
+        RectF::MakeLTRB(left, top, right + insets.right_, parent.GetBottom());
+    content = RectF::MakeLTRB(left + insets.left_, top + insets.top_, right,
+                              parent.GetBottom() - insets.bottom_);
   }
-  float region_left = paddings_.left_ + paragraph.GetBlockStyle().margin_left_ +
-                      paragraph.GetBlockStyle().padding_left_;
-  float region_width = max_width_ - paragraph.GetBlockStyle().margin_left_ -
-                       paragraph.GetBlockStyle().margin_right_ -
-                       paragraph.GetBlockStyle().padding_left_ -
-                       paragraph.GetBlockStyle().padding_right_ -
-                       paddings_.left_ - paddings_.right_;
-  float region_top =
-      current_layout_bottom_ +
-      std::max(current_margin_bottom_, paragraph.GetBlockStyle().margin_top_) +
-      paragraph.GetBlockStyle().padding_top_;
-  float region_max_height =
-      max_height_ - region_top - paragraph.GetBlockStyle().padding_bottom_;
-  float border_width = paragraph.GetBorderStyle().border_width_;
-  float border_right_width = 0, border_bottom_width = 0, border_top_width = 0;
-  if (border == MarkdownBorder::kLeft) {
-    region_width -= border_width;
-    region_left += border_width;
-  } else if (border == MarkdownBorder::kRect) {
-    region_width -= border_width * 2;
-    region_left += border_width;
-    region_top += border_width;
-    region_max_height -= border_width * 2;
-    border_right_width = border_width;
-    border_bottom_width = border_width;
-    border_top_width = border_width;
-  } else if (border == MarkdownBorder::kTop) {
-    region_top += border_width;
-    region_max_height -= border_width;
-    border_top_width = border_width;
+  MarkdownBorder border;
+  Paddings insets;
+  RectF bounds;
+  RectF content;
+};
+
+struct MarkdownLayout::ListItemLayout {
+  using Direction = tttext::WriteDirection;
+  ListItemLayout(const MarkdownListItem& item, const ListItemLayout* parent,
+                 float top)
+      : top(top) {
+    const auto* first = item.GetFirstBodyParagraph();
+    marker_body = item.HasVisibleMarker() ? first : nullptr;
+    direction_source = first ? first->GetParagraph() : nullptr;
+    // The DOM parser represents an empty ordinary item with a selectable space.
+    if (direction_source &&
+        direction_source->GetParagraphStyle().GetWriteDirection() ==
+            Direction::kAuto &&
+        direction_source->GetCharCount() == 1 &&
+        direction_source->GetContentString(0, 1) == " ")
+      direction_source = nullptr;
+    const auto direction = item.GetDirection();
+    fallback_rtl = direction == Direction::kRTL ||
+                   (direction == Direction::kAuto && parent && parent->IsRtl());
   }
-  if (paragraph.GetBlockStyle().max_width_ > 0) {
-    region_width = std::min(region_width, paragraph.GetBlockStyle().max_width_);
+  bool IsRtl() const {
+    if (!direction_source)
+      return fallback_rtl;
+    return direction_source->GetResolvedWriteDirection() == Direction::kRTL;
   }
-  auto page_region =
-      LayoutElement(paragraph, max_lines, region_width, region_max_height,
-                    region_left, region_top, last);
-  if (page_region == nullptr) {
-    if (page_->full_filled_ && !page_->regions_.empty()) {
-      auto& region = page_->regions_.back();
-      if (region->element_->GetTextOverflow() ==
-          MarkdownTextOverflow::kEllipsis) {
-        ForceAppendEllipsis(region.get());
-        page_->layout_width_ = std::min(
-            max_width_, std::max(page_->layout_width_,
-                                 (region->border_ == nullptr
-                                      ? region->rect_.GetRight()
-                                      : region->border_->rect_.GetRight()) +
-                                     paragraph.GetBlockStyle().margin_right_));
-      }
+  const MarkdownParagraphElement* marker_body;
+  const tttext::TextLine* marker_line{};
+  tttext::Paragraph* direction_source;
+  bool fallback_rtl;
+  float top;
+  float gutter{};
+  float marker_offset_y{};
+  MarkdownPageParagraphRegion* body_region{};
+
+  float MarkerTop(const tttext::TextLine& first_line) const {
+    const auto& style = marker_line->GetParagraph()->GetParagraphStyle();
+    const auto alignment = style.GetDefaultStyle().GetVerticalAlignment();
+    return MarkerAlignmentY(first_line, alignment) -
+           MarkerAlignmentY(*marker_line, alignment);
+  }
+
+  RectF ChildSpace(const MarkdownElement& child, RectF content,
+                   const MarkdownStyle& style) const {
+    if (!child.IsBlock())
+      return content;
+    // Nested list indents are measured from the parent's marker.
+    float indent = 0;
+    if (child.GetMarkdownSourceType() == MarkdownSyntaxType::kOrderedList)
+      indent = style.ordered_list_.indent_.indent_;
+    if (child.GetMarkdownSourceType() == MarkdownSyntaxType::kUnorderedList)
+      indent = style.unordered_list_.indent_.indent_;
+    return Indent(content,
+                  std::clamp(indent - gutter, 0.f, content.GetWidth()));
+  }
+  RectF Indent(RectF content, float amount) const {
+    content.SetWidth(std::max(0.f, content.GetWidth() - amount));
+    if (!IsRtl())
+      content.Offset(amount, 0);
+    return content;
+  }
+};
+
+struct MarkdownLayout::ChildLayout {
+  RectF bounds;
+  std::unique_ptr<MarkdownPageRegion> region;
+};
+
+RectF MarkdownLayout::LayoutChildren(const MarkdownBlockElement& block,
+                                     const RectF& content, BlockFlow& flow,
+                                     MarkdownPageBlockRegion& output,
+                                     const ListItemLayout* list) {
+  float top = content.GetTop();
+  float right = content.GetLeft();
+  for (size_t i = 0; i < block.GetChildren().size(); ++i) {
+    const auto& child = block.GetChildren()[i];
+    if (page_->FullFilled())
+      break;
+    if (max_lines_ > 0 && page_->GetLineCount() >= max_lines_) {
+      page_->full_filled_ = true;
+      ForceAppendEllipsis(last_leaf_);
+      right = std::max(right, LastLeafRight());
+      break;
     }
+    BlockFlow child_flow{flow.bottom + flow.paragraph_space, flow.margin};
+    const auto space =
+        list ? list->ChildSpace(*child, content, document_->GetStyle())
+             : content;
+    auto [bounds, region] = LayoutChild(child, space, child_flow);
+    if (page_->FullFilled() && !child_flow.has_region) {
+      if (last_leaf_)
+        right = std::max(right, LastLeafRight());
+      break;
+    }
+    if (region) {
+      region->SetOffsetFrom(content);
+      output.children_.push_back(std::move(region));
+    }
+    child_flow.has_region = child_flow.has_region || flow.has_region;
+    flow = child_flow;
+    if (i == 0)
+      top = bounds.GetTop();
+    right = std::max(right,
+                     bounds.GetRight() + child->GetBlockStyle().margin_right_);
+  }
+  return RectF::MakeLTRB(content.GetLeft(), top, right, flow.bottom);
+}
+
+RectF MarkdownLayout::LayoutListItem(const MarkdownListItem& item,
+                                     const RectF& content, BlockFlow& flow,
+                                     MarkdownPageBlockRegion& output) {
+  const auto& marker = item.GetMarker();
+  const auto& margins = marker->GetBlockStyle();
+  ListItemLayout list(item, list_item_, content.GetTop());
+  std::unique_ptr<tttext::LayoutRegion> paired;
+  if (item.HasVisibleMarker() && !list.marker_body) {
+    auto placed =
+        LayoutChild(marker, content, flow, /*standalone_marker=*/true);
+    if (!placed.region)
+      return LayoutChildren(item, content, flow, output);
+    output.marker_.reset(
+        static_cast<MarkdownPageParagraphRegion*>(placed.region.release()));
+    output.standalone_marker_ = true;
+    list.marker_line = output.marker_->region_->GetLine(0);
+    if (list.IsRtl())
+      output.marker_->rect_.SetLeft(content.GetRight() - margins.margin_left_ -
+                                    output.marker_->rect_.GetWidth());
   } else {
-    auto region_right = page_region->rect_.GetRight();
-    auto region_bottom = page_region->rect_.GetBottom();
-
-    float view_left = paragraph.GetBlockStyle().margin_left_;
-    float view_right = max_width_ - paragraph.GetBlockStyle().margin_right_;
-    float view_top = current_layout_bottom_;
-
-    if (border != MarkdownBorder::kNone) {
-      float border_left = paragraph.GetBlockStyle().margin_left_;
-      float border_right = view_right;
-      if (paragraph_ptr->ScrollX()) {
-        float content_right = region_right +
-                              paragraph.GetBlockStyle().padding_right_ +
-                              border_right_width;
-        border_right = std::max(content_right, view_right);
-      }
-      float border_top = region_top - paragraph.GetBlockStyle().padding_top_ -
-                         border_top_width;
-      float border_bottom = region_bottom +
-                            paragraph.GetBlockStyle().padding_bottom_ +
-                            border_bottom_width;
-      page_region->border_ = std::make_unique<MarkdownPageRegionBorder>();
-      page_region->border_->rect_ =
-          RectF::MakeLTRB(border_left, border_top, border_right, border_bottom);
-      page_region->border_->border_style_ = paragraph.GetBorderStyle();
-      page_region->border_->border_ = border;
-      region_right = border_right;
-    }
-
-    current_layout_bottom_ = region_bottom;
-    if (!page_->full_filled_ ||
-        paragraph.GetTextOverflow() != MarkdownTextOverflow::kClip) {
-      current_layout_bottom_ +=
-          paragraph.GetBlockStyle().padding_bottom_ + border_bottom_width;
-    }
-    current_margin_bottom_ = paragraph.GetBlockStyle().margin_bottom_;
-    page_->layout_height_ = std::min(
-        max_height_, std::max(page_->layout_height_, current_layout_bottom_));
-    if (paragraph_ptr->ScrollX() && region_right > view_right) {
-      page_region->scroll_x_ = true;
-      page_region->scroll_x_offset_ = 0;
-      page_region->scroll_x_view_rect_ = RectF::MakeLTRB(
-          view_left, view_top, view_right, current_layout_bottom_);
-      page_->layout_width_ = max_width_;
-    } else {
-      page_->layout_width_ = std::min(
-          max_width_,
-          std::max(page_->layout_width_,
-                   region_right + paragraph.GetBlockStyle().margin_right_) +
-              paddings_.right_);
-    }
-    current_layout_bottom_ += paragraph.GetSpaceAfter();
-    page_region->element_ = paragraph_ptr;
-    page_->regions_.emplace_back(std::move(page_region));
+    marker->MeasureDelegates({});
+    paired = LayoutParagraph(context_, marker->GetParagraph(),
+                             MeasureSpec::LAYOUT_MAX_SIZE, LayoutMode::kAtMost,
+                             MeasureSpec::LAYOUT_MAX_SIZE, -1,
+                             MarkdownTextOverflow::kClip, nullptr, true);
+    if (!paired)
+      return LayoutChildren(item, content, flow, output);
+    list.marker_line = paired->GetLine(0);
   }
+  const float width = list.marker_line->GetLineWidth();
+  list.gutter = width + margins.margin_left_ + margins.margin_right_;
+  auto* parent = std::exchange(list_item_, &list);
+  const auto body = list.Indent(content, list.gutter);
+  auto children = LayoutChildren(item, body, flow, output, &list);
+  list_item_ = parent;
+
+  // The body width is independent of direction. Resolve its origin once shaping finishes.
+  const bool rtl = list.IsRtl();
+  const auto resolved_body = list.Indent(content, list.gutter);
+  output.content_offset_.x_ = resolved_body.GetLeft() - content.GetLeft();
+  const float dx = resolved_body.GetLeft() - body.GetLeft();
+  children.Offset(dx, 0);
+  if (flow.has_region)
+    last_leaf_shift_x_ += dx;
+  if (output.standalone_marker_ && !output.marker_->rect_.IsEmpty()) {
+    children.SetTop(output.marker_->rect_.GetTop());
+    children.SetRight(
+        std::max(children.GetRight(), output.marker_->rect_.GetRight()));
+  }
+  if (list.body_region) {
+    const float y = list.body_region->rect_.GetTop() + list.marker_offset_y;
+    const float x = rtl ? content.GetRight() - margins.margin_left_ - width
+                        : content.GetLeft() + margins.margin_left_;
+    output.marker_ = std::make_unique<MarkdownPageParagraphRegion>();
+    list.body_region->list_marker_ = output.marker_.get();
+    auto& region = *output.marker_;
+    region.element_ = marker;
+    region.region_ = std::move(paired);
+    region.rect_ = {x, y, width, list.marker_line->GetLineHeight()};
+    flow.bottom = std::max(flow.bottom, region.rect_.GetBottom());
+    children.SetBottom(flow.bottom);
+    if (rtl)
+      children.SetRight(content.GetRight());
+  }
+  if (output.marker_)
+    output.marker_->SetOffsetFrom(resolved_body);
+  return children;
+}
+
+RectF MarkdownLayout::LayoutBlock(const MarkdownBlockElement& block,
+                                  const BlockBox& box, BlockFlow& flow,
+                                  MarkdownPageBlockRegion& output) {
+  if (box.insets.top_ != 0) {
+    flow.bottom = box.content.GetTop();
+    flow.margin = {};
+  }
+  const auto children =
+      block.GetType() == MarkdownElementType::kListItem
+          ? LayoutListItem(static_cast<const MarkdownListItem&>(block),
+                           box.content, flow, output)
+          : LayoutChildren(block, box.content, flow, output);
+  const float top =
+      box.insets.top_ == 0 ? children.GetTop() : box.bounds.GetTop();
+  const auto& style = block.GetBlockStyle();
+  if (box.insets.bottom_ != 0 || style.min_height_ > 0) {
+    flow.bottom = std::max(flow.bottom + flow.margin.Value(),
+                           top + box.insets.top_ + style.min_height_) +
+                  box.insets.bottom_;
+    flow.margin = {};
+  }
+  flow.margin.Add(style.margin_bottom_);
+  auto bounds = box.bounds;
+  bounds.SetTop(top);
+  bounds.SetBottom(
+      std::max(top, std::min(flow.bottom, box.bounds.GetBottom())));
+  output.content_offset_ += PointF{box.content.GetLeft() - bounds.GetLeft(),
+                                   box.content.GetTop() - bounds.GetTop()};
+  if (box.border != MarkdownBorder::kNone) {
+    output.SetBorder(box.border, bounds);
+    if (block.GetMarkdownSourceType() == MarkdownSyntaxType::kQuote)
+      output.border_->quote_line_ =
+          document_->GetStyle().quote_border_line_.line_;
+  } else {
+    bounds.SetRight(std::max(children.GetRight(),
+                             box.content.GetLeft() + style.min_width_) +
+                    box.insets.right_);
+  }
+  return bounds;
+}
+
+MarkdownLayout::ChildLayout MarkdownLayout::LayoutChild(
+    const std::shared_ptr<MarkdownElement>& element, const RectF& parent,
+    BlockFlow& flow, bool standalone_marker) {
+  const auto& style = element->GetBlockStyle();
+  flow.margin.Add(style.margin_top_);
+  const BlockBox box(*element, parent, flow.bottom + flow.margin.Value());
+  if (element->IsBlock()) {
+    auto region = std::make_unique<MarkdownPageBlockRegion>();
+    region->element_ = element;
+    region->rect_ = LayoutBlock(
+        static_cast<const MarkdownBlockElement&>(*element), box, flow, *region);
+    return {region->rect_, std::move(region)};
+  }
+
+  auto region = LayoutElement(*element, box.content, standalone_marker);
+  if (!region) {
+    if (page_->FullFilled() && last_leaf_)
+      ForceAppendEllipsis(last_leaf_);
+    return {};
+  }
+
+  float right = region->rect_.GetRight() + box.insets.right_;
+  auto bounds = box.bounds;
+  bounds.SetBottom(region->rect_.GetBottom() + box.insets.bottom_);
+  flow.bottom = page_->FullFilled() && element->GetTextOverflow() ==
+                                           MarkdownTextOverflow::kClip
+                    ? region->rect_.GetBottom()
+                    : bounds.GetBottom();
+  region->element_ = element;
+  if (box.border != MarkdownBorder::kNone) {
+    region->SetBorder(box.border, bounds);
+    if (element->ScrollX())
+      region->border_->rect_.SetRight(std::max(bounds.GetRight(), right));
+  }
+  if (element->ScrollX() && right > bounds.GetRight()) {
+    region->scroll_x_ = true;
+    region->scroll_x_view_rect_ = bounds;
+  } else if (!region->border_) {
+    bounds.SetRight(right);
+  }
+  flow.margin = {};
+  flow.margin.Add(style.margin_bottom_);
+  flow.paragraph_space = element->GetSpaceAfter();
+  flow.has_region = true;
+  region->in_list_item_ = standalone_marker || list_item_;
+  last_leaf_ = region.get();
+  last_leaf_shift_x_ = 0;
+  return {bounds, std::move(region)};
 }
 
 std::unique_ptr<MarkdownPageRegion> MarkdownLayout::LayoutElement(
-    MarkdownElement& paragraph, int max_lines, float region_width,
-    float region_max_height, float region_left, float region_top, bool last) {
-  if (region_max_height <= 0 || max_lines == 0) {
+    MarkdownElement& element, RectF content, bool standalone_marker) {
+  const int max_lines =
+      max_lines_ > 0 ? max_lines_ - page_->GetLineCount() : -1;
+  const auto no_space = [this] {
     page_->full_filled_ = true;
     return nullptr;
+  };
+  const float height = content.GetHeight();
+  if (height <= 0 || max_lines == 0)
+    return no_space();
+  // Scrolling text has intrinsic width, while delegates use the available width.
+  float width =
+      standalone_marker ? MeasureSpec::LAYOUT_MAX_SIZE : content.GetWidth();
+  if (element.ScrollX()) {
+    const float max_width = element.GetBlockStyle().max_width_;
+    width = max_width > 0 ? max_width : kUnbounded;
   }
-  // A horizontally scrolling region measures its text at its intrinsic width.
-  // Use the available content width to size delegates before this first pass.
-  const float delegate_width = std::max(0.f, region_width);
-  if (paragraph.ScrollX()) {
-    region_width = paragraph.GetBlockStyle().max_width_ > 0
-                       ? paragraph.GetBlockStyle().max_width_
-                       : std::numeric_limits<float>::max();
+  if (element.GetType() == MarkdownElementType::kTable)
+    return LayoutTable(static_cast<const MarkdownTableElement&>(element),
+                       content, width, max_lines);
+  if (element.GetType() == MarkdownElementType::kNone) {
+    auto region = std::make_unique<MarkdownPageRegion>();
+    region->rect_ = RectF(content.GetLeft(), content.GetTop(), width, 0);
+    return region;
   }
-  float region_bottom = 0;
-  float region_right = 0;
-  std::unique_ptr<MarkdownPageRegion> page_region = nullptr;
-  if (paragraph.GetType() == MarkdownElementType::kParagraph) {
-    auto* para_element = static_cast<MarkdownParagraphElement*>(&paragraph);
-    document_->MeasureParagraphDelegates(*para_element, delegate_width,
-                                         page_->GetMaxHeight());
-    const auto horizontal_align =
-        para_element->GetParagraph()->GetParagraphStyle().GetHorizontalAlign();
-    auto width_mode =
-        (horizontal_align == tttext::ParagraphHorizontalAlignment::kLeft ||
-         horizontal_align == tttext::ParagraphHorizontalAlignment::kStart)
-            ? tttext::LayoutMode::kAtMost
-            : tttext::LayoutMode::kDefinite;
-    auto region = LayoutParagraph(context_, para_element->GetParagraph(),
-                                  region_width, width_mode, region_max_height,
-                                  max_lines, paragraph.GetTextOverflow(),
-                                  &page_->full_filled_, last);
-    if (region != nullptr) {
-      if (para_element->GetLastLineAlign() != MarkdownTextAlign::kUndefined) {
-        const auto align = MarkdownParserEmbed::ConvertTextAlign(
-            para_element->GetLastLineAlign());
-        for (uint32_t i = 0; i < region->GetLineCount(); i++) {
-          auto* line = region->GetLine(i);
-          if (line->IsLastLineOfParagraph()) {
-            line->ModifyHorizontalAlignment(align);
-          }
-        }
-      }
-      region_bottom =
-          region_top + MarkdownPlatform::GetMdLayoutRegionHeight(region.get());
-      region_right =
-          region_left + MarkdownPlatform::GetMdLayoutRegionWidth(region.get());
-      page_->line_count_ += region->GetLineCount();
-      if (max_lines > 0 &&
-          (static_cast<int32_t>(region->GetLineCount()) > max_lines)) {
-        page_->full_filled_ = true;
-        if (paragraph.GetTextOverflow() == MarkdownTextOverflow::kClip) {
-          region_bottom =
-              region_top + region->GetLine(max_lines - 1)->GetLineBottom();
-        }
-      }
-      auto para_region = std::make_unique<MarkdownPageParagraphRegion>();
-      para_region->region_ = std::move(region);
-      page_region = std::move(para_region);
-    }
-  } else if (paragraph.GetType() == MarkdownElementType::kTable) {
-    auto table_element =
-        reinterpret_cast<const MarkdownTableElement*>(&paragraph);
-    auto table = LayoutTable(
-        context_, table_element->GetTable(), region_width, region_max_height,
-        table_element->GetBlockStyle().min_width_, delegate_width, max_lines,
-        paragraph.GetTextOverflow(), &page_->full_filled_);
-    region_bottom = region_top + table->total_height_;
-    region_right = region_left + table->total_width_;
-    page_->line_count_ += table->GetRowCount();
-    if (max_lines > 0 && table->GetRowCount() > max_lines) {
-      page_->full_filled_ = true;
-      region_bottom =
-          region_top + table->GetCell(max_lines - 1, 0).cell_rect_.GetBottom();
-    }
-    auto table_region = std::make_unique<MarkdownPageTableRegion>();
-    table_region->table_ = std::move(table);
-    page_region = std::move(table_region);
-  } else if (paragraph.GetType() == MarkdownElementType::kNone ||
-             paragraph.GetType() == MarkdownElementType::kBlock) {
-    page_region = std::make_unique<MarkdownPageRegion>();
-    region_right = region_left + region_width;
-    region_bottom = region_top;
+
+  auto& body = static_cast<MarkdownParagraphElement&>(element);
+  auto* paragraph = body.GetParagraph();
+  const auto overflow = body.GetTextOverflow();
+  const bool align_marker = list_item_ && list_item_->marker_body == &body;
+  const auto marker_fits = [&](float top) {
+    return overflow != MarkdownTextOverflow::kEllipsis ||
+           top + list_item_->marker_line->GetLineHeight() <=
+               content.GetBottom();
+  };
+  if (align_marker && !marker_fits(list_item_->top))
+    return no_space();
+  document_->MeasureParagraphDelegates(body, std::max(0.f, content.GetWidth()),
+                                       page_->GetMaxHeight());
+  const auto alignment = paragraph->GetParagraphStyle().GetHorizontalAlign();
+  using Align = tttext::ParagraphHorizontalAlignment;
+  const auto mode = alignment == Align::kLeft || alignment == Align::kStart
+                        ? LayoutMode::kAtMost
+                        : LayoutMode::kDefinite;
+  const auto layout_body = [&](float available_height) {
+    auto text = LayoutParagraph(
+        context_, paragraph, width, mode, available_height, max_lines, overflow,
+        &page_->full_filled_, &body == document_->GetParagraphs().back().get());
+    if (align_marker && text)
+      list_item_->marker_offset_y = list_item_->MarkerTop(*text->GetLine(0));
+    return text;
+  };
+  auto text = layout_body(height);
+  if (text && align_marker) {
+    const float marker_top = content.GetTop() + list_item_->marker_offset_y;
+    const float inset = std::max(0.f, list_item_->top - marker_top);
+    const float available_height = height - inset;
+    if (available_height <= 0 || !marker_fits(marker_top + inset))
+      return no_space();
+    content.Offset(0, inset);
+    if (inset > 0 && text->GetLayoutedHeight() > available_height)
+      text = layout_body(available_height);
   }
-  if (page_region == nullptr) {
+  if (!text)
     return nullptr;
+  if (standalone_marker) {
+    // Use the measured width for subsequent last-line truncation.
+    auto* line = text->GetLine(0);
+    if (line->GetLineWidth() <= 0)
+      return no_space();
+    line->UpdateXMax(line->GetLineWidth());
   }
-  page_region->rect_ =
-      RectF::MakeLTRB(region_left, region_top, region_right, region_bottom);
-  return page_region;
+  const auto line_count = static_cast<int>(text->GetLineCount());
+  if (body.GetLastLineAlign() != MarkdownTextAlign::kUndefined) {
+    const auto align =
+        MarkdownParserEmbed::ConvertTextAlign(body.GetLastLineAlign());
+    for (int i = 0; i < line_count; ++i) {
+      auto* line = text->GetLine(i);
+      if (line->IsLastLineOfParagraph())
+        line->ModifyHorizontalAlignment(align);
+    }
+  }
+  content.SetWidth(MarkdownPlatform::GetMdLayoutRegionWidth(text.get()));
+  content.SetHeight(text->GetLayoutedHeight());
+  page_->line_count_ += line_count;
+  auto region = std::make_unique<MarkdownPageParagraphRegion>();
+  if (align_marker)
+    list_item_->body_region = region.get();
+  region->rect_ = content;
+  region->region_ = std::move(text);
+  return region;
 }
 
-std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
-    MarkdownContext* context, serval::markdown::MarkdownTable* table,
-    float width, float height, float min_width, float delegate_width,
-    int max_lines, MarkdownTextOverflow overflow, bool* full_filled) {
-  if (table->Empty()) {
+std::unique_ptr<MarkdownPageRegion> MarkdownLayout::LayoutTable(
+    const MarkdownTableElement& element, const RectF& content, float width,
+    int max_lines) {
+  const auto& table = *element.GetTable();
+  if (table.Empty())
     return nullptr;
+  const int rows = table.GetRowCount(), columns = table.GetColumnCount();
+  auto region = std::make_unique<MarkdownPageTableRegion>();
+  region->table_ = std::make_unique<MarkdownTableRegion>(rows, columns);
+  auto& result = *region->table_;
+  const auto& style = table.cell_block_style_;
+  const float horizontal_padding = style.padding_left_ + style.padding_right_;
+  const float vertical_padding = style.padding_top_ + style.padding_bottom_;
+  const float cell_max = style.max_width_ > 0 ? style.max_width_ : kUnbounded;
+  const auto layout_cell = [&](const MarkdownTableCell& cell, float text_width,
+                               LayoutMode mode, float measure_width) {
+    if (cell.element_)
+      document_->MeasureParagraphDelegates(*cell.element_, measure_width,
+                                           page_->GetMaxHeight());
+    return LayoutParagraph(context_, cell.GetParagraph(), text_width, mode,
+                           kUnbounded, -1, element.GetTextOverflow());
+  };
+
+  std::vector<float> widths(columns);
+  const float measure_width = std::clamp(content.GetWidth(), 0.f, cell_max);
+  for (int row = 0; row < rows; ++row) {
+    for (int col = 0; col < columns; ++col) {
+      auto text = layout_cell(table.GetCell(row, col), width,
+                              LayoutMode::kAtMost, measure_width);
+      if (text)
+        widths[col] = std::max(widths[col], text->GetLayoutedWidth());
+    }
   }
-  int rows = table->GetRowCount(), columns = table->GetColumnCount();
-  auto table_region = std::make_unique<MarkdownTableRegion>(rows, columns);
-  float cell_max_width = table->cell_block_style_.max_width_;
-  if (cell_max_width <= 0) {
-    cell_max_width = std::numeric_limits<float>::max();
-  }
-  const float cell_width = std::min(delegate_width, cell_max_width);
-  // pre-layout
-  for (int row = 0; row < rows; row++) {
-    for (int column = 0; column < columns; column++) {
-      auto& cell = table->GetCell(row, column);
-      if (cell.element_) {
-        document_->MeasureParagraphDelegates(*cell.element_, cell_width,
-                                             page_->GetMaxHeight());
+  const float available = width - columns * horizontal_padding;
+  float limit = cell_max;
+  if (columns == 1) {
+    limit = std::min(limit, available);
+  } else if (available < kUnbounded &&
+             std::accumulate(widths.begin(), widths.end(), 0.0) > available) {
+    // Short columns keep their width. Wider columns share the remaining space.
+    auto sorted = widths;
+    std::sort(sorted.begin(), sorted.end());
+    float remaining = available;
+    for (int col = 0; col < columns; ++col) {
+      const float share = remaining / (columns - col);
+      if (sorted[col] > share) {
+        limit = std::min(limit, share);
+        break;
       }
-      table_region->SetCell(
-          row, column,
-          MarkdownTableRegionCell{
-              LayoutParagraph(context, cell.GetParagraph(), width,
-                              tttext::LayoutMode::kAtMost,
-                              std::numeric_limits<float>::max(), -1, overflow,
-                              nullptr, false),
-              {},
-              {}});
+      remaining -= sorted[col];
     }
   }
-
-  // pre-calc column max width
-  std::vector<float> column_max_width(table->GetColumnCount());
-  for (int column = 0; column < columns; column++) {
-    float max_width = 0;
-    for (int row = 0; row < rows; row++) {
-      auto& cell = table_region->GetCell(row, column);
-      max_width = std::max(max_width, cell.GetRegionWidth());
-    }
-    column_max_width[column] = max_width;
-  }
-  auto column_max_width_copy = column_max_width;
-  std::sort(column_max_width.begin(), column_max_width.end());
-
-  // calc max region width
-  uint32_t large_column_start_index = 0;
-  auto& cell_block = table->cell_block_style_;
-  float row_empty_space =
-      (cell_block.padding_left_ + cell_block.padding_right_) * columns;
-  float rest_width = width - row_empty_space;
-  for (; large_column_start_index < column_max_width.size();
-       large_column_start_index++) {
-    if (column_max_width[large_column_start_index] >
-        (rest_width / (column_max_width.size() - large_column_start_index))) {
-      break;
-    } else {
-      rest_width -= column_max_width[large_column_start_index];
-    }
-  }
-  float max_region_width = std::numeric_limits<float>::max();
-  if (large_column_start_index < column_max_width.size()) {
-    max_region_width =
-        rest_width / (column_max_width.size() - large_column_start_index);
-  }
-  max_region_width = std::min(max_region_width, cell_max_width);
-
-  // cal cell position and align region
   float total_width = 0;
-  column_max_width.swap(column_max_width_copy);
-  for (int column = 0; column < columns; column++) {
-    column_max_width[column] =
-        std::min(max_region_width, column_max_width[column]);
-    total_width += column_max_width[column];
+  for (float& column : widths) {
+    column = std::min(limit, column);
+    total_width += column;
   }
-
-  // apply min width
-  min_width -= row_empty_space;
-  min_width = std::min(min_width, width - row_empty_space);
-  if (min_width > 0 && total_width < min_width) {
-    const float extra = (min_width - total_width) / columns;
-    for (int column = 0; column < columns; column++) {
-      column_max_width[column] += extra;
-    }
+  const float minimum = std::min(element.GetBlockStyle().min_width_, width) -
+                        columns * horizontal_padding;
+  if (minimum > 0 && total_width < minimum) {
+    for (float& column : widths)
+      column += (minimum - total_width) / columns;
   }
-  // re-layout regions which width larger than max region width
-  for (int row = 0; row < rows; row++) {
-    for (int column = 0; column < columns; column++) {
-      float column_width = std::ceil(column_max_width[column]);
-      auto& cell = table_region->GetCell(row, column);
-      auto& content = table->GetCell(row, column);
-      if (content.element_) {
-        document_->MeasureParagraphDelegates(*content.element_, column_width,
-                                             page_->GetMaxHeight());
-      }
-      cell.region_ = LayoutParagraph(
-          context, content.GetParagraph(), column_width,
-          tttext::LayoutMode::kDefinite, std::numeric_limits<float>::max(), -1,
-          overflow, nullptr, false);
-    }
-  }
-
-  float row_y_offset = 0;
-  float column_x_offset = 0;
-  for (int row = 0; row < rows; row++) {
+  const int row_limit = max_lines > 0 ? std::min(rows, max_lines) : rows;
+  int32_t row_end = element.GetCharStart();
+  float top = 0;
+  for (int row = 0; row < rows; ++row) {
     float row_height = 0;
-    for (int column = 0; column < columns; column++) {
-      auto& cell = table_region->GetCell(row, column);
+    for (int col = 0; col < columns; ++col) {
+      const float column_width = std::ceil(widths[col]);
+      auto& cell = result.GetCell(row, col);
+      cell.region_ = layout_cell(table.GetCell(row, col), column_width,
+                                 LayoutMode::kDefinite, column_width);
       row_height = std::max(row_height, cell.GetRegionHeight());
     }
-    column_x_offset = 0;
-    for (int column = 0; column < columns; column++) {
-      float column_width = column_max_width[column];
-      auto& cell = table_region->GetCell(row, column);
-      auto& content = table->GetCell(row, column);
-      cell.cell_rect_ = RectF::MakeLTWH(
-          column_x_offset, row_y_offset,
-          column_width + cell_block.padding_left_ + cell_block.padding_right_,
-          row_height + cell_block.padding_top_ + cell_block.padding_bottom_);
-      float x_offset = 0;
-      if (content.alignment_ == tttext::ParagraphHorizontalAlignment::kCenter) {
-        x_offset = (column_width - cell.GetRegionWidth()) / 2;
-      } else if (content.alignment_ ==
-                 tttext::ParagraphHorizontalAlignment::kRight) {
-        x_offset = (column_width - cell.GetRegionWidth());
+    float left = 0;
+    for (int col = 0; col < columns; ++col) {
+      const float column_width = widths[col];
+      const auto& source = table.GetCell(row, col);
+      row_end += source.char_count_;
+      auto& cell = result.GetCell(row, col);
+      cell.cell_rect_ = RectF(left, top, column_width + horizontal_padding,
+                              row_height + vertical_padding);
+      if (cell.region_) {
+        const float x_offset = AlignmentOffset(
+            column_width - cell.GetRegionWidth(), source.alignment_,
+            tttext::ParagraphHorizontalAlignment::kRight);
+        const float y_offset = AlignmentOffset(
+            row_height - cell.GetRegionHeight(), source.vertical_alignment_,
+            MarkdownVerticalAlign::kBottom);
+        cell.region_offset_ = {style.padding_left_ + x_offset,
+                               style.padding_top_ + y_offset};
       }
-      float y_offset = 0;
-      if (content.vertical_alignment_ == MarkdownVerticalAlign::kCenter) {
-        y_offset = (row_height - cell.GetRegionHeight()) / 2;
-      } else if (content.vertical_alignment_ ==
-                 MarkdownVerticalAlign::kBottom) {
-        y_offset = (row_height - cell.GetRegionHeight());
-      }
-      cell.region_offset_ = cell.region_ == nullptr
-                                ? PointF{}
-                                : PointF{cell_block.padding_left_ + x_offset,
-                                         cell_block.padding_top_ + y_offset};
-      column_x_offset +=
-          column_width + cell_block.padding_left_ + cell_block.padding_right_;
+      left = cell.cell_rect_.GetRight();
     }
-    row_y_offset +=
-        row_height + cell_block.padding_top_ + cell_block.padding_bottom_;
+    if (row < row_limit && top < content.GetHeight())
+      region->visible_row_ends_.push_back(row_end);
+    top += row_height + vertical_padding;
   }
-  table_region->total_width_ =
-      table_region->GetCell(0, columns - 1).cell_rect_.GetRight();
-  table_region->total_height_ =
-      table_region->GetCell(rows - 1, 0).cell_rect_.GetBottom();
-  if (table_region->total_height_ > height && full_filled != nullptr) {
-    *full_filled = true;
-  }
-  return table_region;
+  result.total_width_ = result.GetCell(0, columns - 1).cell_rect_.GetRight();
+  result.total_height_ = top;
+  page_->line_count_ += static_cast<int>(region->visible_row_ends_.size());
+  const bool clipped = row_limit < rows;
+  if (top > content.GetHeight() || clipped)
+    page_->full_filled_ = true;
+  const float visible_height =
+      clipped ? result.GetCell(max_lines - 1, 0).cell_rect_.GetBottom() : top;
+  region->rect_ = {content.GetLeft(), content.GetTop(), result.total_width_,
+                   visible_height};
+  return region;
 }
 
 std::unique_ptr<tttext::LayoutRegion> MarkdownLayout::LayoutParagraph(
     MarkdownContext* context, tttext::Paragraph* paragraph, float width,
-    tttext::LayoutMode width_mode, float height, int max_lines,
+    LayoutMode width_mode, float height, int max_lines,
     MarkdownTextOverflow overflow, bool* full_filled, bool last) {
-  if (context == nullptr || paragraph == nullptr ||
-      paragraph->GetCharCount() == 0) {
+  auto* text_layout = context ? context->GetTextLayout() : nullptr;
+  if (!text_layout || !paragraph || paragraph->GetCharCount() == 0)
     return nullptr;
-  }
-  auto* text_layout = context->GetTextLayout();
-  if (text_layout == nullptr) {
-    return nullptr;
-  }
   text_context_.Reset();
   text_context_.SetHarmonyShaperForceLowAPI(
       context->IsHarmonyShaperForceLowAPI());
   text_context_.SetLastLineCanOverflow(overflow == MarkdownTextOverflow::kClip);
   auto region = std::make_unique<tttext::LayoutRegion>(
-      width, height, width_mode, tttext::LayoutMode::kAtMost);
-  uint32_t current_para_max_lines =
-      static_cast<int>(paragraph->GetParagraphStyle().GetMaxLines());
-  if (max_lines >= 0 &&
-      static_cast<uint32_t>(max_lines) < current_para_max_lines) {
-    paragraph->GetParagraphStyle().SetMaxLines(max_lines);
-  }
-  tttext::LayoutResult result =
+      width, height, width_mode, LayoutMode::kAtMost);
+  auto& style = paragraph->GetParagraphStyle();
+  const auto line_limit = style.GetMaxLines();
+  if (max_lines >= 0 && static_cast<uint32_t>(max_lines) < line_limit)
+    style.SetMaxLines(max_lines);
+  const auto result =
       text_layout->LayoutEx(paragraph, region.get(), text_context_);
-  paragraph->GetParagraphStyle().SetMaxLines(current_para_max_lines);
-  bool para_full_layout = true;
-  if (result == tttext::LayoutResult::kBreakPage &&
-      paragraph->GetCharCount() > 0 && !region->IsEmpty()) {
-    auto last_line = region->GetLine(region->GetLineCount() - 1);
-    if (last_line->GetParagraph() != paragraph ||
-        last_line->GetEndCharPos() < paragraph->GetCharCount()) {
-      para_full_layout = false;
-    }
-  }
-  if (result == tttext::LayoutResult::kBreakPage &&
-      region->GetLineCount() < current_para_max_lines) {
-    if (!para_full_layout || !last) {
-      if (full_filled != nullptr) {
-        *full_filled = true;
-      }
-    }
-    if (!last && region->GetLineCount() > 0 && para_full_layout) {
-      auto* line = region->GetLine(region->GetLineCount() - 1);
+  style.SetMaxLines(line_limit);
+  const auto count = region->GetLineCount();
+  if (count > 0 && result == tttext::LayoutResult::kBreakPage &&
+      count < line_limit) {
+    auto* line = region->GetLine(count - 1);
+    const bool complete = line->GetEndCharPos() >= paragraph->GetCharCount();
+    if (full_filled && (!complete || !last))
+      *full_filled = true;
+    if (complete && !last) {
       line->StripByEllipsis(nullptr);
       region->UpdateLayoutedSize(line, text_context_);
     }
   }
-  if (region->GetLineCount() == 0 ||
-      (MarkdownPlatform::GetMdLayoutRegionHeight(region.get()) > height &&
-       overflow == MarkdownTextOverflow::kEllipsis)) {
-    if (full_filled != nullptr) {
+  if (count == 0 || (overflow == MarkdownTextOverflow::kEllipsis &&
+                     region->GetLayoutedHeight() > height)) {
+    if (full_filled)
       *full_filled = true;
-    }
     return nullptr;
-  } else {
-    return region;
   }
+  return region;
 }
 
 std::pair<float, float> MarkdownLayout::MeasureParagraph(
     MarkdownContext* context, tttext::Paragraph* paragraph_ptr, float width,
     float height, int max_lines) {
   MarkdownLayout layout(nullptr);
-  auto region = layout.LayoutParagraph(
-      context, paragraph_ptr, width, tttext::LayoutMode::kAtMost, height,
-      max_lines, MarkdownTextOverflow::kClip, nullptr, false);
+  auto region =
+      layout.LayoutParagraph(context, paragraph_ptr, width, LayoutMode::kAtMost,
+                             height, max_lines, MarkdownTextOverflow::kClip);
   return {MarkdownPlatform::GetMdLayoutRegionWidth(region.get()),
           MarkdownPlatform::GetMdLayoutRegionHeight(region.get())};
 }
 
 void MarkdownLayout::ForceAppendEllipsis(MarkdownPageRegion* region) {
-  if (region->element_->GetTextOverflow() == MarkdownTextOverflow::kEllipsis) {
-    if (region->element_->GetType() == MarkdownElementType::kParagraph) {
-      auto* para_region =
-          reinterpret_cast<MarkdownPageParagraphRegion*>(region);
-      if (para_region->region_->GetLineCount() != 0) {
-        auto width_before = MarkdownPlatform::GetMdLayoutRegionWidth(
-            para_region->region_.get());
-        auto* last_line = para_region->region_->GetLine(
-            para_region->region_->GetLineCount() - 1);
-        last_line->StripByEllipsis(nullptr);
-        text_context_.Reset();
-        para_region->region_->UpdateLayoutedSize(last_line, text_context_);
-        auto width_delta = MarkdownPlatform::GetMdLayoutRegionWidth(
-                               para_region->region_.get()) -
-                           width_before;
-        if (width_delta > 0) {
-          para_region->rect_.SetRight(para_region->rect_.GetRight() +
-                                      width_delta);
-          if (para_region->border_ != nullptr) {
-            para_region->border_->rect_.SetRight(
-                para_region->border_->rect_.GetRight() + width_delta);
-          }
-        }
-      }
-    }
-  }
+  if (region->element_->GetTextOverflow() != MarkdownTextOverflow::kEllipsis ||
+      region->element_->GetType() != MarkdownElementType::kParagraph)
+    return;
+  auto* text = static_cast<MarkdownPageParagraphRegion*>(region)->region_.get();
+  auto* line = text->GetLine(text->GetLineCount() - 1);
+  const float width = MarkdownPlatform::GetMdLayoutRegionWidth(text);
+  line->StripByEllipsis(nullptr);
+  text_context_.Reset();
+  text->UpdateLayoutedSize(line, text_context_);
+  const float extra = MarkdownPlatform::GetMdLayoutRegionWidth(text) - width;
+  if (extra <= 0)
+    return;
+  region->rect_.SetWidth(region->rect_.GetWidth() + extra);
+  if (auto* border = region->border_.get())
+    border->rect_.SetWidth(border->rect_.GetWidth() + extra);
 }
 
 void MarkdownLayout::SetPaddings(Paddings paddings) {

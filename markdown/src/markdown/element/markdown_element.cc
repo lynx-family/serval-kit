@@ -6,7 +6,30 @@
 
 #include <algorithm>
 
+#include "markdown/element/markdown_list_item.h"
+
 namespace serval::markdown {
+
+namespace {
+const MarkdownElement* FirstListBodyLeaf(const MarkdownBlockElement& block) {
+  for (const auto& child : block.GetChildren()) {
+    if (child->GetType() != MarkdownElementType::kBlock)
+      return child.get();
+    if (auto* leaf =
+            FirstListBodyLeaf(static_cast<const MarkdownBlockElement&>(*child)))
+      return leaf;
+  }
+  return nullptr;
+}
+}  // namespace
+
+const MarkdownParagraphElement* MarkdownListItem::GetFirstBodyParagraph()
+    const {
+  const auto* leaf = FirstListBodyLeaf(*this);
+  return leaf && leaf->GetType() == MarkdownElementType::kParagraph
+             ? static_cast<const MarkdownParagraphElement*>(leaf)
+             : nullptr;
+}
 
 size_t MarkdownElement::AddShapeRunAltText(uint32_t offset_in_element,
                                            std::string_view text) {

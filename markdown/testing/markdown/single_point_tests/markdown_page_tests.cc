@@ -8,7 +8,10 @@ TEST(MarkdownPageTest, ScrollState) {
   MarkdownPage page;
   auto region_ptr = std::make_unique<MarkdownPageParagraphRegion>();
   auto* region = region_ptr.get();
+  region->rect_ = RectF(7, 11, 20, 15);
   page.AddRegion(std::move(region_ptr));
+  EXPECT_EQ(page.GetRegionRect(0), RectF(7, 11, 20, 15));
+  EXPECT_EQ(page.GetRoot().children_.front().get(), page.GetRegion(0));
   region->scroll_x_ = true;
   region->scroll_x_offset_ = 10;
   region->element_ = std::make_shared<MarkdownParagraphElement>();

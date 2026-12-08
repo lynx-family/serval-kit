@@ -189,8 +189,7 @@ void MarkdownViewMeasurer::Align() {
     if (inline_view.view_ == nullptr) {
       continue;
     }
-    auto pos = document_->GetElementOrigin(inline_view.char_index_,
-                                           inline_view.is_block_view_);
+    auto pos = document_->GetInlineViewOrigin(inline_view);
     static_cast<MarkdownDrawable*>(inline_view.view_)->Align(pos.x_, pos.y_);
   }
   for (auto& image : document_->GetImages()) {

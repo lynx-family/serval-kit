@@ -162,6 +162,7 @@ class MarkdownPageTableRegion : public MarkdownPageRegion {
   ~MarkdownPageTableRegion() override = default;
 
  public:
+  std::vector<int32_t> visible_row_ends_;
   std::unique_ptr<MarkdownTableRegion> table_{nullptr};
 };
 }  // namespace serval::markdown

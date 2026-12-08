@@ -165,7 +165,7 @@ typedef void (*OnParagraphStart)(int type, void* ud);
 typedef void (*OnParagraphText)(struct line* line, void* ud);
 typedef void (*OnHeaderNumber)(int hn, void* ud);
 typedef void (*OnParagraphAlign)(int align_type, void* ud);
-typedef void (*OnListCheck)(int checked, void* ud);
+typedef void (*OnListCheck)(int checked, int start, int end, void* ud);
 typedef void (*OnListIndex)(int index, void* ud);
 typedef void (*OnListExtraLevel)(int level, void* ud);
 typedef void (*OnParagraphEnd)(void* ud);

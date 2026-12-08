@@ -67,64 +67,14 @@ class L_EXPORT MarkdownSelection {
         "。", "？", "\n", "\r", "！", "……", ". ", "? ", "! ", "; ", "；",
     };
   }
-  static int FindClosestMarkdownRegionLineIndexOrRowIndex(
-      MarkdownPageRegion* region, float y) {
-    y -= region->rect_.GetTop();
-    if (region->element_->GetType() == MarkdownElementType::kParagraph) {
-      return FindRegionLineIndex(
-          reinterpret_cast<MarkdownPageParagraphRegion*>(region)->region_.get(),
-          y);
-    } else if (region->element_->GetType() == MarkdownElementType::kTable) {
-      return FindTableRowIndex(
-          reinterpret_cast<MarkdownPageTableRegion*>(region)->table_.get(), y);
-    } else {
-      return -1;
-    }
-  }
-  static int FindClosestMarkdownRegionCharIndexOrColumnIndex(
-      MarkdownPageRegion* region, int line_index, float x) {
-    x -= region->rect_.GetLeft() +
-         (region->scroll_x_ ? region->scroll_x_offset_ : 0.f);
-    if (region->element_->GetType() == MarkdownElementType::kParagraph) {
-      return GetCharPosInLineByX(
-          reinterpret_cast<MarkdownPageParagraphRegion*>(region)
-              ->region_->GetLine(line_index),
-          x);
-    } else if (region->element_->GetType() == MarkdownElementType::kTable) {
-      return FindTableColumnIndex(
-          reinterpret_cast<MarkdownPageTableRegion*>(region)->table_.get(), x);
-    }
-    return -1;
-  }
-  static std::pair<int, int> FindCellLineAndCharIndex(
-      MarkdownPageTableRegion* region, int row_index, int column_index,
-      PointF pos) {
-    if (region->table_ == nullptr) {
-      return {-1, -1};
-    }
-    auto& cell = region->table_->GetCell(row_index, column_index);
-    if (cell.region_ == nullptr) {
-      return {0, 0};
-    }
-    pos -= PointF{region->rect_.GetLeft() + cell.cell_rect_.GetLeft(),
-                  region->rect_.GetTop() + cell.cell_rect_.GetTop()} +
-           cell.region_offset_;
-    if (region->scroll_x_) {
-      pos.x_ -= region->scroll_x_offset_;
-    }
-    auto line_index = FindRegionLineIndex(cell.region_.get(), pos.y_);
-    auto char_index =
-        GetCharPosInLineByX(cell.region_->GetLine(line_index), pos.x_);
-    return {line_index, char_index};
-  }
-  static int GetCharPosInLineByX(tttext::TextLine* line, float x) {
+  static int GetCharPosInLineByX(const tttext::TextLine* line, float x) {
     if (line == nullptr || line->GetCharCount() == 0) {
       return 0;
     }
     return std::clamp(static_cast<int>(line->GetCharPosByCoordinateX(x)), 0,
                       static_cast<int>(line->GetCharCount() - 1));
   }
-  static int FindRegionLineIndex(tttext::LayoutRegion* region, float y);
+  static int FindRegionLineIndex(const tttext::LayoutRegion* region, float y);
   static int FindTableRowIndex(MarkdownTableRegion* table, float y);
   static int FindTableColumnIndex(MarkdownTableRegion* table, float x);
 

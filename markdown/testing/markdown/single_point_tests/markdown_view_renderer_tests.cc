@@ -265,6 +265,33 @@ TEST(MarkdownViewRendererTest, ExtraBorderRangeOutsideViewportIsEmpty) {
   EXPECT_LT(after.end_, 0);
 }
 
+TEST(MarkdownViewRendererTest, ShowsOnlyIntersectingNestedQuoteBorders) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownViewMeasurer measurer(context);
+  measurer.SetContent("> > first\n>\n> middle\n>\n> > last");
+  measurer.Measure({.width_ = 240,
+                    .width_mode_ = tttext::LayoutMode::kDefinite,
+                    .height_mode_ = tttext::LayoutMode::kIndefinite});
+  auto document = measurer.GetDocument();
+  auto page = document->GetPage();
+  ASSERT_EQ(page->GetExtraBorderCount(), 3u);
+  const auto outer = page->GetExtraBorder(0)->rect_;
+  const auto first = page->GetExtraBorder(1)->rect_;
+  const auto last = page->GetExtraBorder(2)->rect_;
+
+  MockMarkdownMainView main_view(context);
+  MarkdownViewRenderer renderer;
+  renderer.SetEnableRegionView(true);
+  renderer.SetViewContainerHandle(&main_view);
+  renderer.SetDocument(document);
+  main_view.SetViewRectInScreen(last);
+  renderer.OnNextFrame();
+
+  EXPECT_NE(FindSubviewForRect(&main_view, outer), nullptr);
+  EXPECT_EQ(FindSubviewForRect(&main_view, first), nullptr);
+  EXPECT_NE(FindSubviewForRect(&main_view, last), nullptr);
+}
+
 TEST(MarkdownViewRendererTest, RemovesBorderViewAfterViewportJump) {
   auto context = CreateTestMarkdownSharedContext();
   auto document = CreateDocumentWithQuoteBorder(context);

@@ -9,17 +9,22 @@
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "markdown/draw/markdown_drawer.h"
+#include "markdown/draw/markdown_typewriter_drawer.h"
 #include "markdown/element/markdown_document.h"
+#include "markdown/element/markdown_list_item.h"
 #include "markdown/element/markdown_paragraph.h"
 #include "markdown/element/markdown_run_delegates.h"
 #include "markdown/element/markdown_table.h"
 #include "markdown/layout/markdown_layout.h"
+#include "markdown/layout/markdown_selection.h"
 #include "markdown/parser/impl/markdown_parser_impl.h"
 #include "markdown/parser/markdown_dom_node.h"
 #include "markdown/parser/markdown_parser.h"
 #include "markdown/style/markdown_style_initializer.h"
 #include "markdown/style/markdown_style_reader.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
+#include "testing/markdown/mock_platform/mock_markdown_canvas.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
 
 namespace serval::markdown::testing {
@@ -57,12 +62,14 @@ class RecordingImageResourceLoader final : public MockMarkdownResourceLoader {
                                               float desire_height,
                                               float max_width, float max_height,
                                               float radius) override {
+    max_widths_.push_back(max_width);
     desire_width_ = desire_width;
     desire_height_ = desire_height;
     return MockMarkdownResourceLoader::LoadImage(
         src, desire_width, desire_height, max_width, max_height, radius);
   }
 
+  std::vector<float> max_widths_;
   float desire_width_{0};
   float desire_height_{0};
 };
@@ -74,9 +81,11 @@ class RecordingMeasureDrawable final : public MarkdownDrawable {
   void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {}
 
   MeasureSpec last_spec_{};
+  int measure_count_{0};
 
  protected:
   MeasureResult OnMeasure(MeasureSpec spec) override {
+    ++measure_count_;
     last_spec_ = spec;
     return {.width_ = size_.width_,
             .height_ = size_.height_,
@@ -380,6 +389,8 @@ TEST(MarkdownConverterTest, AlignsTableHeaderAndBodyText) {
       const auto* table_region =
           static_cast<MarkdownPageTableRegion*>(page->GetRegion(0));
       ASSERT_NE(table_region->table_, nullptr);
+      EXPECT_EQ(document->GetLineEndCharIndices(),
+                (std::vector<int32_t>{6, 7}));
       for (int row = 0; row < 2; ++row) {
         const auto& cell = table_region->table_->GetCell(row, 0);
         ASSERT_NE(cell.region_, nullptr);
@@ -396,11 +407,12 @@ TEST(MarkdownConverterTest, AlignsTableHeaderAndBodyText) {
   }
 }
 
-TEST(MarkdownConverterTest, AppliesListBlockStyleToEveryListItem) {
+TEST(MarkdownConverterTest, AppliesListAndListItemBoxStyles) {
   MockMarkdownResourceLoader loader;
   auto document = MakeDocument(&loader);
   auto style = document->GetStyle();
   style.unordered_list_.block_.margin_top_ = 13;
+  style.list_item_.block_.margin_top_ = 7;
   style.unordered_list_.base_.font_size_ = 23;
   style.unordered_list_.base_.paragraph_space_ = 29;
   document->SetStyle(style);
@@ -428,13 +440,18 @@ TEST(MarkdownConverterTest, AppliesListBlockStyleToEveryListItem) {
   TestMarkdownParserImpl::ConvertDomTree(document.get(), &root);
 
   const auto& elements = document->GetParagraphs();
-  ASSERT_EQ(elements.size(), 2u);
-  EXPECT_FLOAT_EQ(elements[0]->GetBlockStyle().margin_top_, 13);
-  EXPECT_FLOAT_EQ(elements[1]->GetBlockStyle().margin_top_, 13);
-  EXPECT_FLOAT_EQ(elements[0]->GetSpaceAfter(), 29);
+  ASSERT_EQ(elements.size(), 4u);
+  MarkdownLayout(document.get()).Layout(400, 400, -1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 2u);
+  EXPECT_FLOAT_EQ(page->GetRegion(0)->rect_.GetTop(), 13);
+  EXPECT_FLOAT_EQ(page->GetRegion(1)->rect_.GetTop() -
+                      page->GetRegion(0)->rect_.GetBottom(),
+                  29 + 7);
+  EXPECT_FLOAT_EQ(elements[3]->GetSpaceAfter(), 29);
   EXPECT_FLOAT_EQ(elements[1]->GetSpaceAfter(), 29);
   auto* second_paragraph_element =
-      static_cast<MarkdownParagraphElement*>(elements[1].get());
+      static_cast<MarkdownParagraphElement*>(elements[3].get());
   EXPECT_FLOAT_EQ(second_paragraph_element->GetParagraph()
                       ->GetParagraphStyle()
                       .GetDefaultStyle()
@@ -468,13 +485,424 @@ TEST(MarkdownConverterTest, TaskItemUsesConfiguredMarkerSizeAndColors) {
   MarkdownLayout layout(document.get());
   layout.Layout(400, 400, -1);
 
-  ASSERT_EQ(document->GetParagraphs().size(), 1u);
-  auto* element = static_cast<MarkdownParagraphElement*>(
-      document->GetParagraphs().front().get());
-  EXPECT_FLOAT_EQ(
-      element->GetParagraph()->GetParagraphStyle().GetHangingIndentInPx(),
-      MarkdownStyleInitializer::Dp(36 + 3));
+  ASSERT_EQ(document->GetParagraphs().size(), 2u);
+  const auto* region = document->GetPage()->GetRegion(0);
+  ASSERT_NE(region->list_marker_, nullptr);
+  EXPECT_FLOAT_EQ(region->list_marker_->rect_.GetWidth(),
+                  MarkdownStyleInitializer::Dp(36));
+  EXPECT_FLOAT_EQ(region->rect_.GetLeft(),
+                  MarkdownStyleInitializer::Dp(36 + 3));
   EXPECT_EQ(document->GetLineTexts(), std::vector<std::string>{"[x] task"});
+}
+
+TEST(MarkdownListItemLayoutTest, MarkerAndBodyOwnSeparateParagraphs) {
+  for (bool embed : {false, true}) {
+    for (bool task : {false, true}) {
+      SCOPED_TRACE(::testing::Message()
+                   << "embed=" << embed << " task=" << task);
+      auto document = MakeDocument(nullptr);
+      if (embed) {
+        document->SetMarkdownContent(task ? "10. [x] word" : "10. word");
+        MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+      } else {
+        MarkdownDomList list(MarkdownDomType::kOrderedList);
+        list.SetStart(10);
+        MarkdownDomListItem item;
+        if (task)
+          item.SetTaskState(MarkdownTaskState::kChecked);
+        MarkdownDomNode paragraph(MarkdownDomType::kParagraph);
+        MarkdownDomRawText text(MarkdownDomType::kRawText);
+        AppendText(&paragraph, &text, "word");
+        item.AppendChild(&paragraph);
+        list.AppendChild(&item);
+        TestMarkdownParserImpl::ConvertDomTree(document.get(), &list);
+      }
+
+      const auto& list = static_cast<const MarkdownBlockElement&>(
+          *document->GetRoot().GetChildren().at(0));
+      const auto& item =
+          static_cast<const MarkdownListItem&>(*list.GetChildren().at(0));
+      const auto& paragraphs = document->GetParagraphs();
+      ASSERT_EQ(paragraphs.size(), 2u);
+      ASSERT_EQ(item.GetChildCount(), 1);
+      EXPECT_EQ(item.GetChildren().front(), paragraphs[1]);
+      const auto& marker = *item.GetMarker();
+      const auto* body = item.GetFirstBodyParagraph();
+      ASSERT_EQ(&marker, paragraphs[0].get());
+      ASSERT_EQ(body, paragraphs[1].get());
+      EXPECT_EQ(marker.GetCharStart(), 0u);
+      EXPECT_EQ(marker.GetCharCount(), task ? 1u : (embed ? 3u : 0u));
+      EXPECT_EQ(body->GetCharStart(), marker.GetCharCount());
+      EXPECT_EQ(body->GetCharCount(), 4u);
+      EXPECT_EQ(body->GetParagraph()->GetCharCount(), 4u);
+      EXPECT_EQ(body->GetParagraph()->GetContentString(0, 4), "word");
+      EXPECT_TRUE(body->GetShapeRunAltTexts().empty());
+      if (task) {
+        ASSERT_EQ(marker.GetShapeRunAltTexts().size(), 1u);
+        EXPECT_EQ(marker.GetShapeRunAltTexts()[0].text, "[x] ");
+      } else {
+        EXPECT_EQ(marker.GetParagraph()->GetContentString(0, 3), "10.");
+      }
+      MarkdownLayout(document.get()).Layout(200, 100, 1);
+      const auto page = document->GetPage();
+      ASSERT_EQ(page->GetLineCount(), 1);
+      const auto* region = page->GetRegion(0);
+      ASSERT_NE(region->list_marker_, nullptr);
+      EXPECT_EQ(region->list_marker_->element_, paragraphs[0]);
+      EXPECT_EQ(region->element_, paragraphs[1]);
+    }
+  }
+}
+
+TEST(MarkdownListItemLayoutTest, TallMarkerRespectsAvailableHeight) {
+  RecordingImageResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  auto style = document->GetStyle();
+  style.task_list_marker_.width_ = 60;
+  style.unordered_list_.base_.text_overflow_ = MarkdownTextOverflow::kEllipsis;
+  document->SetStyle(style);
+  document->SetMarkdownContent("- [x] ![image](img.png)");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  MarkdownLayout layout(document.get());
+  layout.Layout(200, 40, -1);
+  EXPECT_TRUE(document->GetPage()->FullFilled());
+  EXPECT_EQ(document->GetPage()->GetRegionCount(), 0u);
+  EXPECT_TRUE(loader.max_widths_.empty());
+  layout.Layout(200, 200, -1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 1u);
+  const auto& marker = page->GetRegion(0)->list_marker_;
+  ASSERT_NE(marker, nullptr);
+  EXPECT_GE(marker->rect_.GetTop(), 0);
+  EXPECT_GE(page->GetLayoutHeight(), marker->rect_.GetBottom());
+  EXPECT_EQ(loader.max_widths_.size(), 1u);
+
+  style.unordered_list_.base_.direction_ = MarkdownDirection::kRtl;
+  document->SetStyle(style);
+  document->SetMarkdownContent("- [x]");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  const auto& list = static_cast<const MarkdownBlockElement&>(
+      *document->GetRoot().GetChildren().at(0));
+  const auto& item =
+      static_cast<const MarkdownListItem&>(*list.GetChildren().at(0));
+  EXPECT_TRUE(item.GetChildren().empty());
+  ASSERT_EQ(document->GetParagraphs().size(), 1u);
+  EXPECT_EQ(document->GetParagraphs().front(), item.GetMarker());
+  layout.Layout(200, 40, -1);
+  EXPECT_TRUE(document->GetPage()->FullFilled());
+  EXPECT_EQ(document->GetPage()->GetRegionCount(), 0u);
+  layout.Layout(200, 200, -1);
+  ASSERT_EQ(document->GetPage()->GetRegionCount(), 1u);
+  const auto& list_region = static_cast<const MarkdownPageBlockRegion&>(
+      *document->GetPage()->GetRoot().children_.at(0));
+  const auto& item_region =
+      static_cast<const MarkdownPageBlockRegion&>(*list_region.children_.at(0));
+  EXPECT_TRUE(item_region.children_.empty());
+  EXPECT_TRUE(item_region.standalone_marker_);
+  EXPECT_EQ(item_region.marker_.get(), document->GetPage()->GetRegion(0));
+  EXPECT_FLOAT_EQ(document->GetPage()->GetRegion(0)->rect_.GetRight(), 200);
+
+  style.task_list_marker_.width_ = 0;
+  document->SetStyle(style);
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  layout.Layout(200, 200, -1);
+  EXPECT_TRUE(document->GetPage()->FullFilled());
+  EXPECT_EQ(document->GetPage()->GetRegionCount(), 0u);
+}
+
+TEST(MarkdownListItemLayoutTest, StandaloneMarkerIsMeasuredOncePerLayout) {
+  auto document = MakeDocument(nullptr);
+  document->SetMarkdownContent("- [x]\n\nafter");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  auto* marker = static_cast<MarkdownParagraphElement*>(
+      document->GetParagraphs().front().get());
+  auto drawable = std::make_shared<RecordingMeasureDrawable>(SizeF{8, 8});
+  marker->AddShapeRun(nullptr, drawable);
+
+  MarkdownLayout layout(document.get());
+  layout.Layout(200, 200, -1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 2u);
+  EXPECT_EQ(page->GetRegion(0)->element_.get(), marker);
+  EXPECT_EQ(page->GetLineCount(), 2);
+  EXPECT_EQ(drawable->measure_count_, 1);
+
+  layout.Layout(200, 200, 1);
+  EXPECT_EQ(document->GetPage()->GetRegionCount(), 1u);
+  EXPECT_TRUE(document->GetPage()->FullFilled());
+  EXPECT_EQ(drawable->measure_count_, 2);
+}
+
+TEST(MarkdownListItemLayoutTest, ContentRangeCanStartInsideTheBody) {
+  auto document = MakeDocument(nullptr);
+  document->SetMarkdownContent("10. word");
+  document->SetMarkdownContentRange({5, 8});
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  const auto& list = static_cast<const MarkdownBlockElement&>(
+      *document->GetRoot().GetChildren().at(0));
+  const auto& item =
+      static_cast<const MarkdownListItem&>(*list.GetChildren().at(0));
+  ASSERT_EQ(item.GetChildCount(), 1);
+  ASSERT_EQ(document->GetParagraphs().size(), 1u);
+  EXPECT_EQ(document->GetParagraphs().front(), item.GetChildren().front());
+  EXPECT_FALSE(item.HasVisibleMarker());
+  MarkdownLayout(document.get()).Layout(200, 100, 1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 1u);
+  EXPECT_EQ(page->GetRegion(0)->list_marker_, nullptr);
+  EXPECT_GT(page->GetRegion(0)->rect_.GetLeft(), 0);
+  EXPECT_EQ(document->GetLineTexts(), (std::vector<std::string>{"ord"}));
+}
+
+TEST(MarkdownListItemLayoutTest, TypewriterDrawsNumberBeforeBody) {
+  MockMarkdownResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  document->SetMarkdownContent("10. word");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  MarkdownLayout(document.get()).Layout(200, 100, -1);
+  const std::string visible_text = "10.word";
+  for (int count = 1; count <= static_cast<int>(visible_text.size()); ++count) {
+    SCOPED_TRACE(count);
+    MockMarkdownCanvas canvas(&loader);
+    MarkdownCharTypewriterDrawer drawer(
+        document->GetContextPtr(), &canvas, count, &loader,
+        document->GetStyle().typewriter_cursor_, false, nullptr);
+    canvas.StartPaint();
+    drawer.DrawPage(*document->GetPage());
+    canvas.EndPaint();
+    std::string drawn;
+    for (const auto& op : canvas.GetJson()[0].GetArray()) {
+      if (std::string_view(op["op"].GetString()) == "glyphs" &&
+          std::string_view(op["text"].GetString()) != "…")
+        drawn += op["text"].GetString();
+    }
+    EXPECT_EQ(drawn, visible_text.substr(0, count));
+  }
+}
+
+TEST(MarkdownListItemLayoutTest, LineIndicesSpanMarkerBodyAndTableRows) {
+  auto document = MakeDocument(nullptr);
+  document->SetMarkdownContent(
+      "10. word\n\n| A | B |\n|---|---|\n| c | d |\n\nend");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  MarkdownLayout(document.get()).Layout(400, 400, -1);
+  const auto ends = document->GetLineEndCharIndices();
+  ASSERT_EQ(ends.size(), 4u);
+  EXPECT_EQ(ends.front(), 7);
+  EXPECT_EQ(document->GetLineIndexByCharIndex(1), 0);
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_EQ(document->GetCharIndexByLineIndex(i), ends[i]);
+    EXPECT_EQ(document->GetLineIndexByCharIndex(ends[i] - 1), i);
+  }
+  EXPECT_EQ(document->GetLineIndexByCharIndex(ends[0]), 0);
+  EXPECT_EQ(document->GetLineIndexByCharIndex(ends.back()), 4);
+  EXPECT_EQ(document->GetCharIndexByLineIndex(4), ends.back());
+}
+
+TEST(MarkdownConverterTest, TableLineQueriesUseVisibleRows) {
+  auto document = MakeDocument(nullptr);
+  document->SetMarkdownContent(
+      "lead\n\n| A | B |\n|---|---|\n| c | d |\n| e | f |");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  MarkdownLayout layout(document.get());
+  layout.Layout(400, 400, -1);
+  const auto full_page = document->GetPage();
+  ASSERT_EQ(full_page->GetRegionCount(), 2u);
+  const auto& table =
+      static_cast<const MarkdownPageTableRegion&>(*full_page->GetRegion(1));
+  const float header_bottom =
+      table.rect_.GetTop() + table.table_->GetCell(0, 0).cell_rect_.GetBottom();
+  auto check_rows = [&](float height, int limit, int visible_rows) {
+    SCOPED_TRACE(::testing::Message()
+                 << "height=" << height << " limit=" << limit);
+    layout.Layout(400, height, limit);
+    std::vector<int32_t> ends{4, 6, 8, 10};
+    std::vector<std::string> texts{"lead", "A B", "c d", "e f"};
+    ends.resize(1 + visible_rows);
+    texts.resize(ends.size());
+    EXPECT_EQ(document->GetLineCount(), static_cast<int32_t>(ends.size()));
+    EXPECT_EQ(document->GetLineEndCharIndices(), ends);
+    EXPECT_EQ(document->GetLineTexts(), texts);
+    EXPECT_EQ(document->GetCharIndexByLineIndex(99), ends.back());
+    EXPECT_EQ(document->GetLineIndexByCharIndex(ends.back()),
+              static_cast<int32_t>(ends.size()));
+    EXPECT_EQ(document->GetLineIndexByCharIndex(10),
+              static_cast<int32_t>(ends.size()));
+  };
+  check_rows(400, 1, 0);
+  check_rows(400, 2, 1);
+  check_rows(header_bottom, -1, 1);
+  check_rows(header_bottom + 1, -1, 2);
+  check_rows(header_bottom + 1, 2, 1);
+  check_rows(400, -1, 3);
+}
+
+TEST(MarkdownListItemLayoutTest,
+     BothParsersReserveTheMarkerOnceOnTheStartSide) {
+  for (bool embed : {false, true}) {
+    for (bool rtl : {false, true}) {
+      SCOPED_TRACE(::testing::Message() << "embed=" << embed << " rtl=" << rtl);
+      RecordingImageResourceLoader loader;
+      auto document = MakeDocument(&loader);
+      auto style = document->GetStyle();
+      style.unordered_list_.base_.direction_ =
+          rtl ? MarkdownDirection::kRtl : MarkdownDirection::kLtr;
+      style.unordered_list_marker_.size_.width_ = 5;
+      style.unordered_list_marker_.block_.margin_left_ = 0;
+      style.unordered_list_marker_.block_.margin_right_ = 3;
+      style.image_.size_.width_ = 192;
+      style.image_.size_.height_ = 20;
+      document->SetStyle(style);
+      if (embed) {
+        document->SetMarkdownContent("- ![image](img.png)");
+        MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+      } else {
+        MarkdownDomList list(MarkdownDomType::kUnorderedList);
+        MarkdownDomListItem item;
+        MarkdownDomNode paragraph(MarkdownDomType::kParagraph);
+        MarkdownDomImage image;
+        image.SetUrl("img.png");
+        image.SetWidth(192);
+        image.SetHeight(20);
+        paragraph.AppendChild(&image);
+        item.AppendChild(&paragraph);
+        list.AppendChild(&item);
+        TestMarkdownParserImpl::ConvertDomTree(document.get(), &list);
+      }
+      EXPECT_TRUE(loader.max_widths_.empty());
+      MarkdownLayout(document.get()).Layout(200, 400, -1);
+      const auto page = document->GetPage();
+      EXPECT_EQ(loader.max_widths_, (std::vector<float>{192}));
+      ASSERT_EQ(page->GetLineCount(), 1);
+      ASSERT_EQ(page->GetRegionCount(), 1u);
+      const auto* region = page->GetRegion(0);
+      ASSERT_NE(region->list_marker_, nullptr);
+      EXPECT_FLOAT_EQ(region->list_marker_->rect_.GetLeft(), rtl ? 195 : 0);
+      EXPECT_FLOAT_EQ(region->rect_.GetLeft(), rtl ? 0 : 8);
+      EXPECT_FLOAT_EQ(region->rect_.GetWidth(), 192);
+      EXPECT_FLOAT_EQ(page->GetRegionRect(0).GetWidth(), 200);
+    }
+  }
+}
+
+TEST(MarkdownListItemLayoutTest,
+     OrderedMarkerCharactersHaveSeparateSelectionBounds) {
+  auto document = MakeDocument(nullptr);
+  document->SetMarkdownContent("10. word");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  MarkdownLayout(document.get()).Layout(200, 400, -1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 1u);
+  const auto* region = page->GetRegion(0);
+  ASSERT_NE(region->list_marker_, nullptr);
+  const std::string prefix = "10.";
+  EXPECT_EQ(document->GetContentByCharPos(0, 3), prefix);
+  float previous_right = region->list_marker_->rect_.GetLeft();
+  for (int i = 0; i < 3; ++i) {
+    EXPECT_EQ(document->GetContentByCharPos(i, i + 1), prefix.substr(i, 1));
+    const auto rects = MarkdownSelection::GetSelectionRectByCharPos(
+        page.get(), i, i + 1, MarkdownSelection::RectType::kCharBounding);
+    ASSERT_EQ(rects.size(), 1u);
+    const auto rect = rects.front();
+    EXPECT_FLOAT_EQ(rect.GetLeft(), previous_right);
+    EXPECT_GT(rect.GetWidth(), 0);
+    EXPECT_EQ(document->GetCharIndexByTouchPosition(
+                  {rect.GetLeft() + 1, rect.GetTop() + 1}),
+              i);
+    previous_right = rect.GetRight();
+  }
+  EXPECT_LE(previous_right, region->rect_.GetLeft());
+  auto number_style = document->GetStyle().ordered_list_number_.base_;
+  number_style.color_ = 0xff00aa44;
+  document->ApplyStyleInRange(number_style, {0, 1});
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  MarkdownDrawer drawer(&canvas, document->GetContextPtr());
+  canvas.StartPaint();
+  drawer.DrawPage(*page);
+  canvas.EndPaint();
+  std::string colored_text;
+  for (const auto& op : canvas.GetJson()[0].GetArray()) {
+    if (std::string_view(op["op"].GetString()) == "glyphs" &&
+        op["painter"]["fill_color"].GetUint() == number_style.color_) {
+      colored_text += op["text"].GetString();
+    }
+  }
+  EXPECT_EQ(colored_text, "1");
+}
+
+TEST(MarkdownListItemLayoutTest,
+     RightToLeftStartAlignsShortTextNextToItsMarker) {
+  auto document = MakeDocument(nullptr);
+  auto style = document->GetStyle();
+  style.unordered_list_.base_.direction_ = MarkdownDirection::kRtl;
+  style.unordered_list_.base_.text_align_ = MarkdownTextAlign::kStart;
+  document->SetStyle(style);
+  document->SetMarkdownContent("- אב");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  MarkdownLayout(document.get()).Layout(200, 100, -1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 1u);
+  const auto& marker = page->GetRegion(0)->list_marker_;
+  ASSERT_NE(marker, nullptr);
+  const auto text = MarkdownSelection::GetSelectionClosedRectByCharPos(
+      page.get(), 1, 3, MarkdownSelection::RectType::kCharBounding);
+  EXPECT_FLOAT_EQ(
+      text.GetRight() + style.unordered_list_marker_.block_.margin_right_,
+      marker->rect_.GetLeft());
+}
+
+TEST(MarkdownListItemLayoutTest,
+     NestedItemsShareTheParentBodyAndRespectTruncation) {
+  RecordingImageResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  auto style = document->GetStyle();
+  style.ordered_list_.indent_.indent_ = 62;
+  document->SetStyle(style);
+  document->SetMarkdownContent("- [x] outer\n  1. ![image](img.png)");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  MarkdownLayout layout(document.get());
+  layout.Layout(200, 400, 1);
+  ASSERT_EQ(document->GetPage()->GetRegionCount(), 1u);
+  EXPECT_TRUE(loader.max_widths_.empty());
+  layout.Layout(200, 400, -1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 2u);
+  const auto* outer = page->GetRegion(0);
+  const auto* inner = page->GetRegion(1);
+  ASSERT_NE(outer->list_marker_, nullptr);
+  ASSERT_NE(inner->list_marker_, nullptr);
+  EXPECT_GT(outer->rect_.GetLeft(), outer->list_marker_->rect_.GetLeft());
+  EXPECT_FLOAT_EQ(inner->list_marker_->rect_.GetLeft(),
+                  62 + style.ordered_list_number_.block_.margin_left_);
+  ASSERT_EQ(loader.max_widths_.size(), 1u);
+  EXPECT_FLOAT_EQ(loader.max_widths_.front(), 200 - inner->rect_.GetLeft());
+}
+
+TEST(MarkdownListItemLayoutTest, FirstQuotedParagraphSharesTheMarkerLine) {
+  auto document = MakeDocument(nullptr);
+  document->SetMarkdownContent("- > > text");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+  MarkdownLayout(document.get()).Layout(200, 400, -1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 1u);
+  EXPECT_EQ(page->GetExtraBorderCount(), 2u);
+  const auto& list = static_cast<const MarkdownPageBlockRegion&>(
+      *page->GetRoot().children_.at(0));
+  const auto& item =
+      static_cast<const MarkdownPageBlockRegion&>(*list.children_.at(0));
+  ASSERT_EQ(item.children_.size(), 1u);
+  ASSERT_NE(item.marker_, nullptr);
+  EXPECT_FALSE(item.standalone_marker_);
+  const auto& outer =
+      static_cast<const MarkdownPageBlockRegion&>(*item.children_.front());
+  const auto& inner =
+      static_cast<const MarkdownPageBlockRegion&>(*outer.children_.at(0));
+  EXPECT_EQ(outer.border_.get(), page->GetExtraBorder(0));
+  EXPECT_EQ(inner.border_.get(), page->GetExtraBorder(1));
+  EXPECT_EQ(inner.children_.at(0).get(), page->GetRegion(0));
+  EXPECT_EQ(item.marker_.get(), page->GetRegion(0)->list_marker_);
+  EXPECT_EQ(document->GetLineTexts(), (std::vector<std::string>{"- text"}));
 }
 
 TEST(MarkdownConverterTest, KeepsEmptyListMarkersWithTheirItems) {
@@ -504,7 +932,7 @@ TEST(MarkdownConverterTest, KeepsEmptyListMarkersWithTheirItems) {
   MarkdownLayout layout(document.get());
   layout.Layout(400, 400, -1);
   EXPECT_EQ(document->GetLineTexts(),
-            (std::vector<std::string>{" ", "[x] ", "code", "[ ] ", "plain"}));
+            (std::vector<std::string>{" ", "[x] code", "[ ] ", "plain"}));
 }
 
 TEST(MarkdownConverterTest, CentersTaskMarkerOnQuoteText) {
@@ -531,10 +959,13 @@ TEST(MarkdownConverterTest, CentersTaskMarkerOnQuoteText) {
   auto* region = static_cast<MarkdownPageParagraphRegion*>(
       document->GetPage()->GetRegion(0));
   ASSERT_NE(region, nullptr);
+  ASSERT_NE(region->list_marker_, nullptr);
   float bounds[4];
-  auto* line = region->region_->GetLine(0);
-  line->GetCharBoundingRect(bounds, 0);
-  EXPECT_FLOAT_EQ(line->GetLineBaseLine() - bounds[1],
+  const auto& marker = *region->list_marker_;
+  marker.region_->GetLine(0)->GetCharBoundingRect(bounds, 0);
+  const auto baseline =
+      region->rect_.GetTop() + region->region_->GetLine(0)->GetLineBaseLine();
+  EXPECT_FLOAT_EQ(baseline - (marker.rect_.GetTop() + bounds[1]),
                   CenteredInlineBaseline(style.task_list_marker_.width_, 40));
 }
 
@@ -628,12 +1059,14 @@ TEST(MarkdownConverterTest, PreservesSingleChildQuoteSpacing) {
 
     const auto& elements = document->GetParagraphs();
     ASSERT_EQ(elements.size(), 2u);
-    EXPECT_FLOAT_EQ(elements[0]->GetBlockStyle().margin_top_, nested ? 20 : 10);
-    EXPECT_FLOAT_EQ(elements[0]->GetBlockStyle().margin_bottom_,
+    MarkdownLayout(document.get()).Layout(400, 400, -1);
+    const auto page = document->GetPage();
+    ASSERT_EQ(page->GetRegionCount(), 2u);
+    EXPECT_FLOAT_EQ(page->GetRegion(0)->rect_.GetTop(), nested ? 20 : 10);
+    EXPECT_FLOAT_EQ(page->GetRegion(1)->rect_.GetTop() -
+                        page->GetRegion(0)->rect_.GetBottom(),
                     nested ? 32 : 16);
     EXPECT_FLOAT_EQ(elements[0]->GetSpaceAfter(), 0);
-    EXPECT_FLOAT_EQ(elements[1]->GetBlockStyle().margin_top_, 0);
-    EXPECT_FLOAT_EQ(elements[1]->GetBlockStyle().margin_bottom_, 0);
   }
 }
 
@@ -666,11 +1099,100 @@ TEST(MarkdownConverterTest, AppliesQuoteBottomSpacingOnlyToLastParagraph) {
 
   const auto& elements = document->GetParagraphs();
   ASSERT_EQ(elements.size(), 3u);
-  EXPECT_FLOAT_EQ(elements[0]->GetBlockStyle().margin_bottom_, 0);
-  EXPECT_FLOAT_EQ(elements[0]->GetSpaceAfter(), 23);
-  EXPECT_FLOAT_EQ(elements[1]->GetBlockStyle().margin_bottom_, 16);
-  EXPECT_FLOAT_EQ(elements[1]->GetSpaceAfter(), 0);
-  EXPECT_FLOAT_EQ(elements[2]->GetBlockStyle().margin_top_, 0);
+  MarkdownLayout(document.get()).Layout(400, 400, -1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 3u);
+  EXPECT_FLOAT_EQ(page->GetRegion(1)->rect_.GetTop() -
+                      page->GetRegion(0)->rect_.GetBottom(),
+                  23);
+  EXPECT_FLOAT_EQ(page->GetRegion(2)->rect_.GetTop() -
+                      page->GetRegion(1)->rect_.GetBottom(),
+                  16);
+}
+
+TEST(MarkdownBlockLayoutTest,
+     BothParsersKeepQuotesAndLayOutOnlyVisibleChildren) {
+  for (bool embed : {false, true}) {
+    SCOPED_TRACE(embed);
+    RecordingImageResourceLoader loader;
+    auto document = MakeDocument(&loader);
+    auto style = document->GetStyle();
+    style.quote_.block_.max_width_ = 100;
+    style.quote_.block_.margin_left_ = 8;
+    style.quote_.block_.padding_left_ = 6;
+    style.quote_.block_.padding_right_ = 4;
+    style.quote_.indent_.indent_ = 23;
+    style.quote_border_line_.line_.width_ = 4;
+    document->SetStyle(style);
+
+    if (embed) {
+      document->SetMarkdownContent("> > first\n> >\n> > ![fallback](invalid)");
+      MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+    } else {
+      MarkdownDomNode source(MarkdownDomType::kSource);
+      MarkdownDomNode outer(MarkdownDomType::kQuote),
+          inner(MarkdownDomType::kQuote);
+      MarkdownDomNode first(MarkdownDomType::kParagraph),
+          second(MarkdownDomType::kParagraph);
+      MarkdownDomRawText text(MarkdownDomType::kRawText);
+      AppendText(&first, &text, "first");
+      MarkdownDomImage image;
+      image.SetUrl("invalid");
+      image.SetAltText("fallback");
+      second.AppendChild(&image);
+      inner.AppendChild(&first);
+      inner.AppendChild(&second);
+      outer.AppendChild(&inner);
+      source.AppendChild(&outer);
+      TestMarkdownParserImpl::ConvertDomTree(document.get(), &source);
+    }
+
+    MarkdownLayout layout(document.get());
+    layout.Layout(200, 400, 1);
+    auto page = document->GetPage();
+    ASSERT_EQ(document->GetParagraphs().size(), 2u);
+    ASSERT_EQ(page->GetRegionCount(), 1u);
+    EXPECT_TRUE(loader.max_widths_.empty());
+    ASSERT_EQ(page->GetExtraBorderCount(), 2u);
+    EXPECT_FLOAT_EQ(page->GetExtraBorder(0)->rect_.GetLeft(), 8);
+    EXPECT_FLOAT_EQ(page->GetExtraBorder(1)->rect_.GetLeft(), 31);
+    EXPECT_FLOAT_EQ(page->GetRegion(0)->rect_.GetLeft(), 41);
+    EXPECT_FLOAT_EQ(page->GetExtraBorder(1)->rect_.GetBottom(),
+                    page->GetRegion(0)->rect_.GetBottom());
+
+    layout.Layout(200, 400, -1);
+    page = document->GetPage();
+    ASSERT_EQ(page->GetRegionCount(), 2u);
+    ASSERT_EQ(loader.max_widths_.size(), 1u);
+    EXPECT_FLOAT_EQ(loader.max_widths_.front(), 73);
+    EXPECT_EQ(page->GetRegion(1)->element_, document->GetParagraphs().back());
+    const auto rects = MarkdownSelection::GetSelectionRectByCharPos(
+        page.get(), 0, 1, MarkdownSelection::RectType::kCharBounding);
+    ASSERT_EQ(rects.size(), 1u);
+    EXPECT_EQ(document->GetCharIndexByTouchPosition(
+                  {rects[0].GetLeft() + 1, rects[0].GetTop() + 1}),
+              0);
+  }
+}
+
+TEST(MarkdownBlockLayoutTest, AQuoteThatDoesNotFitLeavesNoBorderOrSpacing) {
+  RecordingImageResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  auto style = document->GetStyle();
+  style.quote_.block_.padding_top_ = 200;
+  document->SetStyle(style);
+  document->SetMarkdownContent("first\n\n> ![hidden](invalid)");
+  MarkdownParserImpl::ParseMarkdown("", document.get(), nullptr);
+
+  MarkdownLayout(document.get()).Layout(200, 100, -1);
+  const auto page = document->GetPage();
+  ASSERT_EQ(page->GetRegionCount(), 1u);
+  EXPECT_EQ(page->GetExtraBorderCount(), 0u);
+  ASSERT_EQ(page->GetRoot().children_.size(), 1u);
+  EXPECT_EQ(page->GetRoot().children_.front().get(), page->GetRegion(0));
+  EXPECT_FLOAT_EQ(page->GetLayoutHeight(),
+                  page->GetRegion(0)->rect_.GetBottom());
+  EXPECT_TRUE(loader.max_widths_.empty());
 }
 
 TEST(MarkdownConverterTest, UsesUndefinedImageSizeAndFallsBackToAltText) {

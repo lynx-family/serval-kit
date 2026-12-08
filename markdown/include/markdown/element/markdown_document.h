@@ -122,8 +122,10 @@ class L_EXPORT MarkdownDocument {
   const std::vector<std::shared_ptr<MarkdownElement>>& GetParagraphs() const {
     return para_vec_;
   }
+  const MarkdownBlockElement& GetRoot() const { return root_; }
+  void AddElement(std::shared_ptr<MarkdownElement> element);
   void AddParagraph(std::shared_ptr<MarkdownElement> element) {
-    para_vec_.emplace_back(std::move(element));
+    AddElement(std::move(element));
   }
 
   std::vector<Range> GetSyntaxSourceRanges(std::string_view tag);
@@ -164,7 +166,6 @@ class L_EXPORT MarkdownDocument {
   void AddLink(MarkdownLink&& link) { links_.emplace_back(std::move(link)); }
   void AddImage(MarkdownImage image) { images_.emplace_back(std::move(image)); }
   const std::vector<MarkdownImage>& GetImages() { return images_; }
-  void AddQuoteRange(Range quote) { quote_range_.emplace_back(quote); }
 
   void ClearForParse();
   void UpdateTruncation(float width);
@@ -172,6 +173,7 @@ class L_EXPORT MarkdownDocument {
   void ApplyStyleInRange(const MarkdownBaseStylePart& style, Range range);
 
   PointF GetElementOrigin(int32_t char_index, bool is_block = false);
+  PointF GetInlineViewOrigin(const MarkdownInlineView& view);
   void TrimParagraphSpaces() const;
 
   int32_t MarkdownOffsetToCharOffset(
@@ -206,6 +208,7 @@ class L_EXPORT MarkdownDocument {
   float max_width_{std::numeric_limits<float>::max()};
   float max_height_{std::numeric_limits<float>::max()};
   int32_t max_lines_{-1};
+  MarkdownBlockElement root_;
   std::vector<std::shared_ptr<MarkdownElement>> para_vec_;
   std::vector<MarkdownLink> links_;
   std::vector<MarkdownImage> images_;
@@ -215,9 +218,6 @@ class L_EXPORT MarkdownDocument {
 
   std::vector<std::unique_ptr<MarkdownTextAttachment>> border_attachments_;
 
-  // TODO(zhouchaoying): temporarily fix quote border, will be removed next
-  // commit
-  std::vector<Range> quote_range_;
   MarkdownStyle style_{};
 
   std::shared_ptr<MarkdownContext> context_{nullptr};

@@ -4,6 +4,7 @@
 
 #include "markdown/element/markdown_document.h"
 
+#include "markdown/element/markdown_list_item.h"
 #include "markdown/element/markdown_run_delegates.h"
 #include "markdown/layout/markdown_selection.h"
 #include "markdown/parser/embed/markdown_parser_embed.h"
@@ -113,6 +114,15 @@ PointF MarkdownDocument::GetElementOrigin(int32_t char_index, bool is_block) {
   if (page == nullptr || page->regions_.empty()) {
     return PointF{0.f, 0.f};
   }
+  if (is_block) {
+    const auto it = std::find_if(inline_views_.begin(), inline_views_.end(),
+                                 [char_index](const auto& view) {
+                                   return view.char_index_ == char_index &&
+                                          view.is_block_view_;
+                                 });
+    if (it != inline_views_.end())
+      return GetInlineViewOrigin(*it);
+  }
   std::vector<RectF> rects = MarkdownSelection::GetSelectionRectByCharPos(
       page.get(), char_index, char_index + 1,
       MarkdownSelection::RectType::kCharBounding);
@@ -121,6 +131,26 @@ PointF MarkdownDocument::GetElementOrigin(int32_t char_index, bool is_block) {
     return PointF{x, rects[0].GetTop()};
   }
   return PointF{0.f, 0.f};
+}
+
+PointF MarkdownDocument::GetInlineViewOrigin(const MarkdownInlineView& view) {
+  if (!view.is_block_view_)
+    return GetElementOrigin(view.char_index_);
+  const auto page = GetPage();
+  const auto index = GetRegionIndexByCharIndex(view.char_index_);
+  if (index < 0)
+    return {};
+  const auto rects = MarkdownSelection::GetSelectionRectByCharPos(
+      page.get(), view.char_index_, view.char_index_ + 1,
+      MarkdownSelection::RectType::kCharBounding);
+  if (rects.empty())
+    return {};
+  const auto& rect = rects.front();
+  const float left =
+      page->GetRegion(index)->in_list_item_
+          ? rect.GetLeft() + (rect.GetWidth() - view.view_->GetAdvance()) / 2
+          : 0.f;
+  return {left, rect.GetTop()};
 }
 
 PointF MarkdownDocument::GetTruncationOrigin() {
@@ -133,7 +163,7 @@ PointF MarkdownDocument::GetTruncationOrigin() {
       para_vec_.back()->GetCharStart() + para_vec_.back()->GetCharCount()) {
     return {0.f, 0.f};
   }
-  auto last_region = page->regions_.back().get();
+  auto last_region = page->regions_.back();
   auto last_element = last_region->element_.get();
   if (last_element->GetType() == MarkdownElementType::kParagraph) {
     auto left_offset = last_region->rect_.GetLeft();
@@ -151,8 +181,7 @@ std::pair<float, float> MarkdownDocument::GetInlineViewOrigin(
   }
   for (auto& inline_view : inline_views_) {
     if (idSelector == inline_view.id_) {
-      auto pos =
-          GetElementOrigin(inline_view.char_index_, inline_view.is_block_view_);
+      auto pos = GetInlineViewOrigin(inline_view);
       return std::make_pair(pos.x_, pos.y_);
     }
   }
@@ -172,8 +201,7 @@ MarkdownDocument::GetAllInlineViewOrigin() {
   std::vector<std::pair<std::string, PointF>> inline_views;
   inline_views.reserve(inline_views_.size() + 1);
   for (auto& item : inline_views_) {
-    inline_views.emplace_back(
-        item.id_, GetElementOrigin(item.char_index_, item.is_block_view_));
+    inline_views.emplace_back(item.id_, GetInlineViewOrigin(item));
   }
   if (truncation_delegate_ != nullptr) {
     // is truncation view
@@ -209,19 +237,11 @@ std::string MarkdownDocument::GetContentByCharPos(int32_t char_pos_start,
 }
 
 int32_t MarkdownDocument::GetLineCount() {
-  auto page = GetPage();
-  if (page == nullptr) {
-    return 0;
-  }
-  return MarkdownSelection::GetLineCount(page.get());
+  return MarkdownSelection::GetLineCount(GetPage().get());
 }
 
 std::vector<int32_t> MarkdownDocument::GetLineEndCharIndices() {
-  auto page = GetPage();
-  if (page == nullptr) {
-    return {};
-  }
-  return MarkdownSelection::GetLineEndCharIndices(page.get());
+  return MarkdownSelection::GetLineEndCharIndices(GetPage().get());
 }
 
 std::vector<std::string> MarkdownDocument::GetLineTexts() {
@@ -244,19 +264,43 @@ std::vector<std::string> MarkdownDocument::GetLineTexts() {
 }
 
 int32_t MarkdownDocument::GetCharIndexByLineIndex(int32_t line_index) {
-  auto page = GetPage();
-  if (page == nullptr) {
-    return 0;
-  }
-  return MarkdownSelection::GetCharIndexByLineIndex(page.get(), line_index);
+  return MarkdownSelection::GetCharIndexByLineIndex(GetPage().get(),
+                                                    line_index);
 }
 
 int32_t MarkdownDocument::GetLineIndexByCharIndex(int32_t char_index) {
-  auto page = GetPage();
-  if (page == nullptr) {
-    return 0;
+  return MarkdownSelection::GetLineIndexByCharIndex(GetPage().get(),
+                                                    char_index);
+}
+
+namespace {
+void CollectParagraphs(
+    const std::shared_ptr<MarkdownElement>& element,
+    std::vector<std::shared_ptr<MarkdownElement>>& paragraphs) {
+  if (!element->IsBlock()) {
+    paragraphs.push_back(element);
+    return;
   }
-  return MarkdownSelection::GetLineIndexByCharIndex(page.get(), char_index);
+  const auto& block = static_cast<const MarkdownBlockElement&>(*element);
+  const auto start = paragraphs.size();
+  if (block.GetType() == MarkdownElementType::kListItem) {
+    const auto& item = static_cast<const MarkdownListItem&>(block);
+    if (item.HasVisibleMarker())
+      paragraphs.push_back(item.GetMarker());
+  }
+  for (const auto& child : block.GetChildren()) {
+    CollectParagraphs(child, paragraphs);
+  }
+  if (paragraphs.size() > start &&
+      block.GetMarkdownSourceType() == MarkdownSyntaxType::kQuote) {
+    paragraphs.back()->SetSpaceAfter(0);
+  }
+}
+}  // namespace
+
+void MarkdownDocument::AddElement(std::shared_ptr<MarkdownElement> element) {
+  CollectParagraphs(element, para_vec_);
+  root_.AddChild(std::move(element));
 }
 
 void MarkdownDocument::ClearForParse() {
@@ -265,7 +309,7 @@ void MarkdownDocument::ClearForParse() {
   links_.clear();
   para_vec_.clear();
   border_attachments_.clear();
-  quote_range_.clear();
+  root_.GetChildren().clear();
   images_.clear();
 
   truncation_text_.clear();
@@ -386,7 +430,7 @@ bool MarkdownDocument::TouchPointCanScroll(PointF point, float safe_offset) {
   }
   auto region_index =
       MarkdownSelection::FindClosestRegionIndex(page.get(), point.y_);
-  auto* region = page->regions_[region_index].get();
+  auto* region = page->regions_[region_index];
   if (region->scroll_x_) {
     auto view_rect = region->scroll_x_view_rect_;
     auto rect = RectF::MakeLTWH(
@@ -459,8 +503,7 @@ void MarkdownDocument::UpdateInlineViewBoundsInRegion(uint32_t region_index) {
         inline_view.char_index_ >= region_end) {
       continue;
     }
-    auto pos =
-        GetElementOrigin(inline_view.char_index_, inline_view.is_block_view_);
+    auto pos = GetInlineViewOrigin(inline_view);
     inline_view.view_->SetBounds(RectF::MakeLTWH(
         pos.x_, pos.y_, inline_view.view_->GetAdvance(),
         inline_view.view_->GetDescent() - inline_view.view_->GetAscent()));
@@ -481,7 +524,7 @@ MarkdownTouchState MarkdownDocument::OnTouchEvent(
     touch_down_point_ = point;
     auto region_index =
         MarkdownSelection::FindClosestRegionIndex(page.get(), point.y_);
-    auto* region = page->regions_[region_index].get();
+    auto* region = page->regions_[region_index];
     if (region->scroll_x_ &&
         region->scroll_x_view_rect_.Contains(point.x_, point.y_)) {
       touch_down_region_index_ = region_index;
@@ -493,7 +536,7 @@ MarkdownTouchState MarkdownDocument::OnTouchEvent(
     if (touch_down_ && touch_down_region_index_ >= 0 &&
         static_cast<uint32_t>(touch_down_region_index_) <
             page->regions_.size()) {
-      auto* touch_down_region = page->regions_[touch_down_region_index_].get();
+      auto* touch_down_region = page->regions_[touch_down_region_index_];
       float x_offset = point.x_ - touch_down_point_.x_;
       if (touch_down_region->scroll_x_ &&
           (touch_state_ == MarkdownTouchState::kOnScroll ||
@@ -524,28 +567,20 @@ MarkdownTouchState MarkdownDocument::OnTouchEvent(
 
 void MarkdownDocument::ApplyStyleInRange(const MarkdownBaseStylePart& style,
                                          Range range) {
-  for (const auto& para : para_vec_) {
-    if (para->GetCharStart() > static_cast<uint32_t>(range.end_)) {
+  tttext::Style run_style;
+  MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(this, style, &run_style);
+  for (const auto& element : para_vec_) {
+    const int32_t start = element->GetCharStart();
+    if (start >= range.end_)
       break;
+    const int32_t from = std::max(start, range.start_);
+    const int32_t to = std::min(
+        start + static_cast<int32_t>(element->GetCharCount()), range.end_);
+    if (from < to && element->GetType() == MarkdownElementType::kParagraph) {
+      static_cast<MarkdownParagraphElement*>(element.get())
+          ->GetParagraph()
+          ->ApplyStyleInRange(run_style, from - start, to - from);
     }
-    if (para->GetCharStart() + para->GetCharCount() <
-        static_cast<uint32_t>(range.start_)) {
-      continue;
-    }
-    if (para->GetType() != MarkdownElementType::kParagraph) {
-      continue;
-    }
-    uint32_t start =
-        std::max(static_cast<uint32_t>(range.start_), para->GetCharStart());
-    uint32_t end = std::min(static_cast<uint32_t>(range.end_),
-                            para->GetCharStart() + para->GetCharCount());
-    auto count = end - start;
-    start -= para->GetCharStart();
-    auto paragraph =
-        static_cast<MarkdownParagraphElement*>(para.get())->GetParagraph();
-    tttext::Style run_style;
-    MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(this, style, &run_style);
-    paragraph->ApplyStyleInRange(run_style, start, count);
   }
 }
 
@@ -639,10 +674,8 @@ int32_t MarkdownDocument::GetRegionIndexByCharIndex(int32_t char_index) {
   }
   for (uint32_t i = 0; i < page->regions_.size(); i++) {
     auto& region = page->regions_[i];
-    auto& element = region->element_;
-    if (element->GetCharStart() <= static_cast<uint32_t>(char_index) &&
-        (element->GetCharCount() + element->GetCharStart() >
-         static_cast<uint32_t>(char_index))) {
+    if (region->GetCharStart() <= static_cast<uint32_t>(char_index) &&
+        region->GetCharEnd() > static_cast<uint32_t>(char_index)) {
       return i;
     }
   }
@@ -740,29 +773,16 @@ Range MarkdownDocument::GetShowedExtraContents(float top, float bottom) {
     return {-1, -1};
   }
   const auto count = static_cast<int32_t>(page->GetExtraBorderCount());
-  int start = -1;
-  int end = count - 1;
-  for (int32_t i = 0; i < count; i++) {
-    auto rect = page->GetExtraBorder(i)->rect_;
-    if (rect.GetBottom() > top) {
-      start = i;
-      break;
+  Range visible{-1, -1};
+  for (int32_t i = 0; i < count; ++i) {
+    const auto& rect = page->GetExtraBorder(i)->rect_;
+    if (rect.GetBottom() > top && rect.GetTop() <= bottom) {
+      if (visible.start_ < 0)
+        visible.start_ = i;
+      visible.end_ = i;
     }
   }
-  if (start < 0) {
-    return {-1, -1};
-  }
-  for (int32_t i = start; i < count; i++) {
-    auto rect = page->GetExtraBorder(i)->rect_;
-    if (rect.GetTop() > bottom) {
-      end = i - 1;
-      break;
-    }
-  }
-  if (start > end) {
-    return {-1, -1};
-  }
-  return {start, end};
+  return visible;
 }
 
 void MarkdownDocument::InheritState(
@@ -776,18 +796,23 @@ void MarkdownDocument::InheritState(
 }
 
 void MarkdownDocument::TrimParagraphSpaces() const {
-  if (!para_vec_.empty()) {
-    auto& para_front = para_vec_.front();
-    auto block_front = para_front->GetBlockStyle();
-    block_front.margin_top_ = 0;
-    block_front.padding_top_ = 0;
-    para_front->SetBlockStyle(block_front);
-    auto& para_back = para_vec_.back();
-    auto block_back = para_back->GetBlockStyle();
-    block_back.margin_bottom_ = 0;
-    block_back.padding_bottom_ = 0;
-    para_back->SetBlockStyle(block_back);
-    para_back->SetSpaceAfter(0);
+  for (bool first : {true, false}) {
+    const MarkdownBlockElement* block = &root_;
+    while (!block->GetChildren().empty()) {
+      const auto& children = block->GetChildren();
+      auto* element = (first ? children.front() : children.back()).get();
+      auto style = element->GetBlockStyle();
+      if (first) {
+        style.margin_top_ = style.padding_top_ = 0;
+      } else {
+        style.margin_bottom_ = style.padding_bottom_ = 0;
+        element->SetSpaceAfter(0);
+      }
+      element->SetBlockStyle(style);
+      if (!element->IsBlock())
+        break;
+      block = static_cast<MarkdownBlockElement*>(element);
+    }
   }
 }
 

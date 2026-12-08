@@ -35,9 +35,9 @@
         {
           "op": "rect",
           "rect": {
-            "left": 9.0,
+            "left": 8.0,
             "top": 5.0,
-            "right": 11.0,
+            "right": 10.0,
             "bottom": 125.0
           },
           "painter": {
@@ -58,9 +58,9 @@
         {
           "op": "clip",
           "rect": {
-            "left": -9.0,
+            "left": -8.0,
             "top": 204.0,
-            "right": 263.0,
+            "right": 264.0,
             "bottom": 234.0
           }
         },
@@ -69,7 +69,7 @@
           "text": "Final paragraph.",
           "font": "",
           "origin": {
-            "x": -9.0,
+            "x": -8.0,
             "y": 226.64999389648438
           },
           "painter": {
@@ -90,9 +90,9 @@
         {
           "op": "clip",
           "rect": {
-            "left": -9.0,
+            "left": -8.0,
             "top": 132.0,
-            "right": 311.0,
+            "right": 312.0,
             "bottom": 180.0
           }
         },
@@ -100,9 +100,9 @@
           "op": "round rect",
           "radius": 7.0,
           "rect": {
-            "left": -8.5,
+            "left": -7.5,
             "top": 132.5,
-            "right": 310.5,
+            "right": 311.5,
             "bottom": 179.5
           }
         },
@@ -111,7 +111,7 @@
           "text": "echo \"hello\"",
           "font": "",
           "origin": {
-            "x": 4.0,
+            "x": 5.0,
             "y": 162.3000030517578
           },
           "painter": {
@@ -132,9 +132,9 @@
         {
           "op": "clip",
           "rect": {
-            "left": -1.0,
+            "left": 10.0,
             "top": 0.0,
-            "right": 311.0,
+            "right": 299.0,
             "bottom": 120.0
           }
         },
@@ -143,7 +143,7 @@
           "text": "This is a quote",
           "font": "",
           "origin": {
-            "x": 9.0,
+            "x": 10.0,
             "y": 22.649999618530273
           },
           "painter": {
@@ -160,7 +160,7 @@
           "text": "block.",
           "font": "",
           "origin": {
-            "x": 9.0,
+            "x": 10.0,
             "y": 52.650001525878906
           },
           "painter": {
@@ -177,7 +177,7 @@
           "text": "It spans multiple",
           "font": "",
           "origin": {
-            "x": 9.0,
+            "x": 10.0,
             "y": 82.6500015258789
           },
           "painter": {
@@ -194,7 +194,7 @@
           "text": "lines.",
           "font": "",
           "origin": {
-            "x": 9.0,
+            "x": 10.0,
             "y": 112.6500015258789
           },
           "painter": {
