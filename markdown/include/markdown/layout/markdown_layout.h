@@ -10,6 +10,7 @@
 
 #include "markdown/element/markdown_document.h"
 #include "markdown/element/markdown_page.h"
+#include "markdown/element/markdown_pending_drawable.h"
 #include "markdown/utils/markdown_marco.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 
@@ -32,13 +33,21 @@ class L_EXPORT MarkdownLayout {
   void Layout(const std::shared_ptr<MarkdownElement>& paragraph, int max_lines,
               bool last);
   std::unique_ptr<MarkdownPageRegion> LayoutElement(
-      const MarkdownElement& paragraph, int max_lines, float max_width,
+      MarkdownElement& paragraph, int max_lines, float max_width,
       float max_height, float region_left, float region_top, bool last);
+  friend class MarkdownRunPlaceholder;
+  static std::shared_ptr<MarkdownDrawable> LoadDrawable(
+      MarkdownDocument* document, MarkdownParagraphElement& element,
+      const MarkdownDrawableRequest& request, float width, float height);
+  static std::shared_ptr<MarkdownDrawable> LoadImage(
+      MarkdownDocument* document, const MarkdownElement& element,
+      const MarkdownImageRequest& request, float layout_width,
+      float layout_height);
   void ForceAppendEllipsis(MarkdownPageRegion* region);
   std::unique_ptr<MarkdownTableRegion> LayoutTable(
       MarkdownContext* context, MarkdownTable* table, float width, float height,
-      float min_width, int max_lines, MarkdownTextOverflow overflow,
-      bool* full_filled);
+      float min_width, float delegate_width, int max_lines,
+      MarkdownTextOverflow overflow, bool* full_filled);
   std::unique_ptr<tttext::LayoutRegion> LayoutParagraph(
       MarkdownContext* context, tttext::Paragraph* paragraph, float width,
       tttext::LayoutMode width_mode, float height, int max_lines,

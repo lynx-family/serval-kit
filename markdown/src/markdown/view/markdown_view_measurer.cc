@@ -150,7 +150,6 @@ SizeF MarkdownViewMeasurer::Measure(MeasureSpec spec) {
   if (needs_measure_) {
     InitialDocument();
     document_->SetMaxSize(spec.width_, spec.height_);
-    document_->ClearForParse();
     if (source_type_ == SourceType::kMarkdown) {
       MarkdownParserImpl::ParseMarkdown(parser_type_, document_.get(),
                                         parser_ud_);

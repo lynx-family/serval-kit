@@ -215,16 +215,15 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
   struct ExposureKey {
     std::string url_{};
     int32_t char_index_{0};
-    std::string content_{};
+    // Retains the source document for link callbacks after a document change.
+    std::shared_ptr<const MarkdownLink> link_;
 
     bool operator==(const ExposureKey& other) const {
-      return url_ == other.url_ && char_index_ == other.char_index_ &&
-             content_ == other.content_;
+      return url_ == other.url_ && char_index_ == other.char_index_;
     }
     struct Hash {
       size_t operator()(const ExposureKey& key) const {
         auto hash = std::hash<std::string>{}(key.url_);
-        hash ^= std::hash<std::string>{}(key.content_) << 1;
         hash ^= std::hash<int>{}(key.char_index_) << 2;
         return hash;
       }

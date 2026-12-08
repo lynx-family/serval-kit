@@ -10,9 +10,10 @@ namespace serval::markdown {
 
 PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
     tttext::TextLine* cursor_line, serval::markdown::PointF cursor_position,
-    PointF region_offset, tttext::RunDelegate* cursor, float page_width,
+    PointF region_offset, MarkdownDrawable* cursor, float page_width,
     MarkdownVerticalAlign align) {
-  cursor->Layout();
+  cursor->Measure(
+      {.width_ = page_width, .width_mode_ = tttext::LayoutMode::kAtMost});
   auto cursor_width = cursor->GetAdvance();
   auto cursor_ascent = -cursor->GetAscent();
   auto cursor_descent = cursor->GetDescent();
@@ -47,8 +48,8 @@ PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
   return cursor_position;
 }
 
-std::unique_ptr<tttext::RunDelegate>
-MarkdownCharTypewriterDrawer::CreateEllipsis(float text_size, uint32_t color) {
+std::unique_ptr<MarkdownDrawable> MarkdownCharTypewriterDrawer::CreateEllipsis(
+    float text_size, uint32_t color) {
   auto paragraph = tttext::Paragraph::Create();
   tttext::Style style;
   style.SetFontDescriptor(
@@ -64,7 +65,7 @@ MarkdownCharTypewriterDrawer::MarkdownCharTypewriterDrawer(
     MarkdownContext* context, tttext::ICanvasHelper* canvas,
     int32_t max_char_count, MarkdownResourceLoader* loader,
     const MarkdownTypewriterCursorStyle& style, bool draw_cursor_if_complete,
-    tttext::RunDelegate* custom_typewriter_cursor)
+    MarkdownDrawable* custom_typewriter_cursor)
     : MarkdownDrawer(canvas, context),
       style_(&style),
       max_char_count_(max_char_count),
@@ -217,7 +218,7 @@ int32_t MarkdownCharTypewriterDrawer::GetVisibleTableRowCount(
   return row_count;
 }
 
-tttext::RunDelegate* MarkdownCharTypewriterDrawer::LoadTypewriterCursor(
+MarkdownDrawable* MarkdownCharTypewriterDrawer::LoadTypewriterCursor(
     float size, uint32_t color) {
   if (custom_typewriter_cursor_ != nullptr) {
     return custom_typewriter_cursor_;

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "markdown/layout/markdown_layout.h"
 #include "markdown/parser/impl/markdown_parser_impl.h"
 #include "markdown/parser/markdown_dom_node.h"
+#include "markdown/parser/markdown_parser.h"
 #include "markdown/style/markdown_style_initializer.h"
 #include "markdown/style/markdown_style_reader.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
@@ -139,15 +141,102 @@ TEST(MarkdownConverterTest, ConvertsLogicalTextAlignments) {
 
 TEST(MarkdownInlineViewWrapperTest, ReplacementUsesCenterAlignment) {
   auto view = std::make_shared<RecordingMeasureDrawable>(SizeF{10, 10});
-  MarkdownInlineViewWrapper wrapper(view, 120, 80, 20);
+  MarkdownInlineViewWrapper wrapper(view, 20);
 
-  const auto result = wrapper.Measure(MeasureSpec{});
+  const auto result = wrapper.Measure({.width_ = 120, .height_ = 80});
 
   EXPECT_FLOAT_EQ(result.width_, 10);
   EXPECT_FLOAT_EQ(result.height_, 10);
   EXPECT_FLOAT_EQ(result.baseline_, 11.8f);
   EXPECT_FLOAT_EQ(view->last_spec_.width_, 120);
   EXPECT_FLOAT_EQ(view->last_spec_.height_, 80);
+}
+
+TEST(MarkdownParagraphElementTest,
+     MeasuresShapeAndGhostRunsWithTheLayoutWidth) {
+  auto document = MakeDocument(nullptr);
+  auto element = std::make_shared<MarkdownParagraphElement>();
+  element->SetParagraph(tttext::Paragraph::Create());
+  auto block = element->GetBlockStyle();
+  block.padding_left_ = 10;
+  block.margin_right_ = 20;
+  element->SetBlockStyle(block);
+  auto shape = std::make_shared<RecordingMeasureDrawable>(SizeF{15, 20});
+  auto ghost = std::make_shared<RecordingMeasureDrawable>(SizeF{10, 15});
+  element->AddShapeRun(nullptr, shape);
+  element->AddGhostShapeRun(nullptr, ghost);
+  element->SetCharCount(element->GetParagraph()->GetCharCount());
+  document->AddParagraph(element);
+  EXPECT_FLOAT_EQ(shape->GetAdvance(), 0);
+  EXPECT_FLOAT_EQ(ghost->GetAdvance(), 0);
+
+  MarkdownLayout layout(document.get());
+  for (float width : {200.f, 120.f}) {
+    layout.Layout(width, 400, -1);
+    EXPECT_FLOAT_EQ(shape->last_spec_.width_, width - 30);
+    EXPECT_FLOAT_EQ(ghost->last_spec_.width_, width - 30);
+    shape->Layout();
+    EXPECT_FLOAT_EQ(shape->last_spec_.width_, width - 30);
+    EXPECT_FLOAT_EQ(shape->GetAdvance(), 15);
+    EXPECT_FLOAT_EQ(ghost->GetAdvance(), 10);
+  }
+}
+
+TEST(MarkdownParagraphElementTest,
+     RemeasuresCellDelegateAtTheFinalColumnWidth) {
+  class Loader : public MockMarkdownResourceLoader {
+   public:
+    std::shared_ptr<MarkdownDrawable> LoadInlineView(const char*, float width,
+                                                     float) override {
+      load_widths.push_back(width);
+      return view;
+    }
+    std::vector<float> load_widths;
+    std::shared_ptr<RecordingMeasureDrawable> view =
+        std::make_shared<RecordingMeasureDrawable>(SizeF{20, 10});
+  } loader;
+
+  auto document = MakeDocument(&loader);
+  auto style = document->GetStyle();
+  style.table_.border_.border_width_ = 0;
+  style.table_cell_.block_.max_width_ = 150;
+  document->SetStyle(style);
+  document->SetMarkdownContent(
+      "| A | B |\n| --- | --- |\n| ![](inlineview://v) | B |");
+  MarkdownParserImpl::ParseMarkdown("", document.get());
+  EXPECT_TRUE(loader.load_widths.empty());
+  MarkdownLayout layout(document.get());
+  layout.Layout(300, 400, -1);
+  ASSERT_EQ(loader.load_widths, (std::vector<float>{150}));
+  EXPECT_FLOAT_EQ(loader.view->last_spec_.width_, 20);
+  ASSERT_EQ(document->GetInlineViews().size(), 1u);
+}
+
+TEST(MarkdownRefDelegateTest, MeasuresItsChildUsingTheRetainedContext) {
+  auto document = MakeDocument(nullptr);
+  auto paragraph = std::make_shared<MarkdownParagraphElement>();
+  paragraph->SetParagraph(tttext::Paragraph::Create());
+  auto child = std::make_shared<RecordingMeasureDrawable>(SizeF{15, 20});
+  paragraph->AddShapeRun(nullptr, child);
+  auto style = document->GetStyle().ref_;
+  style.block_.margin_left_ = 2;
+  style.block_.margin_right_ = 3;
+  MarkdownRefDelegate ref(document->GetContext(), std::move(paragraph), style,
+                          16);
+  document.reset();
+
+  for (float width : {120.f, 5.f, 80.f}) {
+    const auto size = ref.Measure(
+        {.width_ = width, .width_mode_ = tttext::LayoutMode::kAtMost});
+    EXPECT_FLOAT_EQ(child->last_spec_.width_, width - 5);
+    if (width == 5) {
+      EXPECT_FLOAT_EQ(size.width_, 0);
+      EXPECT_FLOAT_EQ(size.height_, 0);
+      EXPECT_FLOAT_EQ(size.baseline_, 0);
+      continue;
+    }
+    EXPECT_GT(size.height_, 0);
+  }
 }
 
 TEST(MarkdownConverterTest, UsesPerCellHeaderAndAlignmentMetadata) {
@@ -214,15 +303,18 @@ TEST(MarkdownConverterTest, UsesPerCellHeaderAndAlignmentMetadata) {
   const auto& body_cell = converted_table->GetCell(0, 0);
   EXPECT_EQ(body_cell.alignment_, tttext::ParagraphHorizontalAlignment::kRight);
   EXPECT_EQ(body_cell.vertical_alignment_, MarkdownVerticalAlign::kBottom);
-  EXPECT_FLOAT_EQ(
-      body_cell.paragraph_->GetParagraphStyle().GetDefaultStyle().GetTextSize(),
-      17);
+  EXPECT_FLOAT_EQ(body_cell.GetParagraph()
+                      ->GetParagraphStyle()
+                      .GetDefaultStyle()
+                      .GetTextSize(),
+                  17);
 
   const auto& header_cell = converted_table->GetCell(1, 0);
   EXPECT_EQ(header_cell.alignment_,
             tttext::ParagraphHorizontalAlignment::kCenter);
   EXPECT_EQ(header_cell.vertical_alignment_, MarkdownVerticalAlign::kTop);
-  EXPECT_FLOAT_EQ(header_cell.paragraph_->GetParagraphStyle()
+  EXPECT_FLOAT_EQ(header_cell.GetParagraph()
+                      ->GetParagraphStyle()
                       .GetDefaultStyle()
                       .GetTextSize(),
                   31);
@@ -239,7 +331,7 @@ TEST(MarkdownConverterTest, UsesPerCellHeaderAndAlignmentMetadata) {
         std::pair{1, 1}}) {
     const auto& cell =
         converted_table->GetCell(position.first, position.second);
-    EXPECT_EQ(cell.paragraph_->GetParagraphStyle().GetHorizontalAlign(),
+    EXPECT_EQ(cell.GetParagraph()->GetParagraphStyle().GetHorizontalAlign(),
               cell.alignment_);
   }
 }
@@ -596,15 +688,132 @@ TEST(MarkdownConverterTest, UsesUndefinedImageSizeAndFallsBackToAltText) {
 
   TestMarkdownParserImpl::ConvertDomTree(document.get(), &root);
 
-  EXPECT_FLOAT_EQ(loader.desire_width_, -1);
-  EXPECT_FLOAT_EQ(loader.desire_height_, -1);
+  EXPECT_FLOAT_EQ(loader.desire_width_, 0);
+  EXPECT_FLOAT_EQ(loader.desire_height_, 0);
   const auto& elements = document->GetParagraphs();
   ASSERT_EQ(elements.size(), 1u);
-  auto* paragraph_element =
-      static_cast<MarkdownParagraphElement*>(elements[0].get());
-  ASSERT_NE(paragraph_element->GetParagraph(), nullptr);
-  EXPECT_EQ(paragraph_element->GetParagraph()->GetContentString(0, 8),
-            "fallback");
+  const auto* output =
+      static_cast<MarkdownParagraphElement*>(elements[0].get())->GetParagraph();
+  ASSERT_EQ(output->GetCharCount(), 1u);
+  MarkdownLayout(document.get()).Layout(400, 400, -1);
+  EXPECT_FLOAT_EQ(loader.desire_width_, -1);
+  EXPECT_FLOAT_EQ(loader.desire_height_, -1);
+  EXPECT_EQ(output->GetCharCount(), 1u);
+  EXPECT_EQ(document->GetContentByCharPos(0, 1), "fallback\n");
+  EXPECT_GT(document->GetPage()->GetLayoutWidth(), 0);
+}
+
+TEST(MarkdownConverterTest, ListInlineDrawablesFitBesideMarker) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    std::shared_ptr<MarkdownDrawable> LoadImage(const char*, float, float,
+                                                float max_width, float,
+                                                float) override {
+      return Record(max_width);
+    }
+    std::shared_ptr<MarkdownDrawable> LoadInlineView(const char*, float width,
+                                                     float) override {
+      return Record(width);
+    }
+    std::shared_ptr<MarkdownDrawable> LoadFormula(const char*, float, uint32_t,
+                                                  float width, bool) override {
+      return Record(width);
+    }
+    MarkdownReplacementView LoadReplacementView(void*, int32_t, float width,
+                                                float) override {
+      return {.view_ = Record(width), .alt_text_ = "replacement"};
+    }
+    std::shared_ptr<RecordingMeasureDrawable> Record(float width) {
+      drawable = std::make_shared<RecordingMeasureDrawable>(SizeF{width, 20});
+      return drawable;
+    }
+    std::shared_ptr<RecordingMeasureDrawable> drawable;
+  };
+
+  for (std::string_view content :
+       {"- ![](wide.png)", "- ![](inlineview://v)", "- $x$",
+        "- [[![](inlineview://v)]]", "- [[$x$]]", "DOM image",
+        "DOM replacement"}) {
+    SCOPED_TRACE(std::string(content));
+    Loader loader;
+    auto document = MakeDocument(&loader);
+    auto style = document->GetStyle();
+    style.unordered_list_marker_.size_.width_ = 5;
+    style.unordered_list_marker_.block_.margin_left_ = 0;
+    style.unordered_list_marker_.block_.margin_right_ = 3;
+    style.ref_.ref_.background_type_ = MarkdownBackgroundType::kNone;
+    style.ref_.block_.margin_left_ = style.ref_.block_.margin_right_ = 0;
+    document->SetStyle(style);
+    MarkdownDomPlaceHolder replacement;
+    if (content == "DOM image" || content == "DOM replacement") {
+      MarkdownDomList list(MarkdownDomType::kUnorderedList);
+      MarkdownDomListItem item;
+      MarkdownDomNode paragraph(MarkdownDomType::kParagraph);
+      MarkdownDomImage image;
+      image.SetUrl("wide.png");
+      if (content == "DOM image")
+        paragraph.AppendChild(&image);
+      else
+        paragraph.AppendChild(&replacement);
+      item.AppendChild(&paragraph);
+      list.AppendChild(&item);
+      TestMarkdownParserImpl::ConvertDomTree(document.get(), &list);
+    } else {
+      document->SetMarkdownContent(content);
+      MarkdownParserImpl::ParseMarkdown("", document.get());
+    }
+
+    MarkdownLayout layout(document.get());
+    layout.Layout(8, 400, -1);
+    EXPECT_EQ(loader.drawable, nullptr);
+    layout.Layout(200, 400, -1);
+    ASSERT_NE(loader.drawable, nullptr);
+    EXPECT_FLOAT_EQ(loader.drawable->GetAdvance(), 192);
+    EXPECT_FLOAT_EQ(loader.drawable->last_spec_.width_, 192);
+    EXPECT_EQ(document->GetLineCount(), 1);
+    EXPECT_FLOAT_EQ(document->GetPage()->GetRegion(0)->rect_.GetRight(), 200);
+
+    layout.Layout(300, 400, -1);
+    EXPECT_FLOAT_EQ(loader.drawable->last_spec_.width_, 292);
+  }
+}
+
+TEST(MarkdownConverterTest, TableLinkUsesImageAndReplacementAltText) {
+  RecordingResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  MarkdownDomNode root(MarkdownDomType::kSource);
+  MarkdownDomTable table;
+  table.SetAligns({MarkdownTextAlign::kLeft, MarkdownTextAlign::kLeft});
+  MarkdownDomNode row(MarkdownDomType::kTableRow);
+  MarkdownDomTableCell first, second;
+  MarkdownDomRawText prefix(MarkdownDomType::kRawText);
+  AppendText(&first, &prefix, "other");
+  MarkdownDomRawText before(MarkdownDomType::kRawText);
+  AppendText(&second, &before, "前");
+  MarkdownDomLink link;
+  link.SetUrl("url");
+  MarkdownDomImage image;
+  image.SetUrl("invalid");
+  image.SetAltText("图");
+  MarkdownDomPlaceHolder replacement;
+  link.AppendChild(&image);
+  link.AppendChild(&replacement);
+  second.AppendChild(&link);
+  row.AppendChild(&first);
+  row.AppendChild(&second);
+  table.AppendChild(&row);
+  root.AppendChild(&table);
+  TestMarkdownParserImpl::ConvertDomTree(document.get(), &root);
+
+  ASSERT_EQ(document->GetLinks().size(), 1u);
+  const auto result = document->GetLinks()[0];
+  EXPECT_EQ(result.GetContent(), "图");
+  MarkdownLayout layout(document.get());
+  layout.Layout(400, 400, -1);
+  EXPECT_EQ(result.GetContent(), "图replacement");
+  EXPECT_EQ(result.char_start_, 6u);
+  EXPECT_EQ(result.char_count_, 2u);
+  EXPECT_EQ(document->GetContentByCharPos(6, 8), "图replacement\n");
 }
 
 TEST(MarkdownConverterTest, UsesStableConverterNodeIdForReplacement) {
@@ -627,6 +836,11 @@ TEST(MarkdownConverterTest, UsesStableConverterNodeIdForReplacement) {
 
   TestMarkdownParserImpl::ConvertDomTree(document.get(), &root);
 
+  EXPECT_TRUE(loader.replacement_data_.empty());
+  MarkdownLayout layout(document.get());
+  layout.Layout(400, 400, 1);
+  EXPECT_EQ(loader.replacement_data_, (std::vector<void*>{&block_source}));
+  layout.Layout(400, 400, -1);
   ASSERT_EQ(loader.replacement_data_.size(), 2u);
   EXPECT_EQ(loader.replacement_data_[0], &block_source);
   EXPECT_EQ(loader.replacement_data_[1], &inline_source);
@@ -637,6 +851,8 @@ TEST(MarkdownConverterTest, UsesStableConverterNodeIdForReplacement) {
   loader.replacement_ids_.clear();
   TestMarkdownParserImpl::ConvertDomTree(document.get(), &root);
 
+  EXPECT_TRUE(loader.replacement_data_.empty());
+  MarkdownLayout(document.get()).Layout(400, 400, -1);
   ASSERT_EQ(loader.replacement_data_.size(), 2u);
   EXPECT_EQ(loader.replacement_data_[0], &block_source);
   EXPECT_EQ(loader.replacement_data_[1], &inline_source);
@@ -648,7 +864,47 @@ TEST(MarkdownConverterTest, UsesStableConverterNodeIdForReplacement) {
   EXPECT_EQ(inline_views[1].id_, "4");
 }
 
-TEST(MarkdownConverterTest, TableKeepsReplacementMaxWidthStackBalanced) {
+#if MARKDOWN_ENABLE_PARSER_PROVIDER
+TEST(MarkdownConverterTest, RetainsParserOwnedReplacementDataUntilLayout) {
+  class Parser : public MarkdownParser {
+   public:
+    MarkdownDomNode* Parse(std::string_view, void* ud) override {
+      *static_cast<std::weak_ptr<int>*>(ud) = data_;
+      node_.SetData(data_.get());
+      return &node_;
+    }
+
+   private:
+    MarkdownDomPlaceHolder node_;
+    std::shared_ptr<int> data_ = std::make_shared<int>(42);
+  };
+  class Provider : public MarkdownParserProvider {
+   public:
+    std::unique_ptr<MarkdownParser> CreateParser() override {
+      return std::make_unique<Parser>();
+    }
+  };
+  static Provider provider;
+  MarkdownParserProvider::RegisterParserProvider("owned-placeholder",
+                                                 &provider);
+
+  RecordingResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  std::weak_ptr<int> data;
+  MarkdownParserImpl::ParseMarkdown("owned-placeholder", document.get(), &data);
+  ASSERT_FALSE(data.expired());
+  MarkdownLayout(document.get()).Layout(400, 0, -1);
+  ASSERT_FALSE(data.expired());
+  auto* expected_data = data.lock().get();
+  EXPECT_TRUE(loader.replacement_data_.empty());
+  MarkdownLayout(document.get()).Layout(400, 400, -1);
+  EXPECT_EQ(loader.replacement_data_, (std::vector<void*>{expected_data}));
+  EXPECT_TRUE(data.expired());
+  EXPECT_EQ(document->GetContentByCharPos(0, 1), "replacement\n");
+}
+#endif
+
+TEST(MarkdownConverterTest, LoadsReplacementsWithTableAndParagraphWidths) {
   RecordingResourceLoader loader;
   auto document = MakeDocument(&loader);
   auto style = document->GetStyle();
@@ -676,9 +932,11 @@ TEST(MarkdownConverterTest, TableKeepsReplacementMaxWidthStackBalanced) {
 
   TestMarkdownParserImpl::ConvertDomTree(document.get(), &root);
 
+  EXPECT_TRUE(loader.replacement_max_widths_.empty());
+  MarkdownLayout(document.get()).Layout(380, 400, -1);
   ASSERT_EQ(loader.replacement_max_widths_.size(), 2u);
   EXPECT_FLOAT_EQ(loader.replacement_max_widths_[0], 300);
-  EXPECT_FLOAT_EQ(loader.replacement_max_widths_[1], 360);
+  EXPECT_FLOAT_EQ(loader.replacement_max_widths_[1], 340);
 }
 
 }  // namespace

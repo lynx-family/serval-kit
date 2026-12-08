@@ -58,7 +58,7 @@ Range MarkdownSelection::GetCharRangeByPoint(
         FindCellLineAndCharIndex(table, line_index, char_index, point);
     auto& cell = content->GetTable()->GetCell(line_index, char_index);
     auto& region_cell = table->table_->GetCell(line_index, char_index);
-    if (cell.paragraph_ == nullptr || region_cell.region_ == nullptr) {
+    if (!cell.element_ || region_cell.region_ == nullptr) {
       range.start_ = static_cast<int32_t>(cell.char_start_);
       range.end_ = range.start_ + 1;
       return range;
@@ -79,7 +79,7 @@ Range MarkdownSelection::GetCharRangeByPoint(
         auto pos_in_para =
             region_cell.region_->GetLine(cell_line_index)->GetStartCharPos() +
             cell_char_index;
-        range = GetSentenceOfChar(cell.paragraph_.get(), pos_in_para);
+        range = GetSentenceOfChar(cell.GetParagraph(), pos_in_para);
         range.start_ +=
             static_cast<int32_t>(content->GetCharStart() + cell.char_start_);
         range.end_ +=
@@ -532,7 +532,7 @@ void MarkdownSelection::GetTableSelectionRectByCharPos(
     for (int col = 0; col < table->GetColumnCount(); col++) {
       auto& cell = content->GetCell(row, col);
       auto& region_cell = table->GetCell(row, col);
-      if (cell.paragraph_ != nullptr) {
+      if (cell.element_) {
         if (static_cast<int32_t>(cell.char_start_) >= char_pos_end) {
           break;
         } else if (static_cast<int32_t>(cell.char_start_ + cell.char_count_) <
@@ -555,8 +555,7 @@ void MarkdownSelection::GetTableSelectionRectByCharPos(
 
 std::string MarkdownSelection::GetContentByCharPos(
     const serval::markdown::MarkdownPage* page, int32_t char_pos_start,
-    int32_t char_pos_end,
-    std::vector<std::pair<uint32_t, std::string>>* inline_element_alt_strings) {
+    int32_t char_pos_end) {
   std::string content;
   for (auto& region : page->regions_) {
     if (static_cast<int32_t>(region->element_->GetCharStart() +
@@ -569,8 +568,7 @@ std::string MarkdownSelection::GetContentByCharPos(
     } else {
       GetPageRegionContentByCharPos(
           region.get(), char_pos_start - region->element_->GetCharStart(),
-          char_pos_end - region->element_->GetCharStart(), &content,
-          inline_element_alt_strings, region->element_->GetCharStart());
+          char_pos_end - region->element_->GetCharStart(), &content);
     }
   }
   return content;
@@ -578,29 +576,23 @@ std::string MarkdownSelection::GetContentByCharPos(
 
 void MarkdownSelection::GetPageRegionContentByCharPos(
     serval::markdown::MarkdownPageRegion* region, int32_t char_pos_start,
-    int32_t char_pos_end, std::string* content,
-    std::vector<std::pair<uint32_t, std::string>>* inline_element_alt_strings,
-    int32_t char_offset) {
+    int32_t char_pos_end, std::string* content) {
   if (region->element_->GetType() == MarkdownElementType::kParagraph) {
     GetLayoutRegionContentByCharPos(
         reinterpret_cast<MarkdownPageParagraphRegion*>(region)->region_.get(),
-        char_pos_start, char_pos_end, content, inline_element_alt_strings,
-        char_offset, false);
+        char_pos_start, char_pos_end, content, *region->element_, 0, false);
   } else if (region->element_->GetType() == MarkdownElementType::kTable) {
     auto table = reinterpret_cast<MarkdownPageTableRegion*>(region);
     GetTableContentByCharPos(
-        reinterpret_cast<MarkdownTableElement*>(table->element_.get())
-            ->GetTable(),
-        table->table_.get(), char_pos_start, char_pos_end, content,
-        inline_element_alt_strings, char_offset);
+        static_cast<const MarkdownTableElement&>(*table->element_),
+        table->table_.get(), char_pos_start, char_pos_end, content);
   }
 }
 
 void MarkdownSelection::GetLayoutRegionContentByCharPos(
     tttext::LayoutRegion* region, int32_t char_pos_start, int32_t char_pos_end,
-    std::string* content,
-    std::vector<std::pair<uint32_t, std::string>>* inline_element_alt_strings,
-    int32_t char_offset, bool need_add_space) {
+    std::string* content, const MarkdownElement& element,
+    int32_t offset_in_element, bool need_add_space) {
   if (region != nullptr && !region->IsEmpty()) {
     auto& para = *(region->GetLine(0)->GetParagraph());
     auto last_char_index =
@@ -608,46 +600,21 @@ void MarkdownSelection::GetLayoutRegionContentByCharPos(
     char_pos_start = std::max(0, char_pos_start);
     char_pos_end =
         std::min(char_pos_end, static_cast<int32_t>(last_char_index));
-    int32_t char_count = char_pos_end - char_pos_start;
-    auto piece = para.GetContentString(char_pos_start, char_count);
-
-    std::string piece_content;
-    int32_t current_position = 0;
-    for (const auto& alt : *inline_element_alt_strings) {
-      int32_t inline_view_char_offset = static_cast<int32_t>(alt.first);
-      if (inline_view_char_offset >= char_pos_end + char_offset) {
-        break;
-      }
-      if (inline_view_char_offset >= char_pos_start + char_offset &&
-          inline_view_char_offset < char_pos_end + char_offset) {
-        int32_t inline_view_pos =
-            inline_view_char_offset - char_pos_start - char_offset;
-        auto append_piece =
-            para.GetContentString(current_position + char_pos_start,
-                                  inline_view_pos - current_position);
-        piece_content.append(append_piece);
-        piece_content.append(alt.second);
-        current_position = inline_view_pos + 1;
-      }
+    if (char_pos_start < char_pos_end) {
+      element.AppendParagraphText(para, offset_in_element, char_pos_start,
+                                  char_pos_end, *content);
     }
-    if (char_count > current_position) {
-      auto remain_piece = para.GetContentString(
-          current_position + char_pos_start, char_count - current_position);
-      piece_content.append(remain_piece);
-    }
-    (*content).append(piece_content);
 
     if (char_pos_end >= static_cast<int32_t>(para.GetCharCount())) {
-      (*content).append(need_add_space ? " " : "\n");
+      content->append(need_add_space ? " " : "\n");
     }
   }
 }
 
 void MarkdownSelection::GetTableContentByCharPos(
-    MarkdownTable* table, MarkdownTableRegion* region, int32_t char_pos_start,
-    int32_t char_pos_end, std::string* content,
-    std::vector<std::pair<uint32_t, std::string>>* inline_element_alt_strings,
-    int32_t char_offset) {
+    const MarkdownTableElement& element, MarkdownTableRegion* region,
+    int32_t char_pos_start, int32_t char_pos_end, std::string* content) {
+  auto* table = element.GetTable();
   for (int row = 0; row < table->GetRowCount(); row++) {
     for (int col = 0; col < table->GetColumnCount(); col++) {
       auto& cell = table->GetCell(row, col);
@@ -661,8 +628,7 @@ void MarkdownSelection::GetTableContentByCharPos(
         } else {
           GetLayoutRegionContentByCharPos(
               region_cell.region_.get(), char_pos_start - cell.char_start_,
-              char_pos_end - cell.char_start_, content,
-              inline_element_alt_strings, char_offset + cell.char_start_,
+              char_pos_end - cell.char_start_, content, *cell.element_, 0,
               col + 1 != table->GetColumnCount());
         }
       }

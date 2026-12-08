@@ -63,14 +63,17 @@ class MarkdownFormulaNode final : public MarkdownInlineNode {
   MarkdownFormulaNode(std::string_view source, size_t delimiter_size,
                       bool display)
       : MarkdownInlineNode(MarkdownInlineSyntax::kFormula, source),
-        formula_(
-            source.substr(delimiter_size, source.size() - 2 * delimiter_size)),
+        delimiter_size_(delimiter_size),
         display_(display) {}
-  std::string_view GetFormula() const { return formula_; }
+  size_t GetDelimiterSize() const { return delimiter_size_; }
+  std::string_view GetFormula() const {
+    return GetText().substr(delimiter_size_,
+                            GetText().size() - 2 * delimiter_size_);
+  }
   bool IsDisplayMode() const { return display_; }
 
  private:
-  std::string_view formula_;
+  size_t delimiter_size_;
   bool display_;
 };
 class MarkdownHtmlEntityNode : public MarkdownInlineNode {
