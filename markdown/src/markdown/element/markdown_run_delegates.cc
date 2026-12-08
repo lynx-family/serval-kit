@@ -11,8 +11,6 @@
 
 #include "markdown/draw/markdown_path.h"
 #include "markdown/element/markdown_context.h"
-#include "markdown/element/markdown_document.h"
-#include "markdown/parser/markdown_parser.h"
 #include "markdown/utils/markdown_platform.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 namespace serval::markdown {
@@ -43,46 +41,51 @@ void MarkdownTaskListMarkerDelegate::Draw(tttext::ICanvasHelper* canvas,
                    painter.get());
 }
 
-void MarkdownRefDelegate::Layout() {
-  if (layout_)
-    return;
-  if (context_ == nullptr) {
-    return;
+MeasureResult MarkdownRefDelegate::OnMeasure(MeasureSpec spec) {
+  spec.width_ = std::max(0.f, spec.width_ - style_.block_.margin_left_ -
+                                  style_.block_.margin_right_);
+  element_->MeasureDelegates(spec);
+  if (!context_) {
+    return {};
   }
-  paragraph_->GetParagraphStyle().SetHorizontalAlign(
+  auto* paragraph = element_->GetParagraph();
+  paragraph->GetParagraphStyle().SetHorizontalAlign(
       tttext::ParagraphHorizontalAlignment::kLeft);
   auto* layout = context_->GetTextLayout();
   page_ = std::make_unique<tttext::LayoutRegion>(
-      std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+      spec.width_, std::numeric_limits<float>::max(),
       tttext::LayoutMode::kAtMost, tttext::LayoutMode::kAtMost);
   tttext::TTTextContext context;
   context.SetHarmonyShaperForceLowAPI(true);
-  layout->Layout(paragraph_.get(), page_.get(), context);
+  layout->Layout(paragraph, page_.get(), context);
+  if (page_->IsEmpty()) {
+    page_.reset();
+    return {};
+  }
   float text_width = MarkdownPlatform::GetMdLayoutRegionWidth(page_.get());
   float text_height = MarkdownPlatform::GetMdLayoutRegionHeight(page_.get());
-  float text_base_line = page_->GetLine(0)->GetLineBaseLine();
   if (style_.ref_.background_type_ == MarkdownBackgroundType::kCapsule) {
     constexpr float sqrt5_2 = 2.2360679775 * 0.5;
     float diameter = text_height * sqrt5_2;
     width_ = diameter + std::max(0.f, text_width - text_height * 0.5f);
     height_ = diameter;
-    base_line_ = text_base_line + (height_ - text_height) * 0.5;
   } else {
     width_ = text_width;
     height_ = text_height;
-    base_line_ = text_base_line;
   }
-  measure_result_ = {
+  return {
       .width_ =
           width_ + style_.block_.margin_left_ + style_.block_.margin_right_,
       .height_ = height_,
       .baseline_ = base_text_height_,
   };
-  layout_ = true;
 }
 
 void serval::markdown::MarkdownRefDelegate::Draw(tttext::ICanvasHelper* canvas,
                                                  float x, float y) {
+  if (!page_) {
+    return;
+  }
   canvas->Save();
   canvas->Translate(style_.block_.margin_left_ + x, y);
   auto drawer_painter = canvas->CreatePainter();
@@ -129,17 +132,23 @@ MarkdownTextDelegate::MarkdownTextDelegate(
       height_(height),
       block_style_(block) {}
 
-void MarkdownTextDelegate::Layout() {
-  if (layout_) {
-    return;
-  }
-  if (context_ == nullptr) {
-    return;
+std::shared_ptr<MarkdownTextDelegate> MarkdownTextDelegate::FromText(
+    MarkdownContext* context, std::string_view text,
+    const tttext::Style& style) {
+  auto para = tttext::Paragraph::Create();
+  para->AddTextRun(&style, text.data(), static_cast<uint32_t>(text.size()));
+  return std::make_shared<MarkdownTextDelegate>(context, std::move(para), -1,
+                                                -1);
+}
+
+MeasureResult MarkdownTextDelegate::OnMeasure(MeasureSpec spec) {
+  const float width = width_ > 0 ? width_ : spec.width_;
+  if (layout_width_ == width || context_ == nullptr) {
+    return measure_result_;
   }
   auto* layout = context_->GetTextLayout();
   page_ = std::make_unique<tttext::LayoutRegion>(
-      width_ > 0 ? width_ : std::numeric_limits<float>::max(),
-      height_ > 0 ? height_ : std::numeric_limits<float>::max(),
+      width, height_ > 0 ? height_ : std::numeric_limits<float>::max(),
       tttext::LayoutMode::kAtMost, tttext::LayoutMode::kAtMost);
   tttext::TTTextContext context;
   context.SetHarmonyShaperForceLowAPI(true);
@@ -188,7 +197,8 @@ void MarkdownTextDelegate::Layout() {
   if (height_ > 0) {
     measure_result_.height_ = height_;
   }
-  layout_ = true;
+  layout_width_ = width;
+  return measure_result_;
 }
 
 void MarkdownTextDelegate::Draw(tttext::ICanvasHelper* canvas, float x,
@@ -289,12 +299,12 @@ void RoundRectImageWrapper::Draw(tttext::ICanvasHelper* canvas, float x,
   canvas->Restore();
 }
 
-void ImageWithCaption::Layout() {
-  image_->Measure(MeasureSpec{});
-  if (!layout_ && context_ != nullptr) {
+MeasureResult ImageWithCaption::OnMeasure(MeasureSpec spec) {
+  image_->Measure(spec);
+  if (layout_width_ != spec.width_ && context_ != nullptr) {
     auto* layout = context_->GetTextLayout();
     region_ = std::make_unique<tttext::LayoutRegion>(
-        max_width_, std::numeric_limits<float>::max(),
+        spec.width_, std::numeric_limits<float>::max(),
         tttext::LayoutMode::kAtMost, tttext::LayoutMode::kAtMost);
     tttext::TTTextContext context;
     context.SetLastLineCanOverflow(false);
@@ -307,21 +317,18 @@ void ImageWithCaption::Layout() {
         std::make_unique<tttext::LayoutRegion>(content_width, content_height);
     tttext::TTTextContext context2;
     layout->LayoutEx(caption_.get(), region_.get(), context2);
-    layout_ = true;
+    layout_width_ = spec.width_;
   }
   if (region_ == nullptr) {
     width_ = image_->GetAdvance();
     height_ = image_->GetDescent() - image_->GetAscent();
-    measure_result_ = {
-        .width_ = width_, .height_ = height_, .baseline_ = height_};
-    return;
+    return {.width_ = width_, .height_ = height_, .baseline_ = height_};
   }
   const auto content_width = region_->GetPageWidth();
   const auto content_height = region_->GetPageHeight();
   width_ = std::max(image_->GetAdvance(), content_width);
   height_ = image_->GetDescent() - image_->GetAscent() + content_height;
-  measure_result_ = {
-      .width_ = width_, .height_ = height_, .baseline_ = height_};
+  return {.width_ = width_, .height_ = height_, .baseline_ = height_};
 }
 void ImageWithCaption::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
   auto align = align_;

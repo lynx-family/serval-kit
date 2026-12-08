@@ -47,10 +47,9 @@ class L_EXPORT MarkdownSelection {
       const MarkdownPage* page, int32_t char_pos_start, int32_t char_pos_end,
       RectType type = RectType::kSelection,
       RectCoordinate coordinate = RectCoordinate::kAbsolute);
-  static std::string GetContentByCharPos(
-      const MarkdownPage* page, int32_t char_pos_start, int32_t char_pos_end,
-      std::vector<std::pair<uint32_t, std::string>>*
-          inline_element_alt_strings);
+  static std::string GetContentByCharPos(const MarkdownPage* page,
+                                         int32_t char_pos_start,
+                                         int32_t char_pos_end);
   static int GetPageCharCount(const MarkdownPage* page);
   static int GetLineCount(const MarkdownPage* page);
   static std::vector<int32_t> GetLineEndCharIndices(const MarkdownPage* page);
@@ -144,21 +143,22 @@ class L_EXPORT MarkdownSelection {
       int32_t char_pos_end, std::vector<RectF>* rect_ptr, PointF offset,
       RectType type, RectCoordinate coordinate, RectF clip_rect);
 
-  static void GetPageRegionContentByCharPos(
-      MarkdownPageRegion* region, int32_t char_pos_start, int32_t char_pos_end,
-      std::string* content,
-      std::vector<std::pair<uint32_t, std::string>>* inline_element_alt_strings,
-      int32_t char_offset);
-  static void GetLayoutRegionContentByCharPos(
-      tttext::LayoutRegion* region, int32_t char_pos_start,
-      int32_t char_pos_end, std::string* content,
-      std::vector<std::pair<uint32_t, std::string>>* inline_element_alt_strings,
-      int32_t char_offset, bool need_add_space);
-  static void GetTableContentByCharPos(
-      MarkdownTable* table, MarkdownTableRegion* region, int32_t char_pos_start,
-      int32_t char_pos_end, std::string* content,
-      std::vector<std::pair<uint32_t, std::string>>* inline_element_alt_strings,
-      int32_t char_offset);
+  static void GetPageRegionContentByCharPos(MarkdownPageRegion* region,
+                                            int32_t char_pos_start,
+                                            int32_t char_pos_end,
+                                            std::string* content);
+  static void GetLayoutRegionContentByCharPos(tttext::LayoutRegion* region,
+                                              int32_t char_pos_start,
+                                              int32_t char_pos_end,
+                                              std::string* content,
+                                              const MarkdownElement& element,
+                                              int32_t offset_in_element,
+                                              bool need_add_space);
+  static void GetTableContentByCharPos(const MarkdownTableElement& element,
+                                       MarkdownTableRegion* region,
+                                       int32_t char_pos_start,
+                                       int32_t char_pos_end,
+                                       std::string* content);
 
   static Range GetSentenceOfChar(tttext::Paragraph* paragraph,
                                  int32_t char_pos);

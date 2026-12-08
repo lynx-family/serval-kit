@@ -5,12 +5,15 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_ELEMENT_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_ELEMENT_H_
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "markdown/style/markdown_style.h"
 #include "markdown/style/markdown_style_initializer.h"
 #include "markdown/utils/markdown_definition.h"
+#include "markdown/utils/markdown_textlayout_headers.h"
 
 namespace serval::markdown {
 enum class MarkdownElementType { kNone, kParagraph, kTable, kBlock, kListItem };
@@ -32,6 +35,11 @@ enum class MarkdownSyntaxType : uint8_t {
   kQuote,
   kTable,
   kSplit,
+};
+
+struct MarkdownShapeRunAltText {
+  uint32_t offset_in_element;
+  std::string text;
 };
 
 class MarkdownElement {
@@ -80,6 +88,18 @@ class MarkdownElement {
   MarkdownTextAlign GetLastLineAlign() const { return last_line_align_; }
   void SetLastLineAlign(MarkdownTextAlign align) { last_line_align_ = align; }
 
+  size_t AddShapeRunAltText(uint32_t offset_in_element, std::string_view text);
+  void AppendParagraphText(const tttext::Paragraph& paragraph,
+                           uint32_t paragraph_offset_in_element, uint32_t start,
+                           uint32_t end, std::string& content) const;
+  const std::vector<MarkdownShapeRunAltText>& GetShapeRunAltTexts() const {
+    return shape_run_alt_texts_;
+  }
+
+ private:
+  friend class MarkdownLayout;
+  std::vector<MarkdownShapeRunAltText> shape_run_alt_texts_;
+
  protected:
   MarkdownElementType type_;
   MarkdownBlockStylePart block_style_;
@@ -99,19 +119,19 @@ class MarkdownBlockElement : public MarkdownElement {
  public:
   MarkdownBlockElement() : MarkdownElement(MarkdownElementType::kBlock) {}
   ~MarkdownBlockElement() override = default;
-  void AddChild(std::unique_ptr<MarkdownElement> child) {
+  void AddChild(std::shared_ptr<MarkdownElement> child) {
     children_.emplace_back(std::move(child));
   }
   int32_t GetChildCount() const {
     return static_cast<int32_t>(children_.size());
   }
   MarkdownElement* GetChild(int32_t index) { return children_[index].get(); }
-  std::vector<std::unique_ptr<MarkdownElement>>& GetChildren() {
+  std::vector<std::shared_ptr<MarkdownElement>>& GetChildren() {
     return children_;
   }
 
  private:
-  std::vector<std::unique_ptr<MarkdownElement>> children_;
+  std::vector<std::shared_ptr<MarkdownElement>> children_;
 };
 
 }  // namespace serval::markdown

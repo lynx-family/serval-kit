@@ -20,12 +20,43 @@
 #include "markdown/utils/markdown_textlayout_headers.h"
 struct line;
 namespace serval::markdown {
+class MarkdownDrawable;
 class MarkdownDocument;
-class MarkdownResourceLoader;
 struct MarkdownParseContext {
   std::vector<int32_t> para_stack_;
-  std::unique_ptr<tttext::Paragraph> current_paragraph_{nullptr};
-  std::unique_ptr<MarkdownTable> current_table_{nullptr};
+  std::vector<std::shared_ptr<MarkdownElement>> element_stack_;
+
+  void PushElement(std::shared_ptr<MarkdownElement> element,
+                   uint32_t char_start) {
+    element->SetCharStart(char_start);
+    element_stack_.push_back(std::move(element));
+  }
+  void PushParagraph(uint32_t char_start) {
+    auto element = std::make_shared<MarkdownParagraphElement>();
+    element->SetParagraph(tttext::Paragraph::Create());
+    PushElement(std::move(element), char_start);
+  }
+  std::shared_ptr<MarkdownElement> PopElement() {
+    auto element = std::move(element_stack_.back());
+    element_stack_.pop_back();
+    return element;
+  }
+  std::shared_ptr<MarkdownParagraphElement> PopParagraph() {
+    return std::static_pointer_cast<MarkdownParagraphElement>(PopElement());
+  }
+  MarkdownElement* GetCurrentElement() const {
+    return element_stack_.empty() ? nullptr : element_stack_.back().get();
+  }
+  MarkdownParagraphElement* GetParagraphElement() const {
+    return static_cast<MarkdownParagraphElement*>(GetCurrentElement());
+  }
+  tttext::Paragraph* GetParagraph() const {
+    auto* element = GetCurrentElement();
+    if (!element || element->GetType() != MarkdownElementType::kParagraph)
+      return nullptr;
+    return GetParagraphElement()->GetParagraph();
+  }
+
   std::string extra_class_{};
   MarkdownBlockStylePart block_style_;
   MarkdownBorderStylePart border_style_;
@@ -48,7 +79,6 @@ struct MarkdownParseContext {
   uint32_t markdown_end_{std::numeric_limits<uint32_t>::max()};
   uint32_t processed_markdown_length_{0};
   bool enable_split_render_{true};
-  float max_width_{-1};
   float indent_{0};
   Range markdown_source_range_{0, 0};
   std::vector<int32_t> lines_offset_;
@@ -119,6 +149,8 @@ class MarkdownParserEmbed {
   void AppendImgToParagraph(MarkdownImageNode* node, tttext::Paragraph* para,
                             const tttext::Style& base_style,
                             uint32_t char_offset, uint32_t markdown_offset);
+  std::shared_ptr<MarkdownParagraphElement> ParseImageAltText(
+      const std::string& alt, const tttext::Style& base_style);
   void AppendFormula(MarkdownFormulaNode* node, tttext::Paragraph* para,
                      const tttext::Style& style, uint32_t char_offset,
                      uint32_t markdown_offset);
@@ -135,7 +167,7 @@ class MarkdownParserEmbed {
                           const tttext::Style& base_style, uint32_t char_offset,
                           uint32_t markdown_offset);
   void AppendDoubleSquareBracket(MarkdownInlineNode* node,
-                                 tttext::Paragraph* para,
+
                                  const tttext::Style& base_style,
                                  uint32_t char_offset,
                                  uint32_t markdown_offset);
@@ -143,14 +175,14 @@ class MarkdownParserEmbed {
   static void AppendInlineBorderLeft(const MarkdownBlockStylePart& block,
                                      const MarkdownBorderStylePart& border,
                                      MarkdownBackgroundStylePart* background,
-                                     tttext::Paragraph* para,
+                                     MarkdownParagraphElement* element,
                                      tttext::Style* style);
   static void AppendInlineBorderRight(MarkdownDocument* document,
                                       const MarkdownBaseStylePart& base,
                                       const MarkdownBlockStylePart& block,
                                       const MarkdownBorderStylePart& border,
                                       MarkdownBackgroundStylePart* background,
-                                      tttext::Paragraph* para,
+                                      MarkdownParagraphElement* element,
                                       uint32_t char_offset_start,
                                       uint32_t char_offset_end);
 
@@ -211,7 +243,6 @@ class MarkdownParserEmbed {
 
   MarkdownParseContext context_{};
   MarkdownStyle style_{};
-  MarkdownResourceLoader* loader_{nullptr};
   MarkdownDocument* document_{nullptr};
   friend class MarkdownLayout;
   friend class MarkdownDocument;

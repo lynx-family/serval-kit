@@ -5,6 +5,7 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_LIST_ITEM_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_LIST_ITEM_H_
 #include <memory>
+#include <utility>
 #include "markdown/element/markdown_drawable.h"
 #include "markdown/element/markdown_element.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
@@ -13,13 +14,16 @@ class MarkdownListItem : public MarkdownBlockElement {
  public:
   MarkdownListItem() { type_ = MarkdownElementType::kListItem; }
   ~MarkdownListItem() override = default;
-  void SetMarker(const std::shared_ptr<MarkdownDrawable>& delegate) {
-    marker_ = delegate;
+  void SetMarker(std::shared_ptr<MarkdownDrawable> delegate, float width) {
+    marker_ = std::move(delegate);
+    marker_width_ = width;
   }
+  float GetMarkerWidth() const { return marker_width_; }
   const std::shared_ptr<MarkdownDrawable>& GetMarker() const { return marker_; }
 
  protected:
   std::shared_ptr<MarkdownDrawable> marker_;
+  float marker_width_{0};
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_LIST_ITEM_H_

@@ -12,7 +12,9 @@
 #include "../mock_platform/mock_markdown_resource_loader.h"
 #include "markdown/draw/markdown_drawer.h"
 #include "markdown/element/markdown_paragraph.h"
+#include "markdown/layout/markdown_layout.h"
 #include "markdown/layout/markdown_selection.h"
+#include "markdown/parser/impl/markdown_parser_impl.h"
 #include "markdown/style/markdown_style_reader.h"
 #include "markdown/utils/markdown_screen_metrics.h"
 #include "markdown/utils/markdown_string_utils.h"
@@ -71,6 +73,141 @@ TEST(MarkdownViewMeasurerTest, DashedDecorationScalesWithDensity) {
   MarkdownScreenMetrics::SetDensity(original);
 }
 
+TEST(MarkdownViewMeasurerTest, LoadsShapeRunsAfterParseWithLayoutWidth) {
+  class Loader : public testing::MockMarkdownResourceLoader {
+   public:
+    std::shared_ptr<MarkdownDrawable> LoadImage(const char* src, float width,
+                                                float height, float max_width,
+                                                float max_height,
+                                                float radius) override {
+      calls.emplace_back(src);
+      EXPECT_FLOAT_EQ(max_width, 300);
+      return MockMarkdownResourceLoader::LoadImage(
+          src, width, height, max_width, max_height, radius);
+    }
+    std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id,
+                                                     float width,
+                                                     float height) override {
+      calls.emplace_back(id);
+      EXPECT_FLOAT_EQ(width, 300);
+      return std::make_shared<testing::MockImage>(id, 15, 40, width, height, 0);
+    }
+    std::shared_ptr<MarkdownDrawable> LoadFormula(const char* text, float size,
+                                                  uint32_t color, float width,
+                                                  bool display) override {
+      calls.emplace_back(text);
+      EXPECT_FLOAT_EQ(width, std::string_view(text) == "inside" ? 296 : 300);
+      return std::make_shared<testing::MockImage>(text, 60, 70, width, -1, 0);
+    }
+    std::vector<std::string> calls;
+  } loader;
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownDocument document(context, &loader);
+  auto style = MarkdownStyleReader::ReadStyle({}, &loader, context.get());
+  style.ref_.block_.margin_left_ = 2;
+  style.ref_.block_.margin_right_ = 2;
+  style.image_.image_.alt_image_ = "backup";
+  style.table_.border_.border_width_ = 0;
+  style.truncation_.truncation_.truncation_type_ =
+      MarkdownTruncationType::kView;
+  style.truncation_.truncation_.content_ = "more";
+  document.SetStyle(style);
+  document.SetMaxSize(500, 500);
+  document.SetMarkdownContent("![](discarded)");
+  MarkdownParserImpl::ParseMarkdown("", &document);
+  document.SetMarkdownContent(
+      "[[![](discarded-reference)]]\n\n![alt](invalid)![](inlineview://"
+      "inline)[[ref $inside$]]$x$\n\n![](blockview://block)\n\n| cell |\n| --- "
+      "|\n| "
+      "![](table-image) |");
+  MarkdownParserImpl::ParseMarkdown("", &document);
+  ASSERT_TRUE(loader.calls.empty());
+  ASSERT_EQ(document.GetParagraphs().size(), 3u);
+  EXPECT_EQ(document.GetParagraphs()[0]->GetCharCount(), 3u);
+  EXPECT_EQ(document.GetParagraphs()[1]->GetCharStart(), 3u);
+
+  MarkdownLayout layout(&document);
+  layout.Layout(300, 0, -1);
+  EXPECT_TRUE(loader.calls.empty());
+
+  layout.Layout(300, 500, 1);
+  EXPECT_EQ(loader.calls,
+            (std::vector<std::string>{"invalid", "backup", "inline", "inside",
+                                      "x", "more"}));
+  ASSERT_EQ(document.GetInlineViews().size(), 1u);
+  loader.calls.clear();
+
+  layout.Layout(300, 500, 2);
+  EXPECT_EQ(loader.calls, (std::vector<std::string>{"block"}));
+  ASSERT_EQ(document.GetImages().size(), 1u);
+  EXPECT_EQ(document.GetImages()[0].url_, "invalid");
+  EXPECT_EQ(document.GetImages()[0].char_index_, 0);
+  ASSERT_EQ(document.GetInlineViews().size(), 2u);
+  EXPECT_EQ(document.GetInlineViews()[0].char_index_, 1);
+  EXPECT_EQ(document.GetInlineViews()[1].char_index_, 3);
+  EXPECT_EQ(document.GetContentByCharPos(2, 3), "$x$\n");
+  EXPECT_GE(document.GetPage()->GetRegion(0)->rect_.GetHeight(), 70);
+  EXPECT_FLOAT_EQ(document.GetPage()->GetRegion(1)->rect_.GetWidth(), 300);
+
+  loader.calls.clear();
+  layout.Layout(300, 500, -1);
+  EXPECT_EQ(loader.calls, (std::vector<std::string>{"table-image"}));
+  ASSERT_EQ(document.GetImages().size(), 2u);
+  EXPECT_EQ(document.GetImages()[1].url_, "table-image");
+}
+
+TEST(MarkdownViewMeasurerTest,
+     ReferenceResourcesKeepAltTextInTheirOwnParagraph) {
+  testing::MockMarkdownResourceLoader loader;
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownDocument document(context, &loader);
+  document.SetStyle(MarkdownStyleReader::ReadStyle({}, &loader, context.get()));
+  document.SetMarkdownContent(
+      "A[[$x$]]B\n\n| one | two |\n| --- | --- |\n"
+      "| P[[ref [[![inner](first)]] ![outer](second)]]Q | ![outside](other) |");
+  MarkdownParserImpl::ParseMarkdown("", &document);
+  EXPECT_TRUE(document.GetImages().empty());
+
+  MarkdownLayout layout(&document);
+  layout.Layout(400, 500, 1);
+  EXPECT_EQ(document.GetContentByCharPos(0, 1), "A");
+  EXPECT_EQ(document.GetContentByCharPos(0, 2), "AB\n");
+  EXPECT_TRUE(document.GetImages().empty());
+
+  for (int pass = 0; pass < 2; ++pass) {
+    layout.Layout(400, 500, -1);
+    EXPECT_EQ(document.GetLineTexts(),
+              (std::vector<std::string>{"AB", "one two", "PQ outside"}));
+    ASSERT_EQ(document.GetImages().size(), 3u);
+    EXPECT_EQ(document.GetImages()[0].url_, "first");
+    EXPECT_EQ(document.GetImages()[1].url_, "second");
+    EXPECT_EQ(document.GetImages()[2].url_, "other");
+  }
+}
+
+TEST(MarkdownViewMeasurerTest, CopiesAltTextFromLaidOutElementsAfterReparse) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  testing::MockMarkdownResourceLoader loader;
+  MarkdownDocument document(context, &loader);
+  document.SetStyle(MarkdownStyleReader::ReadStyle({}, &loader, context.get()));
+  document.SetMarkdownContent(
+      "![first](a)\n\n| A | B |\n| --- | --- |\n"
+      "| ![left](b) | ![right](c) |\n\n$x$");
+  MarkdownParserImpl::ParseMarkdown("", &document);
+  MarkdownLayout layout(&document);
+  layout.Layout(400, 1000, -1);
+
+  document.SetMarkdownContent("![next](d)");
+  MarkdownParserImpl::ParseMarkdown("", &document);
+  EXPECT_EQ(document.GetContentByCharPos(0, 6),
+            "first\nA B\nleft right\n$x$\n");
+  EXPECT_EQ(document.GetLineTexts(),
+            (std::vector<std::string>{"first", "A B", "left right", "$x$"}));
+
+  layout.Layout(400, 1000, -1);
+  EXPECT_EQ(document.GetContentByCharPos(0, 1), "next\n");
+}
+
 TEST(MarkdownViewMeasurerTest, PendingAndReadyFormulaSourceMapping) {
   class Loader : public testing::MockMarkdownResourceLoader {
    public:
@@ -105,7 +242,8 @@ TEST(MarkdownViewMeasurerTest, PendingAndReadyFormulaSourceMapping) {
 
   measurer.SetResourceLoader(&default_loader);
   measurer.Measure({});
-  EXPECT_EQ(measurer.GetDocument()->GetContentByCharPos(0, 1), "$");
+  EXPECT_EQ(measurer.GetDocument()->GetContentByCharPos(0, 1), "$$\nx_1\n$$");
+  EXPECT_EQ(measurer.GetDocument()->CharOffsetToMarkdownOffset(1), 15);
   EXPECT_EQ(measurer.GetDocument()->GetContentByCharPos(0, 100),
             "$$\nx_1\n$$Z\n");
 }

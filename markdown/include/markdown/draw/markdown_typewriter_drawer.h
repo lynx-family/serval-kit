@@ -23,7 +23,7 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
                                MarkdownResourceLoader* loader,
                                const MarkdownTypewriterCursorStyle& style,
                                bool draw_cursor_if_complete,
-                               tttext::RunDelegate* custom_typewriter_cursor);
+                               MarkdownDrawable* custom_typewriter_cursor);
   ~MarkdownCharTypewriterDrawer() override = default;
 
   void DrawPage(const MarkdownPage& page) override;
@@ -37,11 +37,11 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
   void DrawRegion(const MarkdownPage& page, uint32_t region_index) override;
 
  protected:
-  std::unique_ptr<tttext::RunDelegate> CreateEllipsis(float text_size,
-                                                      uint32_t color);
+  std::unique_ptr<MarkdownDrawable> CreateEllipsis(float text_size,
+                                                   uint32_t color);
   PointF CalculateCursorPosition(tttext::TextLine* cursor_line,
                                  PointF cursor_position, PointF region_offset,
-                                 tttext::RunDelegate* cursor, float page_width,
+                                 MarkdownDrawable* cursor, float page_width,
                                  MarkdownVerticalAlign align);
   void DrawTypewriterCursor();
 
@@ -51,7 +51,7 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
                  const MarkdownElement& element, tttext::LayoutDrawer* drawer,
                  int32_t row_count) override;
 
-  tttext::RunDelegate* LoadTypewriterCursor(float size, uint32_t color);
+  MarkdownDrawable* LoadTypewriterCursor(float size, uint32_t color);
   int32_t GetAttachmentMaxCharCount(const MarkdownPage& page) const override;
 
  private:
@@ -64,9 +64,9 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
   int32_t draw_char_count_{0};
   bool draw_cursor_if_complete_{false};
 
-  tttext::RunDelegate* typewriter_cursor_{nullptr};
-  std::unique_ptr<tttext::RunDelegate> default_typewriter_cursor_{nullptr};
-  tttext::RunDelegate* custom_typewriter_cursor_{nullptr};
+  MarkdownDrawable* typewriter_cursor_{nullptr};
+  std::unique_ptr<MarkdownDrawable> default_typewriter_cursor_{nullptr};
+  MarkdownDrawable* custom_typewriter_cursor_{nullptr};
 
   PointF cursor_position_{0, 0};
   float max_draw_height_{0};
