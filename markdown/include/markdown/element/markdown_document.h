@@ -37,11 +37,12 @@ enum class MarkdownTouchState : uint8_t {
 };
 struct MarkdownLink {
   std::string url_;
-  std::string content_;
+  std::shared_ptr<const MarkdownElement> element_;
   uint32_t char_start_;
   uint32_t char_count_;
-  tttext::Paragraph* attached_paragraph_;
+  const tttext::Paragraph* attached_paragraph_;
   uint32_t char_start_in_paragraph_;
+  L_EXPORT std::string GetContent() const;
 };
 struct MarkdownImage {
   std::string url_;
@@ -160,7 +161,7 @@ class L_EXPORT MarkdownDocument {
   const std::vector<MarkdownInlineView>& GetInlineViews() {
     return inline_views_;
   }
-  void AddLink(MarkdownLink&& link) { links_.emplace_back(link); }
+  void AddLink(MarkdownLink&& link) { links_.emplace_back(std::move(link)); }
   void AddImage(MarkdownImage image) { images_.emplace_back(std::move(image)); }
   const std::vector<MarkdownImage>& GetImages() { return images_; }
   void AddQuoteRange(Range quote) { quote_range_.emplace_back(quote); }
@@ -193,8 +194,9 @@ class L_EXPORT MarkdownDocument {
   void InheritState(MarkdownDocument* old_document);
 
  private:
-  void SetShapeRunAltString(uint32_t char_offset, std::string_view content);
-  void RemoveLastShapeRunAltString(uint32_t char_offset);
+  void MeasureParagraphDelegates(MarkdownParagraphElement& paragraph,
+                                 float width, float height);
+  void ResolveParagraphTruncation(tttext::ParagraphStyle& style, float width);
   Range GetCharRangeByViewRect(RectF view_rect);
 
  private:
@@ -212,7 +214,6 @@ class L_EXPORT MarkdownDocument {
   std::vector<MarkdownInlineView> inline_views_;
 
   std::vector<std::unique_ptr<MarkdownTextAttachment>> border_attachments_;
-  std::vector<std::pair<uint32_t, std::string>> shape_run_alt_strings_;
 
   // TODO(zhouchaoying): temporarily fix quote border, will be removed next
   // commit
@@ -223,6 +224,8 @@ class L_EXPORT MarkdownDocument {
   MarkdownResourceLoader* loader_{nullptr};
   MarkdownEventListener* event_{nullptr};
 
+  bool truncation_pending_{false};
+  std::shared_ptr<MarkdownDrawable> truncation_placeholder_;
   std::u16string truncation_text_;
   std::shared_ptr<MarkdownDrawable> truncation_delegate_;
 

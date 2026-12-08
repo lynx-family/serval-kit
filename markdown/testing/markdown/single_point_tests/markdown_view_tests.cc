@@ -7,6 +7,7 @@
 #include "../mock_platform/markdown_tests_platform.h"
 #include "../mock_platform/mock_markdown_platform_view.h"
 #include "markdown/markdown_event_listener.h"
+#include "markdown/markdown_exposure_listener.h"
 
 namespace serval::markdown {
 namespace {
@@ -18,7 +19,7 @@ class CountingMarkdownViewMeasureHost final : public MarkdownViewMeasureHost {
   int32_t request_count_{0};
 };
 
-class CountingMarkdownEventListener final : public MarkdownEventListener {
+class CountingMarkdownEventListener : public MarkdownEventListener {
  public:
   void OnParseEnd() override { ++parse_count_; }
   void OnTextOverflow(MarkdownTextOverflow) override {}
@@ -58,6 +59,57 @@ TEST(MarkdownViewTest, GetMarkdownContextReturnsConstructorContext) {
   testing::MockMarkdownMainView main_view(context);
 
   EXPECT_EQ(main_view.GetMarkdownView()->GetMarkdownContext(), context.get());
+}
+
+TEST(MarkdownViewTest, LinkEventsExpandFormulaAltText) {
+  class Listener final : public CountingMarkdownEventListener,
+                         public MarkdownExposureListener {
+   public:
+    void OnLinkClicked(const char*, const char* content) override {
+      clicked = content;
+    }
+    void OnLinkAppear(const char*, const char* content) override {
+      appeared = content;
+    }
+    void OnLinkDisappear(const char*, const char* content) override {
+      disappeared = content;
+    }
+    void OnImageAppear(const char*) override {}
+    void OnImageDisappear(const char*) override {}
+    std::string disappeared;
+    std::string clicked;
+    std::string appeared;
+  } listener;
+  testing::MockMarkdownMainView main_view(
+      testing::CreateTestMarkdownSharedContext());
+  auto* view = main_view.GetMarkdownView();
+  view->SetEventListener(&listener);
+  view->SetExposureListener(&listener);
+  ValueArray tags;
+  tags.emplace_back(Value::MakeString("link"));
+  view->SetArrayProp(MarkdownProps::kExposureTags, tags);
+  view->SetContent("a [show $x$](url) z");
+  main_view.Measure(MakeMeasureSpec());
+  main_view.OnVSync(0);
+  ASSERT_EQ(view->GetLinkContent(), (std::vector<std::string>{"show $x$"}));
+  auto rect = view->GetTextBoundingRect({2, 3});
+  EXPECT_TRUE(main_view.OnTap({rect.GetLeft() + rect.GetWidth() / 2,
+                               rect.GetTop() + rect.GetHeight() / 2},
+                              GestureEventType::kDown));
+  EXPECT_EQ(listener.clicked, "show $x$");
+  EXPECT_EQ(listener.appeared, "show $x$");
+
+  view->SetContent("a [show $y$](url) z");
+  main_view.Measure(MakeMeasureSpec());
+  main_view.OnVSync(1);
+  EXPECT_TRUE(listener.disappeared.empty());
+  EXPECT_EQ(listener.appeared, "show $x$");
+  EXPECT_EQ(view->GetLinkContent(), (std::vector<std::string>{"show $y$"}));
+
+  view->SetContent("a z");
+  main_view.Measure(MakeMeasureSpec());
+  main_view.OnVSync(2);
+  EXPECT_EQ(listener.disappeared, "show $y$");
 }
 
 TEST(MarkdownViewTest, ContentChangeRequestsMeasureOnlyOnMainView) {
