@@ -1,0 +1,17 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+import os
+import runpy
+
+# Evaluated as the Textra solution, after Habitat checks out its pinned revision.
+upstream = runpy.run_path(os.path.join(root_dir, 'DEPS'))['deps']
+deps = {name: upstream[name] for name in (
+    'build', 'third_party/gyp', 'third_party/glfw', 'third_party/harfbuzz',
+    'third_party/rapidjson', 'third_party/skity',
+)}
+deps['third_party/harfbuzz']['patches'] = [
+    os.path.join(root_dir, 'patches', 'harfbuzz', '*.patch'),
+]
+# Textra's default Skity predates PathBuilder.
+deps['third_party/skity']['commit'] = 'c41bad8efb990639f4c5388ee307540b1e448702'

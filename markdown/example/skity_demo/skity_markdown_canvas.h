@@ -135,10 +135,10 @@ class SkityMarkdownCanvas final : public tttext::SkityCanvasHelper,
   }
 
   static skity::Path ToSkityPath(MarkdownPath* path) {
-    skity::Path result;
     if (path == nullptr) {
-      return result;
+      return {};
     }
+    skity::PathBuilder result;
     for (const auto& op : path->path_ops_) {
       switch (op.op_) {
         case MarkdownPath::PathOpType::kArc: {
@@ -180,7 +180,7 @@ class SkityMarkdownCanvas final : public tttext::SkityCanvasHelper,
           break;
       }
     }
-    return result;
+    return result.Detach();
   }
 
   static RectF PathBounds(MarkdownPath* path) {
