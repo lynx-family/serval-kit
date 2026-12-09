@@ -19,8 +19,11 @@
 #include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_marco.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
-struct line;
 namespace serval::markdown {
+namespace discount {
+struct Line;
+}  // namespace discount
+
 class MarkdownDrawable;
 class MarkdownDocument;
 struct MarkdownParseContext {
@@ -110,7 +113,7 @@ class MarkdownParserEmbed {
   static void OnParagraphStart(int type, void* ud) {
     reinterpret_cast<MarkdownParserEmbed*>(ud)->OnParagraphStart(type);
   }
-  static void OnParagraphText(line* line, void* ud) {
+  static void OnParagraphText(discount::Line* line, void* ud) {
     reinterpret_cast<MarkdownParserEmbed*>(ud)->OnParagraphText(line);
   }
   static void OnHeaderNumber(int hn, void* ud) {
@@ -134,14 +137,14 @@ class MarkdownParserEmbed {
 
  private:
   void OnParagraphStart(int type);
-  void OnParagraphText(line* line);
+  void OnParagraphText(discount::Line* line);
   void OnHeaderNumber(int hn);
   void OnParagraphAlign(int align_type);
   void OnListCheck(int checked);
   void OnListIndex(int index);
   void OnListExtraLevel(int level);
   void OnParagraphEnd();
-  void HandleTableLines(line* line);
+  void HandleTableLines(discount::Line* line);
   void ParseInlineSyntax(std::string_view content, tttext::Paragraph* para,
                          const tttext::Style& base_style,
                          bool* have_normal_text, uint32_t char_offset,
