@@ -41,8 +41,8 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
                                                    uint32_t color);
   PointF CalculateCursorPosition(tttext::TextLine* cursor_line,
                                  PointF cursor_position, PointF region_offset,
-                                 MarkdownDrawable* cursor, float page_width,
-                                 MarkdownVerticalAlign align);
+                                 const MarkdownDrawable* cursor,
+                                 float page_width, MarkdownVerticalAlign align);
   void DrawTypewriterCursor();
 
   void DrawTextRegion(tttext::LayoutRegion* page,
