@@ -19,17 +19,19 @@
 
 // #include "config.h"
 
-#include "cstring.h"
-#include "cstring_private.h"
-#include "markdown.h"
+#include "discount_cstring.h"
+#include "discount_cstring_private.h"
+#include "discount_markdown.h"
 // #include "amalloc.h"
+
+namespace serval::markdown::discount {
 
 /* free a (single) line
  */
 void ___mkd_freeLine(Line* ptr) {
   if (ptr->fence_class)
     free(ptr->fence_class);
-  DELETE(ptr->text);
+  Delete(ptr->text);
   free(ptr);
 }
 
@@ -44,9 +46,9 @@ void ___mkd_freeLines(Line* p) {
 /* bye bye footnote.
  */
 void ___mkd_freefootnote(Footnote* f) {
-  DELETE(f->tag);
-  DELETE(f->link);
-  DELETE(f->title);
+  Delete(f->tag);
+  Delete(f->link);
+  Delete(f->title);
   //    if ( f->text) ___mkd_freeParagraph(f->text);
 }
 
@@ -56,9 +58,9 @@ void ___mkd_freefootnotes(MMIOT* f) {
   int i;
 
   if (f->footnotes) {
-    for (i = 0; i < S(f->footnotes->note); i++)
-      ___mkd_freefootnote(&T(f->footnotes->note)[i]);
-    DELETE(f->footnotes->note);
+    for (i = 0; i < f->footnotes->note.size; i++)
+      ___mkd_freefootnote(&f->footnotes->note.text[i]);
+    Delete(f->footnotes->note);
     free(f->footnotes);
   }
 }
@@ -68,14 +70,14 @@ void ___mkd_freefootnotes(MMIOT* f) {
 void ___mkd_initmmiot(MMIOT* f, void* footnotes) {
   if (f) {
     memset(f, 0, sizeof *f);
-    CREATE(f->in);
-    CREATE(f->out);
-    CREATE(f->Q);
+    f->in = {};
+    f->out = {};
+    f->Q = {};
     if (footnotes)
-      f->footnotes = footnotes;
+      f->footnotes = static_cast<footnote_list*>(footnotes);
     else {
-      f->footnotes = malloc(sizeof f->footnotes[0]);
-      CREATE(f->footnotes->note);
+      f->footnotes = static_cast<footnote_list*>(malloc(sizeof(footnote_list)));
+      f->footnotes->note = {};
     }
   }
 }
@@ -84,9 +86,9 @@ void ___mkd_initmmiot(MMIOT* f, void* footnotes) {
  */
 void ___mkd_freemmiot(MMIOT* f, void* footnotes) {
   if (f) {
-    DELETE(f->in);
-    DELETE(f->out);
-    DELETE(f->Q);
+    Delete(f->in);
+    Delete(f->out);
+    Delete(f->Q);
     if (f->footnotes != footnotes)
       ___mkd_freefootnotes(f);
     memset(f, 0, sizeof *f);
@@ -111,7 +113,7 @@ void ___mkd_freeLineRange(Line* anchor, Line* stop) {
 /* clean up everything allocated in __mkd_compile()
  */
 void mkd_cleanup(Document* doc) {
-  if (doc && (doc->magic == VALID_DOCUMENT)) {
+  if (doc && (doc->magic == DISCOUNT_VALID_DOCUMENT)) {
     if (doc->ctx) {
       ___mkd_freemmiot(doc->ctx, 0);
       free(doc->ctx);
@@ -124,9 +126,11 @@ void mkd_cleanup(Document* doc) {
       ___mkd_freeLine(doc->author);
     if (doc->date)
       ___mkd_freeLine(doc->date);
-    if (T(doc->content))
-      ___mkd_freeLines(T(doc->content));
+    if (doc->content.text)
+      ___mkd_freeLines(doc->content.text);
     memset(doc, 0, sizeof doc[0]);
     free(doc);
   }
 }
+
+}  // namespace serval::markdown::discount

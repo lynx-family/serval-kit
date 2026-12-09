@@ -42,7 +42,7 @@ Pod::Spec.new do |s|
                     "markdown/src/markdown/utils/**/*.{h,m,mm,cc}",
                     "markdown/src/markdown/view/**/*.{h,m,mm,cc}",
                     "markdown/src/markdown/platform/ios/**/*.{h,m,mm,cc}",
-                    "markdown/third_party/discount/discount_lite/*.{h,c}"
+                    "markdown/third_party/discount/discount_lite/*.{h,cc}"
 
   s.pod_target_xcconfig = {
     "GCC_PREPROCESSOR_DEFINITIONS" => "OS_IOS=1",

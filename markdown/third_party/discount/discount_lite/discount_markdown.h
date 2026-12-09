@@ -10,18 +10,21 @@
  *
  * This file may have been modified by The Lynx Authors.
  */
-#ifndef MARKDOWN_THIRD_PARTY_DISCOUNT_DISCOUNT_LITE_MARKDOWN_H_
-#define MARKDOWN_THIRD_PARTY_DISCOUNT_DISCOUNT_LITE_MARKDOWN_H_
+#ifndef MARKDOWN_THIRD_PARTY_DISCOUNT_DISCOUNT_LITE_DISCOUNT_MARKDOWN_H_
+#define MARKDOWN_THIRD_PARTY_DISCOUNT_DISCOUNT_LITE_DISCOUNT_MARKDOWN_H_
 // #include "paragraph.h"
 // #include "config.h"
-#include "cstring.h"
+#include "discount_cstring.h"
 #include "stdio.h"
 #ifdef HAVE_INTTYPES_H
 #include <inttypes.h>
 #elif HAVE_STDINT_H
 #include <stdint.h>
 #endif
-#define TABSTOP 4
+
+namespace serval::markdown::discount {
+
+#define DISCOUNT_TABSTOP 4
 /* flags, captured into a named type
  */
 enum {
@@ -32,7 +35,7 @@ enum {
   MKD_NORMAL_LISTITEM, /* disable github-style checkbox lists */
   MKD_TAGTEXT,         /* process text inside an html tag */
   MKD_NO_EXT,          /* don't allow pseudo-protocols */
-#define MKD_NOEXT MKD_NO_EXT
+#define DISCOUNT_MKD_NOEXT ::serval::markdown::discount::MKD_NO_EXT
   MKD_EXPLICITLIST,  /* don't combine numbered/bulletted lists */
   MKD_CDATA,         /* generate code for xml ![CDATA[...]] */
   MKD_NOSUPERSCRIPT, /* no A^B */
@@ -69,19 +72,22 @@ typedef struct {
 
 void mkd_init_flags(mkd_flag_t* p);
 
-#define is_flag_set(flags, item) ((flags)->bit[item])
-#define set_mkd_flag(flags, item) ((flags)->bit[item] = 1)
-#define clear_mkd_flag(flags, item) ((flags)->bit[item] = 0)
+#define DISCOUNT_IS_FLAG_SET(flags, item) ((flags)->bit[item])
+#define DISCOUNT_SET_MKD_FLAG(flags, item) ((flags)->bit[item] = 1)
+#define DISCOUNT_CLEAR_MKD_FLAG(flags, item) ((flags)->bit[item] = 0)
 
-#define COPY_FLAGS(dst, src) memcpy(&dst, &src, sizeof dst)
+#define DISCOUNT_COPY_FLAGS(dst, src) memcpy(&dst, &src, sizeof dst)
 
 void ___mkd_or_flags(mkd_flag_t* dst, mkd_flag_t* src);
 int ___mkd_different(mkd_flag_t* dst, mkd_flag_t* src);
 int ___mkd_any_flags(mkd_flag_t* dst, mkd_flag_t* src);
 
-#define ADD_FLAGS(dst, src) ___mkd_or_flags(dst, src)
-#define DIFFERENT(dst, src) ___mkd_different(dst, src)
-#define ANY_FLAGS(dst, src) ___mkd_any_flags(dst, src)
+#define DISCOUNT_ADD_FLAGS(dst, src) \
+  ::serval::markdown::discount::___mkd_or_flags(dst, src)
+#define DISCOUNT_DIFFERENT(dst, src) \
+  ::serval::markdown::discount::___mkd_different(dst, src)
+#define DISCOUNT_ANY_FLAGS(dst, src) \
+  ::serval::markdown::discount::___mkd_any_flags(dst, src)
 
 /* each input line is read into a Line, which contains the line,
  * the offset of the first non-space character [this assumes
@@ -97,9 +103,9 @@ typedef enum {
   chk_backtick,
   chk_equal
 } line_type;
-typedef struct line {
+struct Line {
   Cstring text;
-  struct line* next;
+  Line* next;
   int dle;         /* leading indent on the line */
   int white_space; /* white space count, '\t' = 4 white space ' ' = 1 white space*/
   int has_pipechar; /* line contains a | */
@@ -109,7 +115,7 @@ typedef struct line {
   char* fence_class; /* fenced code class (ick) */
   int count;
   int markdown_offset;
-} Line;
+};
 
 enum ParagraphType {
   WHITESPACE = 0,
@@ -140,14 +146,14 @@ typedef struct footnote {
   Cstring tag;   /* the tag for the reference link */
   Cstring link;  /* what this footnote points to */
   Cstring title; /* what it's called (TITLE= attribute) */
-                 //  Paragraph *text; /* EXTRA_FOOTNOTE content */
+                 //  Paragraph *text; /* DISCOUNT_EXTRA_FOOTNOTE content */
 
   int height, width; /* dimensions (for image link) */
   int dealloc;       /* deallocation needed? */
   int refnumber;
   int fn_flags;
-#define EXTRA_FOOTNOTE 0x01
-#define REFERENCED 0x02
+#define DISCOUNT_EXTRA_FOOTNOTE 0x01
+#define DISCOUNT_REFERENCED 0x02
 } Footnote;
 
 enum BlockType { bTEXT, bSTAR, bUNDER };
@@ -159,10 +165,10 @@ typedef struct block {
   Cstring b_post;
 } block;
 
-typedef STRING(block) Qblock;
+using Qblock = String<block>;
 
 typedef void (*OnParagraphStart)(int type, void* ud);
-typedef void (*OnParagraphText)(struct line* line, void* ud);
+typedef void (*OnParagraphText)(Line* line, void* ud);
 typedef void (*OnHeaderNumber)(int hn, void* ud);
 typedef void (*OnParagraphAlign)(int align_type, void* ud);
 typedef void (*OnListCheck)(int checked, void* ud);
@@ -189,8 +195,7 @@ struct escaped {
 
 struct footnote_list {
   int reference;
-  STRING(Footnote)
-  note;
+  String<Footnote> note;
 };
 
 /* a magic markdown io thing holds all the data structures needed to
@@ -210,7 +215,7 @@ typedef struct mmiot {
   Callback_data* cb;
 } MMIOT;
 
-#define MKD_EOLN '\r'
+#define DISCOUNT_MKD_EOLN '\r'
 
 /*
  * the mkdio text input functions return a document structure,
@@ -221,13 +226,12 @@ typedef struct mmiot {
  */
 typedef struct document {
   int magic; /* "I AM VALID" magic number */
-#define VALID_DOCUMENT 0x19600731
+#define DISCOUNT_VALID_DOCUMENT 0x19600731
   Line* title;
   Line* author;
   Line* date;
-  ANCHOR(Line)
-  content; /* uncompiled text, not valid after compile() */
-           //  Paragraph *code; /* intermediate code generated by compile() */
+  Anchor<Line> content; /* uncompiled text, not valid after compile() */
+  //  Paragraph *code; /* intermediate code generated by compile() */
   int compiled; /* set after mkd_compile() */
   int dirty;    /* flags or callbacks changed */
   int html;     /* set after (internal) htmlify() */
@@ -254,13 +258,13 @@ extern int mkd_document(Document*, char**);
 extern int mkd_generatehtml(Document*, FILE*);
 extern int mkd_css(Document*, char**);
 extern int mkd_generatecss(Document*, FILE*);
-#define mkd_style mkd_generatecss
+#define DISCOUNT_MKD_STYLE ::serval::markdown::discount::mkd_generatecss
 extern int mkd_xml(char*, int, char**);
 extern int mkd_generatexml(char*, int, FILE*);
 extern void mkd_cleanup(Document*);
 extern int mkd_line(char*, int, char**, mkd_flag_t*);
 extern int mkd_generateline(char*, int, FILE*, mkd_flag_t*);
-#define mkd_text mkd_generateline
+#define DISCOUNT_MKD_TEXT ::serval::markdown::discount::mkd_generateline
 extern void mkd_basename(Document*, char*);
 
 typedef int (*mkd_sta_function_t)(const int, const void*);
@@ -302,10 +306,12 @@ extern int __mkd_io_strget(struct string_stream*);
 /* utility function to do some operation and exit the current function
  * if it fails
  */
-#define DO_OR_DIE(op) \
-  if ((op) == EOF)    \
-    return EOF;       \
-  else                \
+#define DISCOUNT_DO_OR_DIE(op) \
+  if ((op) == EOF)             \
+    return EOF;                \
+  else                         \
     1
 
-#endif  // MARKDOWN_THIRD_PARTY_DISCOUNT_DISCOUNT_LITE_MARKDOWN_H_
+}  // namespace serval::markdown::discount
+
+#endif  // MARKDOWN_THIRD_PARTY_DISCOUNT_DISCOUNT_LITE_DISCOUNT_MARKDOWN_H_
