@@ -10,7 +10,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 cd "${REPO_ROOT}"
 
 source tools/envsetup.sh
-./hab sync .
+./hab sync . --target macos-demo
 
 cmake -S markdown/example/macos -B markdown/example/macos/build -G Ninja
 cmake --build markdown/example/macos/build --target serval_markdown_macos_demo

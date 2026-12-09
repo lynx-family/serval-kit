@@ -15,7 +15,7 @@ SkityMarkdownPlatform::SkityMarkdownPlatform(std::filesystem::path font_root)
     : font_manager_(
           std::make_shared<SkityDemoFontManager>(std::move(font_root))),
       font_collection_(MakeFontCollection(font_manager_)),
-      text_layout_(&font_collection_, tttext::kSelfRendering) {}
+      text_layout_(&font_collection_, tttext::RenderingBackend::kSkity) {}
 
 tttext::TextLayout* SkityMarkdownPlatform::GetTextLayout() {
   return &text_layout_;

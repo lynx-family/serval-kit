@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128">
+  <defs>
+    <clipPath id="clip" clip-rule="evenodd">
+      <path d="M64 0H128V64H64Z M80 16H112V48H80Z"/>
+    </clipPath>
+  </defs>
+  <path fill="red" fill-rule="evenodd" d="M0 0H64V64H0Z M16 16H48V48H16Z"/>
+  <rect x="64" width="64" height="64" fill="blue" clip-path="url(#clip)"/>
+  <g transform="scale(2)">
+    <path d="M4 40H60" fill="none" stroke="blue" stroke-width="4"
+          stroke-dasharray="8 8" vector-effect="non-scaling-stroke"/>
+  </g>
+</svg>

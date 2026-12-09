@@ -11,6 +11,7 @@
 #include "element/SrSVGPattern.h"
 #include "skity/effect/path_effect.hpp"
 #include "skity/geometry/stroke.hpp"
+#include "skity/graphic/path_builder.hpp"
 #include "skity/graphic/path_op.hpp"
 #include "skity/skity.hpp"
 #include "utils/SrFloatComparison.h"
@@ -48,11 +49,11 @@ static bool ClipOversizedPatternFill(::skity::Canvas* canvas,
   if (!matrix.Invert(&inverse)) {
     return false;
   }
-  ::skity::Path clip;
+  ::skity::PathBuilder clip;
   // Keep new boolean-operation edges outside the antialiased canvas clip.
   clip.AddRect(canvas->GetGlobalClipBounds().MakeOutset(1.f, 1.f));
   ::skity::Path result;
-  if (!::skity::PathOp::Execute(path.CopyWithMatrix(matrix), clip,
+  if (!::skity::PathOp::Execute(path.CopyWithMatrix(matrix), clip.Detach(),
                                 ::skity::PathOp::Op::kIntersect, &result)) {
     return false;
   }
@@ -178,7 +179,7 @@ static ::skity::Matrix CreateRadialGradientAspectMatrix(::skity::Rect bound) {
   return CreateAffineMatrix(form);
 }
 
-static void SRSVGArcToBezier(::skity::Path* path, double cx, double cy,
+static void SRSVGArcToBezier(::skity::PathBuilder* path, double cx, double cy,
                              double a, double b, double e1x, double e1y,
                              double theta, double start, double sweep) {
   // Maximum of 45 degrees per cubic Bezier segment
@@ -217,7 +218,7 @@ static void SRSVGArcToBezier(::skity::Path* path, double cx, double cy,
   }
 }
 
-static void SrSVGDrawArc(::skity::Path* path, float x, float y, float x1,
+static void SrSVGDrawArc(::skity::PathBuilder* path, float x, float y, float x1,
                          float y1, float a, float b, float theta,
                          const bool isMoreThanHalf, const bool isPositiveArc) {
   float thetaD = (kPi * theta) / 180;
@@ -299,11 +300,38 @@ static void SrSVGDrawArc(::skity::Path* path, float x, float y, float x1,
   }
 }
 
+static void SetSkityFillType(::skity::Path& path, SrSVGFillRule rule) {
+  const auto fill_type = rule == SR_SVG_EO_FILL
+                             ? ::skity::Path::PathFillType::kEvenOdd
+                             : ::skity::Path::PathFillType::kWinding;
+  if (path.GetFillType() != fill_type) {
+    ::skity::PathBuilder(std::move(path))
+        .SetFillType(fill_type)
+        .DetachTo(&path);
+  }
+}
+
+static ::skity::PathBuilder BuildPolyline(const float* points,
+                                          uint32_t n_points) {
+  ::skity::PathBuilder builder;
+  builder.MoveTo(points[0], points[1]);
+  for (uint32_t i = 1; i < n_points; ++i) {
+    builder.LineTo(points[2 * i], points[2 * i + 1]);
+  }
+  return builder;
+}
+
 SrWinPath::~SrWinPath() {}
 
 void SrWinPath::AddPath(canvas::Path* path) {
   if (auto win_path = static_cast<SrWinPath*>(path)) {
-    path_.AddPath(win_path->path_);
+    ::skity::PathBuilder builder(std::move(path_));
+    if (win_path == this) {
+      builder.AddPath(builder.Snapshot());
+    } else {
+      builder.AddPath(win_path->path_);
+    }
+    builder.DetachTo(&path_);
   }
 }
 
@@ -326,11 +354,7 @@ void SrWinPath::Transform(const float (&xform)[6]) {
 }
 
 void SrWinPath::SetFillType(SrSVGFillRule rule) {
-  if (rule == SR_SVG_EO_FILL) {
-    path_.SetFillType(::skity::Path::PathFillType::kEvenOdd);
-  } else {
-    path_.SetFillType(::skity::Path::PathFillType::kWinding);
-  }
+  SetSkityFillType(path_, rule);
 }
 
 // skity path factory
@@ -338,9 +362,8 @@ void SrWinPath::SetFillType(SrSVGFillRule rule) {
 std::unique_ptr<canvas::Path> SrPathFactorySkity::CreateCircle(float cx,
                                                                float cy,
                                                                float r) {
-  auto path = std::make_unique<SrWinPath>();
-  path->GetSkityPath()->AddCircle(cx, cy, r);
-  return path;
+  ::skity::PathBuilder builder;
+  return std::make_unique<SrWinPath>(builder.AddCircle(cx, cy, r).Detach());
 }
 
 std::unique_ptr<canvas::Path> SrPathFactorySkity::CreateMutable() {
@@ -351,26 +374,24 @@ std::unique_ptr<canvas::Path> SrPathFactorySkity::CreateRect(float x, float y,
                                                              float rx, float ry,
                                                              float width,
                                                              float height) {
-  auto path = std::make_unique<SrWinPath>();
+  ::skity::PathBuilder builder;
   auto rect = ::skity::Rect(x, y, x + width, y + height);
-  path->GetSkityPath()->AddRoundRect(rect, rx, ry);
-  return path;
+  return std::make_unique<SrWinPath>(
+      builder.AddRoundRect(rect, rx, ry).Detach());
 }
 
 std::unique_ptr<canvas::Path> SrPathFactorySkity::CreateLine(float start_x,
                                                              float start_y,
                                                              float end_x,
                                                              float end_y) {
-  auto path = std::make_unique<SrWinPath>();
-  path->GetSkityPath()->MoveTo(start_x, start_y);
-  path->GetSkityPath()->LineTo(end_x, end_y);
-  return path;
+  ::skity::PathBuilder builder;
+  builder.MoveTo(start_x, start_y).LineTo(end_x, end_y);
+  return std::make_unique<SrWinPath>(builder.Detach());
 }
 
 std::unique_ptr<canvas::Path> SrPathFactorySkity::CreateEllipse(
     float center_x, float center_y, float radius_x, float radius_y) {
-  auto path = std::make_unique<SrWinPath>();
-  path->GetSkityPath()->AddCircle(0.f, 0.f, 1.f);
+  auto path = SrPathFactorySkity::CreateCircle(0.f, 0.f, 1.f);
   const float xform[6] = {radius_x, 0.f, 0.f, radius_y, center_x, center_y};
   path->Transform(xform);
   return path;
@@ -381,13 +402,8 @@ std::unique_ptr<canvas::Path> SrPathFactorySkity::CreatePolygon(
   if (!points || n_points < 2) {
     return nullptr;
   }
-  auto path = std::make_unique<SrWinPath>();
-  path->GetSkityPath()->MoveTo(points[0], points[1]);
-  for (uint32_t i = 1; i < n_points; ++i) {
-    path->GetSkityPath()->LineTo(points[2 * i], points[2 * i + 1]);
-  }
-  path->GetSkityPath()->Close();
-  return path;
+  return std::make_unique<SrWinPath>(
+      BuildPolyline(points, n_points).Close().Detach());
 }
 
 std::unique_ptr<canvas::Path> SrPathFactorySkity::CreatePolyline(
@@ -395,19 +411,12 @@ std::unique_ptr<canvas::Path> SrPathFactorySkity::CreatePolyline(
   if (!points || n_points < 2) {
     return nullptr;
   }
-  auto path = std::make_unique<SrWinPath>();
-  path->GetSkityPath()->MoveTo(points[0], points[1]);
-  for (uint32_t i = 1; i < n_points; ++i) {
-    path->GetSkityPath()->LineTo(points[2 * i], points[2 * i + 1]);
-  }
-  return path;
+  return std::make_unique<SrWinPath>(BuildPolyline(points, n_points).Detach());
 }
 
-std::unique_ptr<canvas::Path> SrPathFactorySkity::CreatePath(uint8_t ops[],
-                                                             uint64_t n_ops,
-                                                             float args[],
-                                                             uint64_t n_args) {
-  auto path = std::make_unique<SrWinPath>();
+static ::skity::Path BuildPath(const uint8_t* ops, uint64_t n_ops,
+                               const float* args) {
+  ::skity::PathBuilder path;
   uint64_t iArg = 0;
   float x = .0f, y = .0f;
   float cp1x = .0f, cp1y = .0f, cp2x = .0f, cp2y = .0f;
@@ -416,12 +425,12 @@ std::unique_ptr<canvas::Path> SrPathFactorySkity::CreatePath(uint8_t ops[],
       case SPO_MOVE_TO:
         x = args[iArg++];
         y = args[iArg++];
-        path->GetSkityPath()->MoveTo(x, y);
+        path.MoveTo(x, y);
         break;
       case SPO_LINE_TO:
         x = args[iArg++];
         y = args[iArg++];
-        path->GetSkityPath()->LineTo(x, y);
+        path.LineTo(x, y);
         break;
       case SPO_CUBIC_BEZ:
         cp1x = args[iArg++];
@@ -430,14 +439,14 @@ std::unique_ptr<canvas::Path> SrPathFactorySkity::CreatePath(uint8_t ops[],
         cp2y = args[iArg++];
         x = args[iArg++];
         y = args[iArg++];
-        path->GetSkityPath()->CubicTo(cp1x, cp1y, cp2x, cp2y, x, y);
+        path.CubicTo(cp1x, cp1y, cp2x, cp2y, x, y);
         break;
       case SPO_QUAD_ARC:
         cp1x = args[iArg++];
         cp1y = args[iArg++];
         x = args[iArg++];
         y = args[iArg++];
-        path->GetSkityPath()->QuadTo(cp1x, cp1y, x, y);
+        path.QuadTo(cp1x, cp1y, x, y);
         break;
       case SPO_ELLIPTICAL_ARC: {
         float c1x = args[iArg++], c1y = args[iArg++];
@@ -448,18 +457,24 @@ std::unique_ptr<canvas::Path> SrPathFactorySkity::CreatePath(uint8_t ops[],
         bool sweep = fabs(args[iArg++]) > 1e-6 ? true : false;
         float x = args[iArg++];
         float y = args[iArg++];
-        SrSVGDrawArc(path->GetSkityPath(), c1x, c1y, x, y, rx, ry, angle,
-                     largeArc, sweep);
+        SrSVGDrawArc(&path, c1x, c1y, x, y, rx, ry, angle, largeArc, sweep);
         break;
       }
       case SPO_CLOSE:
-        path->GetSkityPath()->Close();
+        path.Close();
         break;
       default:
         break;
     }
   }
-  return std::move(path);
+  return path.Detach();
+}
+
+std::unique_ptr<canvas::Path> SrPathFactorySkity::CreatePath(uint8_t ops[],
+                                                             uint64_t n_ops,
+                                                             float args[],
+                                                             uint64_t n_args) {
+  return std::make_unique<SrWinPath>(BuildPath(ops, n_ops, args));
 }
 
 void SrPathFactorySkity::Op(canvas::Path* path1, canvas::Path* path2,
@@ -524,7 +539,7 @@ std::unique_ptr<canvas::Path> SrPathFactorySkity::CreateStrokePath(
   ::skity::Path stroke_path;
   stroke.QuadPath(*stroke_source, &quad_path);
   stroke.StrokePath(quad_path, &stroke_path);
-  stroke_path.SetFillType(::skity::Path::PathFillType::kWinding);
+  SetSkityFillType(stroke_path, SR_SVG_FILL);
   return std::make_unique<SrWinPath>(std::move(stroke_path));
 }
 
@@ -947,11 +962,7 @@ void SrSkityCanvas::DrawPathWithRenderState(
   if (!render_state.fill) {
     render_state.fill = &default_fill;
   }
-  if (render_state.fill_rule == SR_SVG_EO_FILL) {
-    path.SetFillType(::skity::Path::PathFillType::kEvenOdd);
-  } else {
-    path.SetFillType(::skity::Path::PathFillType::kWinding);
-  }
+  SetSkityFillType(path, render_state.fill_rule);
 
   if (render_state.fill &&
       render_state.fill->type != SrSVGPaintType::SERVAL_PAINT_NONE) {
@@ -1000,57 +1011,49 @@ void SrSkityCanvas::DrawPathWithRenderState(
 
 void SrSkityCanvas::DrawLine(const char*, float x1, float y1, float x2,
                              float y2, const SrSVGRenderState& render_state) {
-  ::skity::Path path;
-  path.MoveTo(x1, y1);
-  path.LineTo(x2, y2);
+  ::skity::PathBuilder builder;
+  auto path = builder.MoveTo(x1, y1).LineTo(x2, y2).Detach();
   DrawPathWithRenderState(path, render_state);
 }
 
 void SrSkityCanvas::DrawRect(const char* id, float x, float y, float rx,
                              float ry, float width, float height,
                              const SrSVGRenderState& render_state) {
-  ::skity::Path path;
-  path.AddRoundRect({x, y, x + width, y + height}, rx, ry);
+  ::skity::PathBuilder builder;
+  auto path =
+      builder.AddRoundRect({x, y, x + width, y + height}, rx, ry).Detach();
   DrawPathWithRenderState(path, render_state);
 }
 
 void SrSkityCanvas::DrawCircle(const char*, float cx, float cy, float r,
                                const SrSVGRenderState& render_state) {
-  ::skity::Path path;
-  path.AddCircle(cx, cy, r);
+  ::skity::PathBuilder builder;
+  auto path = builder.AddCircle(cx, cy, r).Detach();
   DrawPathWithRenderState(path, render_state);
 }
 
 void SrSkityCanvas::DrawPolygon(const char*, float* points, uint32_t n_points,
                                 const SrSVGRenderState& render_state) {
-  if (n_points < 2)
+  if (!points || n_points < 2) {
     return;
-  ::skity::Path path;
-  path.MoveTo(points[0], points[1]);
-  for (uint32_t i = 1; i < n_points; ++i) {
-    path.LineTo(points[2 * i], points[2 * i + 1]);
   }
-  path.Close();
+  auto path = BuildPolyline(points, n_points).Close().Detach();
   DrawPathWithRenderState(path, render_state);
 }
 
 void SrSkityCanvas::DrawPolyline(const char*, float* points, uint32_t n_points,
                                  const SrSVGRenderState& render_state) {
-  if (n_points < 2)
+  if (!points || n_points < 2) {
     return;
-  ::skity::Path path;
-  path.MoveTo(points[0], points[1]);
-  for (uint32_t i = 1; i < n_points; ++i) {
-    path.LineTo(points[2 * i], points[2 * i + 1]);
   }
+  auto path = BuildPolyline(points, n_points).Detach();
   DrawPathWithRenderState(path, render_state);
 }
 
 void SrSkityCanvas::DrawEllipse(const char*, float center_x, float center_y,
                                 float radius_x, float radius_y,
                                 const SrSVGRenderState& render_state) {
-  ::skity::Path path;
-  path.AddCircle(0.f, 0.f, 1.f);
+  auto path = ::skity::PathBuilder().AddCircle(0.f, 0.f, 1.f).Detach();
   path = path.CopyWithMatrix(::skity::Matrix{
       radius_x, 0.f, center_x, 0.f, radius_y, center_y, 0.f, 0.f, 1.f});
   DrawPathWithRenderState(path, render_state);
@@ -1060,57 +1063,7 @@ void SrSkityCanvas::DrawPath(const char*, uint8_t* ops, uint32_t n_ops,
                              float* args, uint32_t n_args,
                              const SrSVGRenderState& render_state) {
   canvas_->Save();
-  ::skity::Path path;
-  uint64_t iArg = 0;
-  float x = 0.0f, y = 0.0f;
-  float cp1x = 0.0f, cp1y = 0.0f, cp2x = 0.0f, cp2y = 0.0f;
-  for (uint64_t i = 0; i < n_ops; i++) {
-    switch (ops[i]) {
-      case SPO_MOVE_TO:
-        x = args[iArg++];
-        y = args[iArg++];
-        path.MoveTo(x, y);
-        break;
-      case SPO_LINE_TO:
-        x = args[iArg++];
-        y = args[iArg++];
-        path.LineTo(x, y);
-        break;
-      case SPO_CUBIC_BEZ:
-        cp1x = args[iArg++];
-        cp1y = args[iArg++];
-        cp2x = args[iArg++];
-        cp2y = args[iArg++];
-        x = args[iArg++];
-        y = args[iArg++];
-        path.CubicTo(cp1x, cp1y, cp2x, cp2y, x, y);
-        break;
-      case SPO_QUAD_ARC:
-        cp1x = args[iArg++];
-        cp1y = args[iArg++];
-        x = args[iArg++];
-        y = args[iArg++];
-        path.QuadTo(cp1x, cp1y, x, y);
-        break;
-      case SPO_ELLIPTICAL_ARC: {
-        float c1x = args[iArg++], c1y = args[iArg++];
-        float rx = args[iArg++];
-        float ry = args[iArg++];
-        float angle = args[iArg++];
-        bool largeArc = fabs(args[iArg++]) > 1e-6 ? true : false;
-        bool sweep = fabs(args[iArg++]) > 1e-6 ? true : false;
-        float x = args[iArg++];
-        float y = args[iArg++];
-        SrSVGDrawArc(&path, c1x, c1y, x, y, rx, ry, angle, largeArc, sweep);
-        break;
-      }
-      case SPO_CLOSE:
-        path.Close();
-        break;
-      default:
-        break;
-    }
-  }
+  auto path = BuildPath(ops, n_ops, args);
   DrawPathWithRenderState(path, render_state);
   canvas_->Restore();
 }
@@ -1213,13 +1166,7 @@ void SrSkityCanvas::Transform(const float (&form)[6]) {
 
 void SrSkityCanvas::ClipPath(canvas::Path* path, SrSVGFillRule clip_rule) {
   if (auto skity_path = static_cast<SrWinPath*>(path)) {
-    if (clip_rule == SR_SVG_EO_FILL) {
-      skity_path->GetSkityPath()->SetFillType(
-          ::skity::Path::PathFillType::kEvenOdd);
-    } else {
-      skity_path->GetSkityPath()->SetFillType(
-          ::skity::Path::PathFillType::kWinding);
-    }
+    skity_path->SetFillType(clip_rule);
     canvas_->ClipPath(*skity_path->GetSkityPath(),
                       ::skity::Canvas::ClipOp::kIntersect);
   }

@@ -25,3 +25,7 @@ deps = {
         'ignore_in_git': True,
     },
 }
+
+if target == 'macos-demo' and system == 'darwin':
+    deps["./markdown/third_party/lynx-textra"].update(
+        type='solution', deps_file='../../example/macos/DEPS.textra')

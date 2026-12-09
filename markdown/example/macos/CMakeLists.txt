@@ -19,8 +19,9 @@ else ()
 endif ()
 
 execute_process(
-        COMMAND python3 "${TEXTRA_ROOT}/tools/build_cmake_environment.py"
-        --gn-args "${TEXTRA_BUILD_TYPE} use_flutter_cxx=false use_xcode=true"
+        COMMAND "${MARKDOWN_ROOT}/../tools_shared/buildtools/gn/gn"
+        gen out/gn_products_for_cmake --ide=json
+        "--args=${TEXTRA_BUILD_TYPE} use_flutter_cxx=false use_xcode=true"
         WORKING_DIRECTORY "${TEXTRA_ROOT}"
         RESULT_VARIABLE TEXTRA_GN_RESULT
 )
@@ -44,6 +45,7 @@ set(SKITY_GL_BACKEND OFF CACHE BOOL "" FORCE)
 set(SKITY_VK_BACKEND OFF CACHE BOOL "" FORCE)
 set(SKITY_EXAMPLE OFF CACHE BOOL "" FORCE)
 set(SKITY_TEST OFF CACHE BOOL "" FORCE)
+set(SKITY_CAPI_MODULE OFF CACHE BOOL "" FORCE)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)

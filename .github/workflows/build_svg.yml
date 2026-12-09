@@ -58,7 +58,8 @@ jobs:
 
       - name: Lint Podspec File
         run: |
-          POD_VERSION=0.0.1-for-ci-test SERVAL_KIT_COMMIT_ID=${{ github.event.pull_request.head.sha }} bundle exec pod spec lint ServalSVG.podspec --verbose --skip-import-validation --allow-warnings
+          # Lint the checked-out source so fork commits can be validated before they land upstream.
+          POD_VERSION=0.0.1-for-ci-test SERVAL_KIT_COMMIT_ID=${{ github.event.pull_request.head.sha }} bundle exec pod lib lint ServalSVG.podspec --verbose --skip-import-validation --allow-warnings
 
   build-harmony:
     name: Build HarmonyOS

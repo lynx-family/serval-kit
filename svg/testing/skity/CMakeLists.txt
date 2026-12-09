@@ -43,6 +43,9 @@ add_executable(text_runner text_runner.mm)
 target_compile_options(text_runner PRIVATE -fobjc-arc)
 target_link_libraries(text_runner PRIVATE serval_skity_test_backend "-framework Foundation")
 enable_testing()
+add_test(NAME SkityPathGeometry COMMAND pattern_percent_runner
+  "${CMAKE_CURRENT_SOURCE_DIR}/path_geometry.json"
+  "${SERVAL_ROOT}/svg/test_cases" "${CMAKE_CURRENT_BINARY_DIR}/path_geometry")
 add_test(NAME SkityTextSoftware COMMAND text_runner)
 
 if(EXISTS "${SKITY_BUILD_DIR}/CMakeCache.txt")
