@@ -21,7 +21,7 @@ deps = {
     "./markdown/third_party/lynx-textra": {
         'type': 'git',
         'url': 'https://github.com/lynx-family/lynx-textra.git',
-        'commit': 'cce69b948377721b7cd62493956ab6c60b3450ef',
+        'commit': 'ac3587ab49b80a6f9f0933d6e0e8a815f83834f9',
         'ignore_in_git': True,
     },
 }
