@@ -56,6 +56,8 @@ std::pair<float, float> MarkdownLayout::Layout(float width, float height,
             .c_str(),
         width, height);
     if (custom_typewriter_cursor != nullptr) {
+      custom_typewriter_cursor->Measure(
+          {.width_ = width, .width_mode_ = tttext::LayoutMode::kAtMost});
       page_->SetCustomTypewriterCursor(std::move(custom_typewriter_cursor));
     }
   }

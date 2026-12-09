@@ -10,10 +10,8 @@ namespace serval::markdown {
 
 PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
     tttext::TextLine* cursor_line, serval::markdown::PointF cursor_position,
-    PointF region_offset, MarkdownDrawable* cursor, float page_width,
+    PointF region_offset, const MarkdownDrawable* cursor, float page_width,
     MarkdownVerticalAlign align) {
-  cursor->Measure(
-      {.width_ = page_width, .width_mode_ = tttext::LayoutMode::kAtMost});
   auto cursor_width = cursor->GetAdvance();
   auto cursor_ascent = -cursor->GetAscent();
   auto cursor_descent = cursor->GetDescent();
@@ -230,6 +228,9 @@ MarkdownDrawable* MarkdownCharTypewriterDrawer::LoadTypewriterCursor(
     return default_typewriter_cursor_.get();
   }
   default_typewriter_cursor_ = CreateEllipsis(size, color);
+  default_typewriter_cursor_->Measure(
+      {.width_ = page_->GetMaxWidth(),
+       .width_mode_ = tttext::LayoutMode::kAtMost});
   return default_typewriter_cursor_.get();
 }
 
