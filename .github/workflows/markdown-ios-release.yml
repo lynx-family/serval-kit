@@ -17,6 +17,10 @@ on:
         options:
           - prerelease
           - stable
+      repair_snapshot_podspec:
+        description: Use the Podspec from the dispatch ref for the unpublished iOS Snapshot
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,6 +62,18 @@ jobs:
           ref: ${{ needs.get-version.outputs.source_sha }}
           persist-credentials: false
 
+      - name: Check out corrected Snapshot Podspec
+        if: inputs.repair_snapshot_podspec && needs.get-version.outputs.channel == 'prerelease'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
+
+      - name: Use corrected Snapshot Podspec
+        if: inputs.repair_snapshot_podspec && needs.get-version.outputs.channel == 'prerelease'
+        run: cp .release-workflow/ServalMarkdown.podspec ServalMarkdown.podspec
+
       - name: Sync Common Dependencies
         uses: ./.github/actions/sync-deps
 
@@ -76,7 +92,7 @@ jobs:
           private-key: ${{ secrets.SPECS_REPO_APP_PRIVATE_KEY }}
 
       - name: Prepare iOS Artifact For GitHub Release
-        if: ${{ github.event_name != 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.repair_snapshot_podspec && needs.get-version.outputs.channel == 'prerelease') }}
         shell: bash
         run: |
           VERSION="${{ needs.get-version.outputs.tag }}"
@@ -86,7 +102,7 @@ jobs:
           cp "$RUNNER_TEMP/ServalMarkdown.podspec.json" "$ASSET_DIR/ServalMarkdown-${VERSION}.podspec.json"
 
       - name: Upload iOS Artifact to GitHub Release
-        if: ${{ github.event_name != 'workflow_dispatch' }}
+        if: ${{ github.event_name != 'workflow_dispatch' || (inputs.repair_snapshot_podspec && needs.get-version.outputs.channel == 'prerelease') }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ needs.get-version.outputs.tag }}

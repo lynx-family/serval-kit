@@ -16,7 +16,7 @@ Pod::Spec.new do |s|
   s.license          = { :type => 'Apache 2.0', :file => "LICENSE" }
   s.author           = 'Lynx'
 
-  s.ios.deployment_target    = "10.0"
+  s.ios.deployment_target    = "12.0"
   s.requires_arc             = true
   s.static_framework         = true
 
