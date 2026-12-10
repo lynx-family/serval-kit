@@ -62,9 +62,8 @@ cmake --build build -j
 For automatic publishing, create the tag on a commit that contains the current
 release workflows, then publish its GitHub Release. A tag push alone with the
 current workflows does not publish packages. Older commits still run the
-workflows they contain when tagged or released. Each platform uploads its GitHub
-Release assets before publishing the same artifacts to its package registry.
-A failed upload stops registry publication for that platform.
+workflows they contain when tagged or released. The Markdown workflows attach
+artifacts to GitHub Releases after registry publication succeeds.
 
 | GitHub Release channel | Package version | Registries |
 | --- | --- | --- |
@@ -81,10 +80,6 @@ existing published GitHub Release tag and select its channel. The workflow
 checks out the tag's source commit. Dispatch defaults to `prerelease` and fails
 if the selected channel differs from GitHub.
 
-Regular Android retries restore the existing GitHub AAR and signed Maven ZIP.
-When only the signed ZIP exists, the workflow recovers the AAR from that ZIP.
-An AAR without the original signed ZIP stops the workflow. Restore that ZIP
-before retrying. The workflow verifies SHA-256 before publishing to Maven Central.
 
 Android Snapshot publication uses the Central Portal user token stored as
 `MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD`. Enable
@@ -96,9 +91,9 @@ use a Snapshot dependency.
 
 The iOS release workflows require repository variable `SPECS_REPO_APP_ID` and
 repository secret `SPECS_REPO_APP_PRIVATE_KEY`. Install the GitHub App in
-`lynx-family` with `contents: write` access to `Specs`. Both workflows use
-`prepare-pod` to validate the Podspec before upload and `publish-pod` to reject
-conflicting versions and push to the Specs repository's `master` branch.
+`lynx-family` with `contents: write` access to `Specs`. Both workflows use the
+shared `publish-pod` action to validate specs, reject conflicting versions, and
+push to the Specs repository's `master` branch with up to three attempts.
 
 ## Code Style
 - Unified Clang‑Format and Clang‑Tidy: [.clang-format](https://github.com/lynx-family/serval-kit/tree/main/.clang-format), [.clang-tidy](https://github.com/lynx-family/serval-kit/tree/main/.clang-tidy)

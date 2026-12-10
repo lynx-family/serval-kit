@@ -104,44 +104,49 @@ jobs:
           ./scripts/build.py --modules serval_markdown --publish_har --version ${{ needs.get-version.outputs.version }}
           popd
 
-      - name: Prepare Harmony artifacts for GitHub Release
-        id: assets
-        env:
-          RELEASE_TAG: ${{ needs.get-version.outputs.tag }}
+      - name: Publish Harmony SDK
+        shell: bash
+        working-directory: .
         run: |
-          set -euo pipefail
-          asset_dir="$GITHUB_WORKSPACE/github-release-assets/harmony"
-          mkdir -p "$asset_dir"
-          har="$asset_dir/serval_markdown-harmony-${RELEASE_TAG}.har"
-          cp "markdown/platform/harmony/serval_markdown/build/default/outputs/default/serval_markdown.har" "$har"
-          cp "markdown/platform/harmony/serval_markdown/CHANGELOG.md" "$asset_dir/markdown-harmony-changelog-${RELEASE_TAG}.md"
-          echo "har=$har" >> "$GITHUB_OUTPUT"
+          source tools/envsetup.sh
+          export PUBLISH_KEY_PASSPHRASE=${{ secrets.HARMONY_PUBLISH_KEY_PASSPHRASE }}
+          cat << EOF > publish_key
+          ${{ secrets.HARMONY_PUBLISH_KEY }}
+          EOF
+          PROJECT_ROOT=$(pwd)
+          ohpm config set publish_registry https://ohpm.openharmony.cn/ohpm
+          pushd markdown/platform/harmony/serval_markdown/build/default/outputs/default/
+          ohpm publish serval_markdown.har --publish_id ${{ secrets.HARMONY_PUBLISH_ID }} --key_path $PROJECT_ROOT/publish_key
+          popd
 
-      - name: Upload Harmony artifacts to GitHub Release
+      - name: Prepare Harmony Artifact For GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' }}
+        shell: bash
+        working-directory: .
+        run: |
+          VERSION="${{ needs.get-version.outputs.tag }}"
+          ASSET_DIR="github-release-assets/harmony"
+          HAR_PATH="markdown/platform/harmony/serval_markdown/build/default/outputs/default/serval_markdown.har"
+          CHANGELOG_PATH="markdown/platform/harmony/serval_markdown/CHANGELOG.md"
+          mkdir -p "$ASSET_DIR"
+          if [ ! -f "$HAR_PATH" ]; then
+            echo "Harmony release artifact not found: $HAR_PATH"
+            exit 1
+          fi
+          cp "$HAR_PATH" "$ASSET_DIR/serval_markdown-harmony-${VERSION}.har"
+          if [ -f "$CHANGELOG_PATH" ]; then
+            cp "$CHANGELOG_PATH" "$ASSET_DIR/markdown-harmony-changelog-${VERSION}.md"
+          fi
+
+      - name: Upload Harmony Artifact to GitHub Release
+        if: ${{ github.event_name != 'workflow_dispatch' }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ needs.get-version.outputs.tag }}
           files: |
-            ${{ steps.assets.outputs.har }}
+            github-release-assets/harmony/serval_markdown-harmony-${{ needs.get-version.outputs.tag }}.har
             github-release-assets/harmony/markdown-harmony-changelog-${{ needs.get-version.outputs.tag }}.md
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
           overwrite_files: true
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-
-      - name: Publish Harmony SDK
-        shell: bash
-        env:
-          PACKAGE_HAR: ${{ steps.assets.outputs.har }}
-          PUBLISH_KEY_PASSPHRASE: ${{ secrets.HARMONY_PUBLISH_KEY_PASSPHRASE }}
-          HARMONY_PUBLISH_KEY: ${{ secrets.HARMONY_PUBLISH_KEY }}
-          HARMONY_PUBLISH_ID: ${{ secrets.HARMONY_PUBLISH_ID }}
-        run: |
-          set -eo pipefail
-          source tools/envsetup.sh
-          umask 077
-          publish_key=$(mktemp "$RUNNER_TEMP/ohpm-key.XXXXXX")
-          trap 'rm -f "$publish_key"' EXIT
-          printf '%s\n' "$HARMONY_PUBLISH_KEY" > "$publish_key"
-          ohpm config set publish_registry https://ohpm.openharmony.cn/ohpm
-          ohpm publish "$PACKAGE_HAR" --publish_id "$HARMONY_PUBLISH_ID" --key_path "$publish_key"
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

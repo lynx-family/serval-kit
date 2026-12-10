@@ -49,8 +49,6 @@ jobs:
     name: Build iOS
     needs: get-version
     runs-on: lynx-darwin-15.6.1-medium
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -61,43 +59,11 @@ jobs:
           export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
           bundle config set --local path .bundle
           bundle install
-      - name: Check out release tooling
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .release-workflow
-          persist-credentials: false
-
-      - name: Generate and validate release Podspec
-        uses: ./.release-workflow/.github/actions/prepare-pod
+      - name: Publish to Lynx Specs Repo
+        uses: ./.github/actions/publish-pod
         with:
           podspec: ServalSVG.podspec
           version: ${{ needs.get-version.outputs.version }}
           commit-id: ${{ needs.get-version.outputs.source_sha }}
-
-      - name: Prepare iOS artifacts for GitHub Release
-        env:
-          RELEASE_TAG: ${{ needs.get-version.outputs.tag }}
-        run: |
-          ASSET_DIR="github-release-assets/ios"
-          mkdir -p "$ASSET_DIR"
-          cp "$RUNNER_TEMP/ServalSVG.podspec.json" "$ASSET_DIR/ServalSVG-${RELEASE_TAG}.podspec.json"
-
-      - name: Upload iOS artifacts to GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          tag_name: ${{ needs.get-version.outputs.tag }}
-          files: |
-            github-release-assets/ios/ServalSVG-${{ needs.get-version.outputs.tag }}.podspec.json
-          fail_on_unmatched_files: true
-          overwrite_files: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
-      - name: Publish to Lynx Specs Repo
-        uses: ./.release-workflow/.github/actions/publish-pod
-        with:
-          podspec: ServalSVG.podspec
-          version: ${{ needs.get-version.outputs.version }}
           app-id: ${{ vars.SPECS_REPO_APP_ID }}
           private-key: ${{ secrets.SPECS_REPO_APP_PRIVATE_KEY }}

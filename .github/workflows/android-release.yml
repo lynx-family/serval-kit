@@ -46,75 +46,44 @@ jobs:
     name: Build Android
     needs: get-version
     runs-on: lynx-ubuntu-22.04-large
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.get-version.outputs.source_sha }}
-          persist-credentials: false
-      - name: Check out Android release tooling
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .release-workflow
-          persist-credentials: false
-
-      - name: Restore signed Android artifacts from GitHub Release
-        id: restore
-        if: needs.get-version.outputs.channel == 'stable'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_SOURCE_SHA: ${{ needs.get-version.outputs.source_sha }}
-          PACKAGE_VERSION: ${{ needs.get-version.outputs.version }}
-        run: python3 .release-workflow/.github/actions/resolve-release/android_release_assets.py restore
-          --artifact servalsvg --version "$PACKAGE_VERSION" --directory github-release-assets/android
-
       - name: Setup Java SDK
-        if: steps.restore.outputs.restored != 'true'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           java-version: 11
           distribution: "zulu"
       - name: Setup Android SDK
-        if: steps.restore.outputs.restored != 'true'
         uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
         with:
           cmdline-tools-version: 9862592
           packages: "platform-tools"
 
       - name: Install CMake
-        if: steps.restore.outputs.restored != 'true'
         run: echo "y" | sdkmanager --install "cmake;3.18.1"
 
       - name: Build AAR
-        if: steps.restore.outputs.restored != 'true'
         working-directory: svg/platform/android
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease
 
-      - name: Prepare signed Maven publication bundle
-        if: needs.get-version.outputs.channel == 'stable' && steps.restore.outputs.restored != 'true'
-        working-directory: svg/platform/android
-        env:
-          PACKAGE_VERSION: ${{ needs.get-version.outputs.version }}
-          SIGNING_KEY_ID: ${{ secrets.SIGNING_KEY_ID }}
-          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
-          SIGNING_SECRET_KEY: ${{ secrets.SIGNING_SECRET_KEY }}
-        run: |
-          ./gradlew publish \
-            "-Pversion=$PACKAGE_VERSION" "-Psigning.keyId=$SIGNING_KEY_ID" \
-            "-Psigning.password=$SIGNING_PASSWORD" "-Psigning.secretKey=$SIGNING_SECRET_KEY"
-          ./gradlew zipArtifacts "-Pversion=$PACKAGE_VERSION"
+      - name: Check out Snapshot publishing tooling
+        if: needs.get-version.outputs.channel == 'prerelease'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
 
-      - name: Prepare Android artifacts for GitHub Release
-        if: steps.restore.outputs.restored != 'true'
-        id: assets
+      - name: Publish AAR to Sonatype Snapshots
+        if: needs.get-version.outputs.channel == 'prerelease'
         env:
-          RELEASE_TAG: ${{ needs.get-version.outputs.tag }}
-          RELEASE_CHANNEL: ${{ needs.get-version.outputs.channel }}
           PACKAGE_VERSION: ${{ needs.get-version.outputs.version }}
+          CENTRAL_TOKEN_USERNAME: ${{ secrets.MAVEN_CENTRAL_TOKEN_USERNAME }}
+          CENTRAL_TOKEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_TOKEN_PASSWORD }}
         run: |
           set -euo pipefail
           aars=(svg/platform/android/build/outputs/aar/*release.aar)
@@ -122,58 +91,29 @@ jobs:
             echo 'Expected exactly one assembled release AAR.' >&2
             exit 1
           fi
-          asset_dir="$GITHUB_WORKSPACE/github-release-assets/android"
-          mkdir -p "$asset_dir"
-          aar="$asset_dir/servalsvg-android-${RELEASE_TAG}.aar"
-          cp "${aars[0]}" "$aar"
-          echo "aar=$aar" >> "$GITHUB_OUTPUT"
-          if [ "$RELEASE_CHANNEL" = stable ]; then
-            bundle="$asset_dir/servalsvg-${PACKAGE_VERSION}.zip"
-            cp "svg/platform/android/build/servalsvg-${PACKAGE_VERSION}.zip" "$bundle"
-            python3 .release-workflow/.github/actions/resolve-release/android_release_assets.py verify \
-              --artifact servalsvg --version "$PACKAGE_VERSION" --directory "$asset_dir"
-            echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Upload Android artifacts to GitHub Release
-        if: steps.restore.outputs.complete != 'true'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          tag_name: ${{ needs.get-version.outputs.tag }}
-          files: |
-            ${{ steps.restore.outputs.bundle || steps.assets.outputs.bundle }}
-            ${{ steps.restore.outputs.aar || steps.assets.outputs.aar }}
-          fail_on_unmatched_files: true
-          preserve_order: true
-          overwrite_files: ${{ needs.get-version.outputs.channel == 'prerelease' }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
-      - name: Publish AAR to Sonatype Snapshots
-        if: needs.get-version.outputs.channel == 'prerelease'
-        working-directory: svg/platform/android
-        env:
-          PACKAGE_VERSION: ${{ needs.get-version.outputs.version }}
-          SNAPSHOT_AAR: ${{ steps.assets.outputs.aar }}
-          CENTRAL_TOKEN_USERNAME: ${{ secrets.MAVEN_CENTRAL_TOKEN_USERNAME }}
-          CENTRAL_TOKEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_TOKEN_PASSWORD }}
-        run: |
-          ./gradlew --no-daemon --project-dir "$GITHUB_WORKSPACE/.release-workflow/.github/android-snapshot" \
+          "svg/platform/android/gradlew" --no-daemon --project-dir .release-workflow/.github/android-snapshot \
             publishSnapshotPublicationToSonatypeSnapshotsRepository "-Pversion=$PACKAGE_VERSION" \
-            "-PsnapshotArtifactId=servalsvg" "-PsnapshotAar=$SNAPSHOT_AAR"
+            "-PsnapshotArtifactId=servalsvg" "-PsnapshotAar=$PWD/${aars[0]}"
 
-      - name: Verify signed artifacts on GitHub before publishing
+      - name: Prepare signed Maven publication bundle
         if: needs.get-version.outputs.channel == 'stable'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_SOURCE_SHA: ${{ needs.get-version.outputs.source_sha }}
-          PACKAGE_VERSION: ${{ needs.get-version.outputs.version }}
-        run: python3 .release-workflow/.github/actions/resolve-release/android_release_assets.py verify-upload
-          --artifact servalsvg --version "$PACKAGE_VERSION" --directory github-release-assets/android
+        working-directory: svg/platform/android
+        run: |
+          ./gradlew publish \
+          -Pversion=${{ needs.get-version.outputs.version }} \
+          -Psigning.keyId=${{ secrets.SIGNING_KEY_ID }} \
+          -Psigning.password=${{ secrets.SIGNING_PASSWORD }} \
+          -Psigning.secretKey=${{ secrets.SIGNING_SECRET_KEY }}
+          ./gradlew zipArtifacts -Pversion=${{ needs.get-version.outputs.version }} getArtifactList
+          pushd build/
+          artifact_list=$(<artifact-list)
+          echo "artifact_list=$artifact_list" >> $GITHUB_OUTPUT;
+          popd
+        id: build_artifact
 
-      - name: Publish artifact to Maven Central
+      - name: Publish artifact to maven
         if: needs.get-version.outputs.channel == 'stable'
         uses: ./.github/actions/publish-maven
         with:
           portal_api_token: ${{ secrets.PORTAL_API_TOKEN }}
-          artifact_path_list: ${{ format('["{0}"]', steps.restore.outputs.bundle || steps.assets.outputs.bundle) }}
+          artifact_path_list: ${{ steps.build_artifact.outputs.artifact_list }}
