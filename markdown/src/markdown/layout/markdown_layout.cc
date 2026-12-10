@@ -449,9 +449,10 @@ std::unique_ptr<MarkdownTextRegion> MarkdownLayout::LayoutParagraph(
     MarkdownContext* context, MarkdownTextParagraph* paragraph, float width,
     textra_layout_mode_t width_mode, float height, int max_lines,
     MarkdownTextOverflow overflow, bool* full_filled, bool last) {
-  if (paragraph == nullptr || paragraph->CharCount() == 0 || max_lines == 0)
+  if (!context || !paragraph || paragraph->CharCount() == 0 || max_lines == 0)
     return nullptr;
-  if (paragraph->PrepareLayout() != TEXTRA_STATUS_OK) {
+  auto engine = context->GetTextLayout();
+  if (!engine || paragraph->PrepareLayout() != TEXTRA_STATUS_OK) {
     if (full_filled)
       *full_filled = true;
     return nullptr;
@@ -464,6 +465,7 @@ std::unique_ptr<MarkdownTextRegion> MarkdownLayout::LayoutParagraph(
                                   TEXTRA_FEATURE_LAST_LINE_CAN_OVERFLOW,
                                   overflow == MarkdownTextOverflow::kClip);
   auto region = std::make_unique<MarkdownTextRegion>();
+  region->engine = std::move(engine);
   region->paragraph = paragraph;
   region->width = std::clamp(width, 0.f, 1e6f);
   region->height = std::clamp(height, 0.f, 1e6f);
@@ -480,9 +482,8 @@ std::unique_ptr<MarkdownTextRegion> MarkdownLayout::LayoutParagraph(
       region->handle, textra_layout_region_create, &options);
   textra_layout_flow_t flow = TEXTRA_LAYOUT_FLOW_NORMAL;
   if (status == TEXTRA_STATUS_OK)
-    status =
-        textra_text_layout_layout(paragraph->engine().get(), paragraph->get(),
-                                  region->get(), text_context_.get(), &flow);
+    status = paragraph->Layout(region->engine, region->get(),
+                               text_context_.get(), &flow);
   if (status != TEXTRA_STATUS_OK) {
     if (full_filled)
       *full_filled = true;

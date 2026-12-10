@@ -74,14 +74,11 @@ inline uint32_t MarkdownTextColor(const textra_style_t* style) {
   return color;
 }
 
-// A Markdown paragraph retains the engine that shapes it. Page snapshots and
-// caption delegates can therefore outlive the platform's current document.
 // Paragraph configuration stays in a host-owned C style until layout starts;
 // changing a temporary page limit never rewrites this configuration.
 class MarkdownTextParagraph {
  public:
-  explicit MarkdownTextParagraph(MarkdownTextEngine engine)
-      : engine_(std::move(engine)) {
+  MarkdownTextParagraph() {
     textra_paragraph_options_t options{};
     options.struct_size = sizeof(options);
     Record(serval::text::CreateHandle(paragraph_, textra_paragraph_create,
@@ -90,7 +87,6 @@ class MarkdownTextParagraph {
   }
   textra_paragraph_t* get() const { return paragraph_.get(); }
   textra_paragraph_style_t* style() const { return style_.get(); }
-  const MarkdownTextEngine& engine() const { return engine_; }
   textra_status_t status() const { return status_; }
   uint32_t CharCount() const {
     uint32_t count = 0;
@@ -146,11 +142,21 @@ class MarkdownTextParagraph {
     // synchronous nested layout remains legal, then expose stable metrics.
     for (const auto& object : objects_)
       object->Layout();
-    if (!engine_)
-      Record(TEXTRA_STATUS_INVALID_STATE);
     if (status_ == TEXTRA_STATUS_OK)
       Record(textra_paragraph_set_paragraph_style(get(), style()));
     return status_;
+  }
+  textra_status_t Layout(const MarkdownTextEngine& engine,
+                         textra_layout_region_t* region,
+                         textra_text_context_t* context,
+                         textra_layout_flow_t* flow) {
+    if (!engine)
+      return TEXTRA_STATUS_INVALID_STATE;
+    // Keep the previous engine alive until Textra finishes rebinding.
+    const auto status =
+        textra_text_layout_layout(engine.get(), get(), region, context, flow);
+    engine_ = engine;
+    return status;
   }
   std::string Text(uint32_t start, uint32_t count) const {
     const textra_text_range_t range{start, start + count};
@@ -182,6 +188,7 @@ class MarkdownTextParagraph {
 using MarkdownLineMetrics = serval::text::LineMetrics;
 
 struct MarkdownTextRegion {
+  MarkdownTextEngine engine;
   serval::text::Region handle;
   MarkdownTextParagraph* paragraph =
       nullptr;  // Borrowed from the page element.
@@ -215,13 +222,15 @@ struct MarkdownTextRegion {
 // Child captions/references are laid out before binding their parent delegate.
 // Drawing callbacks only consume these completed regions.
 inline std::unique_ptr<MarkdownTextRegion> LayoutMarkdownText(
-    MarkdownTextParagraph* paragraph, float width, float height,
+    const MarkdownTextEngine& engine, MarkdownTextParagraph* paragraph,
+    float width, float height,
     textra_layout_mode_t width_mode = TEXTRA_LAYOUT_MODE_AT_MOST,
     textra_layout_mode_t height_mode = TEXTRA_LAYOUT_MODE_AT_MOST,
     bool last_line_can_overflow = true, bool harmony_force_low_api = false) {
-  if (!paragraph || paragraph->PrepareLayout() != TEXTRA_STATUS_OK)
+  if (!engine || !paragraph || paragraph->PrepareLayout() != TEXTRA_STATUS_OK)
     return nullptr;
   auto region = std::make_unique<MarkdownTextRegion>();
+  region->engine = engine;
   region->paragraph = paragraph;
   region->width = std::clamp(width, 0.f, 1e6f);
   region->height = std::clamp(height, 0.f, 1e6f);
@@ -248,9 +257,8 @@ inline std::unique_ptr<MarkdownTextRegion> LayoutMarkdownText(
                                     TEXTRA_FEATURE_HARMONY_SHAPER_FORCE_LOW_API,
                                     TEXTRA_TRUE);
   textra_layout_flow_t flow = TEXTRA_LAYOUT_FLOW_NORMAL;
-  if (textra_text_layout_layout(paragraph->engine().get(), paragraph->get(),
-                                region->get(), context.get(),
-                                &flow) != TEXTRA_STATUS_OK)
+  if (paragraph->Layout(region->engine, region->get(), context.get(), &flow) !=
+      TEXTRA_STATUS_OK)
     return nullptr;
   return region;
 }
