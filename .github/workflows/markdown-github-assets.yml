@@ -1,0 +1,215 @@
+name: ServalMarkdown GitHub-only RC assets
+'on':
+  push:
+    branches:
+    - codex/serval-markdown-0.4.0-rc.4-github-assets
+permissions:
+  contents: read
+concurrency:
+  group: serval-markdown-0.4.0-rc.4-assets
+  cancel-in-progress: false
+env:
+  SERVAL_VERSION: 0.4.0-rc.4
+  SERVAL_SOURCE_SHA: f17eea6cad496d588c23344e7898b1f1b4fd2870
+jobs:
+  textra-assets:
+    name: Wait for verified Textra 0.3.0-rc.8 GitHub assets
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - name: Verify prerelease assets and source commit
+      shell: bash
+      run: "set -euo pipefail\nrepo=lynx-family/lynx-textra\ntag=0.3.0-rc.8\nsha=28a817b6e32a0e1d80fd4f6d0680820fd46ffa64\n\
+        test \"$(gh api \"repos/$repo/git/ref/tags/$tag\" --jq .object.sha)\" = \"$sha\"\nfor attempt in $(seq 1 80);\
+        \ do\n  if release=$(gh api \"repos/$repo/releases/tags/$tag\") &&\n     jq -e --arg tag \"$tag\" '\n       .prerelease\
+        \ and (.draft | not) and\n       (([.assets[] | select(.state == \"uploaded\") | .name] |\n           index(\"\
+        lynxtextra-\" + $tag + \".aar\")) != null) and\n       (([.assets[] | select(.state == \"uploaded\") | .name]\
+        \ |\n           index(\"LynxTextra.podspec\")) != null) and\n       (([.assets[] | select(.state == \"uploaded\"\
+        ) | .name] |\n           index(\"LynxTextra-\" + $tag + \".xcframework.zip\")) != null) and\n       (([.assets[]\
+        \ | select(.state == \"uploaded\") | .name] |\n           index(\"lynxtextra-harmony-\" + $tag + \".har\")) !=\
+        \ null) and\n       (([.assets[] | select(.state == \"uploaded\") | .name] |\n           index(\"textra-harmony-\"\
+        \ + $tag + \".manifest.json\")) != null)\n     ' <<<\"$release\" >/dev/null &&\n     curl --fail --silent --show-error\
+        \ --location        \"https://github.com/$repo/releases/download/$tag/textra-harmony-$tag.manifest.json\" |\n\
+        \       jq -e --arg sha \"$sha\" '.source_sha == $sha' >/dev/null; then\n    echo \"Textra GitHub packages are\
+        \ ready.\"\n    exit 0\n  fi\n  echo \"Waiting for Textra GitHub assets (attempt $attempt).\"\n  sleep 30\ndone\n\
+        echo \"Textra GitHub assets did not become available in time.\" >&2\nexit 1\n"
+  android:
+    name: Build Android
+    runs-on: lynx-ubuntu-22.04-large
+    steps:
+    - name: Python Setup
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: '3.13'
+    - name: Download Source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: f17eea6cad496d588c23344e7898b1f1b4fd2870
+        persist-credentials: false
+    - name: Setup Java SDK
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      with:
+        java-version: 11
+        distribution: zulu
+    - name: Setup Android SDK
+      uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699
+      with:
+        cmdline-tools-version: 9862592
+        packages: platform-tools
+    - name: Install CMake
+      run: echo "y" | sdkmanager --install "cmake;3.18.1"
+    - name: Sync Common Dependencies
+      uses: ./.github/actions/sync-deps
+    - name: Build Android AAR
+      working-directory: markdown/example/android
+      run: 'set -euo pipefail
+
+        chmod +x gradlew
+
+        ./gradlew :serval_markdown:assembleRelease -Pversion="$SERVAL_VERSION"
+
+        mkdir -p "$RUNNER_TEMP/release-assets"
+
+        aar=$(find "$GITHUB_WORKSPACE/markdown/platform/android/serval_markdown/build/outputs/aar" -name ''*release.aar''
+        -print -quit)
+
+        test -n "$aar"
+
+        unzip -tq "$aar"
+
+        cp "$aar" "$RUNNER_TEMP/release-assets/serval_markdown-android-${SERVAL_VERSION}.aar"
+
+        '
+    - name: Save GitHub Release asset
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: serval-markdown-android
+        path: ${{ runner.temp }}/release-assets/*
+        if-no-files-found: error
+    needs: textra-assets
+  ios:
+    name: Build iOS
+    runs-on: lynx-darwin-15.6.1-medium
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+    timeout-minutes: 30
+    steps:
+    - name: Download Source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: f17eea6cad496d588c23344e7898b1f1b4fd2870
+        persist-credentials: false
+    - name: Sync Common Dependencies
+      uses: ./.github/actions/sync-deps
+    - name: Build Demo
+      run: 'source tools/envsetup.sh
+
+        pushd markdown/example/ios/ServalMarkdownDemo
+
+        bundle install
+
+        bundle exec pod install
+
+        xcodebuild -workspace ServalMarkdownDemo.xcworkspace -scheme ServalMarkdownDemo -configuration Release -arch
+        arm64 -sdk iphoneos SYMROOT=$(pwd)/build CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO
+
+        '
+    - name: Package and validate the iOS source podspec
+      shell: bash
+      run: "set -euo pipefail\nmkdir -p \"$RUNNER_TEMP/release-assets\"\nspec=\"$RUNNER_TEMP/release-assets/ServalMarkdown-${SERVAL_VERSION}.podspec\"\
+        \npython3 - \"$spec\" <<'PYTHON'\nfrom pathlib import Path\nimport os\nimport sys\ntext = Path(\"ServalMarkdown.podspec\"\
+        ).read_text()\nversion_line = next(line for line in text.splitlines() if \"raw_version = ENV\" in line)\ntext\
+        \ = text.replace(version_line, \"    raw_version = \" + repr(os.environ[\"SERVAL_VERSION\"]))\ncommit_expression\
+        \ = \"ENV['SERVAL_KIT_COMMIT_ID']\"\nassert text.count(commit_expression) == 1\ntext = text.replace(commit_expression,\
+        \ repr(os.environ[\"SERVAL_SOURCE_SHA\"]))\nPath(sys.argv[1]).write_text(text)\nPYTHON\ncd markdown/example/ios/ServalMarkdownDemo\n\
+        bundle exec pod ipc spec \"$spec\" >\"$RUNNER_TEMP/check-podspec.json\"\njq -e --arg version \"$SERVAL_VERSION\"\
+        \ --arg sha \"$SERVAL_SOURCE_SHA\" \\\n  '.version == $version and .source.commit == $sha and .dependencies.LynxTextra\
+        \ == [\"0.3.0-rc.8\"]' \\\n  \"$RUNNER_TEMP/check-podspec.json\"\n"
+    - name: Save GitHub Release asset
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: serval-markdown-ios
+        path: ${{ runner.temp }}/release-assets/*
+        if-no-files-found: error
+    needs: textra-assets
+  harmony:
+    name: Build HarmonyOS
+    runs-on: lynx-custom-container
+    container:
+      image: ghcr.io/lynx-family/ubuntu24.04-harmony@sha256:bf493c3710de3c44bfa84caf402c0727b9310c42497f6e52580ad441ea640ef1
+      credentials:
+        username: lynx-family
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+    - name: Download Source
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        fetch-depth: 0
+        fetch-tags: true
+        ref: f17eea6cad496d588c23344e7898b1f1b4fd2870
+        persist-credentials: false
+    - name: Sync Common Dependencies
+      uses: ./.github/actions/sync-deps
+    - name: Prepare Textra release candidate
+      shell: bash
+      run: "source tools/envsetup.sh\nTEXTRA_TAG=\"0.3.0-rc.8\"\nTEXTRA_SHA=\"28a817b6e32a0e1d80fd4f6d0680820fd46ffa64\"\
+        \nASSETS_URL=\"https://github.com/lynx-family/lynx-textra/releases/download/$TEXTRA_TAG\"\nHAR_PATH=\"$RUNNER_TEMP/lynxtextra-harmony-$TEXTRA_TAG.har\"\
+        \nMANIFEST_PATH=\"$RUNNER_TEMP/textra-harmony-$TEXTRA_TAG.manifest.json\"\ncurl --fail --location --retry 3 \"\
+        $ASSETS_URL/$(basename \"$HAR_PATH\")\" --output \"$HAR_PATH\"\ncurl --fail --location --retry 3 \"$ASSETS_URL/$(basename\
+        \ \"$MANIFEST_PATH\")\" --output \"$MANIFEST_PATH\"\npython3 - \"$HAR_PATH\" \"$MANIFEST_PATH\" \"$TEXTRA_TAG\"\
+        \ \"$TEXTRA_SHA\" <<'PY'\nimport hashlib\nimport json\nimport sys\nfrom pathlib import Path\nimport json5\n\n\
+        har = Path(sys.argv[1])\nmanifest = json.loads(Path(sys.argv[2]).read_text())\nif (manifest[\"repository\"],\
+        \ manifest[\"platform\"], manifest[\"tag\"], manifest[\"source_sha\"]) != (\n    \"lynx-family/lynx-textra\"\
+        , \"harmony\", sys.argv[3], sys.argv[4]\n):\n    raise SystemExit(\"Unexpected Textra release manifest identity\"\
+        )\nasset = manifest[\"files\"][har.name]\nif har.stat().st_size != asset[\"size\"] or hashlib.sha256(har.read_bytes()).hexdigest()\
+        \ != asset[\"sha256\"]:\n    raise SystemExit(\"Textra HAR does not match the release manifest\")\n\npath = Path(\"\
+        markdown/example/harmony/oh-package.json5\")\nconfig = json5.loads(path.read_text())\nconfig.setdefault(\"overrides\"\
+        , {})[\"@lynx/lynxtextra\"] = \"file:\" + sys.argv[1]\npath.write_text(json.dumps(config, indent=2) + \"\\n\"\
+        )\nPY\n"
+    - name: Build Harmony HAR
+      shell: bash
+      run: "set -euo pipefail\nsource tools/envsetup.sh\n(cd markdown/platform/harmony/serval_markdown && ohpm version\
+        \ \"$SERVAL_VERSION\")\n(cd markdown/example/harmony && ohpm install &&\n python3 scripts/build.py --modules\
+        \ serval_markdown --build_mode release)\nhar=markdown/platform/harmony/serval_markdown/build/default/outputs/default/serval_markdown.har\n\
+        python3 - \"$har\" <<'PYTHON'\nimport json5\nimport os\nimport sys\nimport tarfile\nwith tarfile.open(sys.argv[1])\
+        \ as archive:\n    spec = json5.loads(archive.extractfile(\"package/oh-package.json5\").read().decode())\nassert\
+        \ spec[\"version\"] == os.environ[\"SERVAL_VERSION\"]\nassert spec[\"dependencies\"][\"@lynx/lynxtextra\"] ==\
+        \ \"0.3.0-rc.8\"\nPYTHON\nmkdir -p \"$RUNNER_TEMP/release-assets\"\ncp \"$har\" \"$RUNNER_TEMP/release-assets/serval_markdown-harmony-${SERVAL_VERSION}.har\"\
+        \n"
+    - name: Save GitHub Release asset
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: serval-markdown-harmony
+        path: ${{ runner.temp }}/release-assets/*
+        if-no-files-found: error
+    needs: textra-assets
+  release:
+    name: Create GitHub prerelease
+    needs:
+    - android
+    - ios
+    - harmony
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        pattern: serval-markdown-*
+        path: release-assets
+        merge-multiple: true
+    - name: Upload the three verified assets to GitHub
+      env:
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: "set -euo pipefail\ntest -s \"release-assets/serval_markdown-android-${SERVAL_VERSION}.aar\"\ntest -s \"release-assets/ServalMarkdown-${SERVAL_VERSION}.podspec\"\
+        \ntest -s \"release-assets/serval_markdown-harmony-${SERVAL_VERSION}.har\"\ncd release-assets\ngh release create\
+        \ \"$SERVAL_VERSION\" \\\n  \"serval_markdown-android-${SERVAL_VERSION}.aar\" \\\n  \"ServalMarkdown-${SERVAL_VERSION}.podspec\"\
+        \ \\\n  \"serval_markdown-harmony-${SERVAL_VERSION}.har\" \\\n  --repo \"$GITHUB_REPOSITORY\" --target \"$SERVAL_SOURCE_SHA\"\
+        \ \\\n  --prerelease --latest=false --title \"ServalMarkdown $SERVAL_VERSION\" \\\n  --notes \"ServalMarkdown\
+        \ Textra C API preview. Source: $SERVAL_SOURCE_SHA. Textra: 0.3.0-rc.8.\"\ngh release view \"$SERVAL_VERSION\"\
+        \ --repo \"$GITHUB_REPOSITORY\" \\\n  --json isPrerelease,isDraft,assets,url \\\n  --jq 'if .isPrerelease and\
+        \ (.isDraft | not) and (.assets | length == 3) then .url else error(\"GitHub prerelease is incomplete\") end'\n"
