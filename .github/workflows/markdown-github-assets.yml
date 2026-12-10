@@ -171,8 +171,8 @@ jobs:
         )\nPY\n"
     - name: Build Harmony HAR
       shell: bash
-      run: "set -euo pipefail\nsource tools/envsetup.sh\n(cd markdown/platform/harmony/serval_markdown && ohpm version\
-        \ \"$SERVAL_VERSION\")\n(cd markdown/example/harmony && ohpm install &&\n python3 scripts/build.py --modules\
+      run: "set -eo pipefail\nsource tools/envsetup.sh\nset -u\n(cd markdown/platform/harmony/serval_markdown && ohpm\
+        \ version \"$SERVAL_VERSION\")\n(cd markdown/example/harmony && ohpm install &&\n python3 scripts/build.py --modules\
         \ serval_markdown --build_mode release)\nhar=markdown/platform/harmony/serval_markdown/build/default/outputs/default/serval_markdown.har\n\
         python3 - \"$har\" <<'PYTHON'\nimport json5\nimport os\nimport sys\nimport tarfile\nwith tarfile.open(sys.argv[1])\
         \ as archive:\n    spec = json5.loads(archive.extractfile(\"package/oh-package.json5\").read().decode())\nassert\
