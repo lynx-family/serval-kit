@@ -7,6 +7,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -18,14 +19,59 @@
 #include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_marco.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
-struct line;
 namespace serval::markdown {
+namespace discount {
+struct Line;
+}  // namespace discount
+
+class MarkdownDrawable;
 class MarkdownDocument;
-class MarkdownResourceLoader;
 struct MarkdownParseContext {
   std::vector<int32_t> para_stack_;
-  std::unique_ptr<MarkdownTextParagraph> current_paragraph_{nullptr};
-  std::unique_ptr<MarkdownTable> current_table_{nullptr};
+  std::vector<std::shared_ptr<MarkdownElement>> element_stack_;
+
+  void PushElement(std::shared_ptr<MarkdownElement> element,
+                   uint32_t char_start) {
+    element->SetCharStart(char_start);
+    element_stack_.push_back(std::move(element));
+  }
+  void PushParagraph(uint32_t char_start) {
+    auto element = std::make_shared<MarkdownParagraphElement>();
+    element->SetParagraph(std::make_unique<MarkdownTextParagraph>());
+    PushElement(std::move(element), char_start);
+  }
+  std::shared_ptr<MarkdownElement> PopElement() {
+    auto element = std::move(element_stack_.back());
+    element_stack_.pop_back();
+    return element;
+  }
+  std::shared_ptr<MarkdownParagraphElement> PopParagraph() {
+    return std::static_pointer_cast<MarkdownParagraphElement>(PopElement());
+  }
+  MarkdownElement* GetCurrentElement() const {
+    return element_stack_.empty() ? nullptr : element_stack_.back().get();
+  }
+  MarkdownParagraphElement* GetParagraphElement() const {
+    return static_cast<MarkdownParagraphElement*>(GetCurrentElement());
+  }
+  MarkdownTextParagraph* GetParagraph() const {
+    auto* element = GetCurrentElement();
+    if (!element || element->GetType() != MarkdownElementType::kParagraph)
+      return nullptr;
+    return GetParagraphElement()->GetParagraph();
+  }
+  float GetListMarkerWidth() const {
+    // Inline references have their own paragraph inside the list item.
+    const auto& outer = *element_stack_.front();
+    if (outer.GetType() != MarkdownElementType::kParagraph)
+      return 0;
+    float width = 0;
+    const auto* paragraph =
+        static_cast<const MarkdownParagraphElement&>(outer).GetParagraph();
+    textra_paragraph_style_get_hanging_indent(paragraph->style(), &width);
+    return width;
+  }
+
   std::string extra_class_{};
   MarkdownBlockStylePart block_style_;
   MarkdownBorderStylePart border_style_;
@@ -48,7 +94,6 @@ struct MarkdownParseContext {
   uint32_t markdown_end_{std::numeric_limits<uint32_t>::max()};
   uint32_t processed_markdown_length_{0};
   bool enable_split_render_{true};
-  float max_width_{-1};
   float indent_{0};
   Range markdown_source_range_{0, 0};
   std::vector<int32_t> lines_offset_;
@@ -69,7 +114,7 @@ class MarkdownParserEmbed {
   static void OnParagraphStart(int type, void* ud) {
     reinterpret_cast<MarkdownParserEmbed*>(ud)->OnParagraphStart(type);
   }
-  static void OnParagraphText(line* line, void* ud) {
+  static void OnParagraphText(discount::Line* line, void* ud) {
     reinterpret_cast<MarkdownParserEmbed*>(ud)->OnParagraphText(line);
   }
   static void OnHeaderNumber(int hn, void* ud) {
@@ -93,16 +138,15 @@ class MarkdownParserEmbed {
 
  private:
   void OnParagraphStart(int type);
-  void OnParagraphText(line* line);
+  void OnParagraphText(discount::Line* line);
   void OnHeaderNumber(int hn);
   void OnParagraphAlign(int align_type);
   void OnListCheck(int checked);
   void OnListIndex(int index);
   void OnListExtraLevel(int level);
   void OnParagraphEnd();
-  void HandleTableLines(line* line);
-  void ParseInlineSyntax(const std::string& content,
-                         MarkdownTextParagraph* para,
+  void HandleTableLines(discount::Line* line);
+  void ParseInlineSyntax(std::string_view content, MarkdownTextParagraph* para,
                          const textra_style_t* base_style,
                          bool* have_normal_text, uint32_t char_offset,
                          uint32_t markdown_offset, bool check_paragraph_tag);
@@ -123,6 +167,8 @@ class MarkdownParserEmbed {
                             MarkdownTextParagraph* para,
                             const textra_style_t* base_style,
                             uint32_t char_offset, uint32_t markdown_offset);
+  std::shared_ptr<MarkdownParagraphElement> ParseImageAltText(
+      std::string_view alt, const textra_style_t* base_style);
   void AppendFormula(MarkdownFormulaNode* node, MarkdownTextParagraph* para,
                      const textra_style_t* style, uint32_t char_offset,
                      uint32_t markdown_offset);
@@ -140,7 +186,7 @@ class MarkdownParserEmbed {
                           const textra_style_t* base_style,
                           uint32_t char_offset, uint32_t markdown_offset);
   void AppendDoubleSquareBracket(MarkdownInlineNode* node,
-                                 MarkdownTextParagraph* para,
+
                                  const textra_style_t* base_style,
                                  uint32_t char_offset,
                                  uint32_t markdown_offset);
@@ -148,14 +194,14 @@ class MarkdownParserEmbed {
   static void AppendInlineBorderLeft(const MarkdownBlockStylePart& block,
                                      const MarkdownBorderStylePart& border,
                                      MarkdownBackgroundStylePart* background,
-                                     MarkdownTextParagraph* para,
+                                     MarkdownParagraphElement* element,
                                      textra_style_t* style);
   static void AppendInlineBorderRight(MarkdownDocument* document,
                                       const MarkdownBaseStylePart& base,
                                       const MarkdownBlockStylePart& block,
                                       const MarkdownBorderStylePart& border,
                                       MarkdownBackgroundStylePart* background,
-                                      MarkdownTextParagraph* para,
+                                      MarkdownParagraphElement* element,
                                       uint32_t char_offset_start,
                                       uint32_t char_offset_end);
 
@@ -216,7 +262,6 @@ class MarkdownParserEmbed {
 
   MarkdownParseContext context_{};
   MarkdownStyle style_{};
-  MarkdownResourceLoader* loader_{nullptr};
   MarkdownDocument* document_{nullptr};
   friend class MarkdownLayout;
   friend class MarkdownDocument;

@@ -13,6 +13,8 @@ class MarkdownDomNode;
 class L_EXPORT MarkdownParser {
  public:
   virtual ~MarkdownParser() = default;
+  // Keep placeholder nodes and their replacement data valid while this parser
+  // is alive. Markdown retains it until layout resolves the replacements.
   virtual MarkdownDomNode* Parse(std::string_view source, void* ud) = 0;
 };
 class L_EXPORT MarkdownParserProvider {

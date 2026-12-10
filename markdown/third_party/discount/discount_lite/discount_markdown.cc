@@ -12,7 +12,7 @@
  */
 // #include "config.h"
 
-#include "markdown.h"
+#include "discount_markdown.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -20,8 +20,10 @@
 #include <string.h>
 #include <time.h>
 
-#include "cstring.h"
-#include "cstring_private.h"
+#include "discount_cstring.h"
+#include "discount_cstring_private.h"
+
+namespace serval::markdown::discount {
 
 int line_whitespace_indent(Line* t);
 typedef int (*stfu)(const void*, const void*);
@@ -50,7 +52,7 @@ int ___mkd_different(mkd_flag_t* dst, mkd_flag_t* src) {
   }
 
   for (i = 0; i < MKD_NR_FLAGS; i++)
-    if (is_flag_set(src, i) != is_flag_set(dst, i))
+    if (DISCOUNT_IS_FLAG_SET(src, i) != DISCOUNT_IS_FLAG_SET(dst, i))
       return 1;
 
   return 0;
@@ -66,13 +68,12 @@ void mkd_initialize(void) {
 /* trim leading characters from a line, then adjust the dle.
  */
 void __mkd_trim_line(Line* p, int clip) {
-  if (clip >= S(p->text)) {
-    p->markdown_offset += S(p->text);
-    S(p->text) = p->dle = p->white_space = 0;
-    T(p->text)
-    [0] = 0;
+  if (clip >= p->text.size) {
+    p->markdown_offset += p->text.size;
+    p->text.size = p->dle = p->white_space = 0;
+    p->text.text[0] = 0;
   } else if (clip > 0) {
-    CLIP(p->text, 0, clip);
+    Clip(p->text, 0, clip);
     p->markdown_offset += clip;
     p->dle = mkd_firstnonblank(p);
     p->white_space = line_whitespace_indent(p);
@@ -85,12 +86,12 @@ int __mkd_footsort(Footnote* a, Footnote* b) {
   int i;
   char ac, bc;
 
-  if (S(a->tag) != S(b->tag))
-    return S(a->tag) - S(b->tag);
+  if (a->tag.size != b->tag.size)
+    return a->tag.size - b->tag.size;
 
-  for (i = 0; i < S(a->tag); i++) {
-    ac = tolower(T(a->tag)[i]);
-    bc = tolower(T(b->tag)[i]);
+  for (i = 0; i < a->tag.size; i++) {
+    ac = tolower(a->tag.text[i]);
+    bc = tolower(b->tag.text[i]);
 
     if (isspace(ac) && isspace(bc))
       continue;
@@ -103,7 +104,7 @@ int __mkd_footsort(Footnote* a, Footnote* b) {
 /* find the first blank character after position <i>
  */
 static int nextblank(Line* t, int i) {
-  while ((i < S(t->text)) && !isspace(T(t->text)[i]))
+  while ((i < t->text.size) && !isspace(t->text.text[i]))
     ++i;
   return i;
 }
@@ -111,7 +112,7 @@ static int nextblank(Line* t, int i) {
 /* find the next nonblank character after position <i>
  */
 static int nextnonblank(Line* t, int i) {
-  while ((i < S(t->text)) && isspace(T(t->text)[i]))
+  while ((i < t->text.size) && isspace(t->text.text[i]))
     ++i;
   return i;
 }
@@ -119,9 +120,9 @@ static int nextnonblank(Line* t, int i) {
 int line_whitespace_indent(Line* t) {
   int i = 0;
   int count = 0;
-  while ((i < S(t->text)) && isspace(T(t->text)[i])) {
+  while ((i < t->text.size) && isspace(t->text.text[i])) {
     ++i;
-    if (T(t->text)[i] == '\t') {
+    if (t->text.text[i] == '\t') {
       count += 4;
     } else {
       count += 1;
@@ -137,18 +138,18 @@ int mkd_firstnonblank(Line* p) {
 }
 
 static inline int blankline(Line* p) {
-  return !(p && (S(p->text) > p->dle));
+  return !(p && (p->text.size > p->dle));
 }
 
 static Line* skipempty(Line* p) {
-  while (p && (p->dle == S(p->text)))
+  while (p && (p->dle == p->text.size))
     p = p->next;
   return p;
 }
 
 void ___mkd_tidy(Cstring* t) {
-  while (S(*t) && isspace(T(*t)[S(*t) - 1]))
-    --S(*t);
+  while (t->size && isspace(t->text[t->size - 1]))
+    --t->size;
 }
 
 #define UNCHECK(t) ((t)->is_checked = 0)
@@ -173,15 +174,17 @@ static void checkline(Line* l, mkd_flag_t* flags) {
     return;
   }
 
-  for (eol = S(l->text); eol > l->dle && isspace(T(l->text)[eol - 1]); --eol)
+  for (eol = l->text.size; eol > l->dle && isspace(l->text.text[eol - 1]);
+       --eol)
     ;
 
-  if (is_flag_set(flags, MKD_FENCEDCODE) && !is_flag_set(flags, MKD_STRICT)) {
-    first = T(l->text)[l->dle];
+  if (DISCOUNT_IS_FLAG_SET(flags, MKD_FENCEDCODE) &&
+      !DISCOUNT_IS_FLAG_SET(flags, MKD_STRICT)) {
+    first = l->text.text[l->dle];
 
     if (first == '~' || first == '`') {
       for (i = l->dle; i < eol; i++) {
-        c = T(l->text)[i];
+        c = l->text.text[i];
 
         if ((c != '~') && (c != '`') && (c != first))
           break;
@@ -197,7 +200,7 @@ static void checkline(Line* l, mkd_flag_t* flags) {
   }
 
   for (i = l->dle; i < eol; i++) {
-    if ((c = T(l->text)[i]) != ' ')
+    if ((c = l->text.text[i]) != ' ')
       l->count++;
 
     switch (c) {
@@ -246,20 +249,20 @@ static void checkline(Line* l, mkd_flag_t* flags) {
 static int isfootnote(Line* t) {
   int i;
 
-  if (((i = t->white_space) > 3) || (T(t->text)[i] != '['))
+  if (((i = t->white_space) > 3) || (t->text.text[i] != '['))
     return 0;
 
-  for (++i; i < S(t->text); ++i) {
-    if (T(t->text)[i] == '[')
+  for (++i; i < t->text.size; ++i) {
+    if (t->text.text[i] == '[')
       return 0;
-    else if (T(t->text)[i] == ']')
-      return (T(t->text)[i + 1] == ':');
+    else if (t->text.text[i] == ']')
+      return (t->text.text[i + 1] == ':');
   }
   return 0;
 }
 
 static inline int isquote(Line* t) {
-  return (t->white_space < 4 && T(t->text)[t->dle] == '>');
+  return (t->white_space < 4 && t->text.text[t->dle] == '>');
 }
 
 static inline int codefence(Line* t) {
@@ -304,10 +307,10 @@ static inline int ishr(Line* t, mkd_flag_t* flags) {
 static int ishdr(Line* t, int* htyp) {
   /* ANY leading `#`'s make this into an ETX header
    */
-  if ((S(t->text) > t->dle + 1) && (T(t->text)[t->dle] == '#')) {
+  if ((t->text.size > t->dle + 1) && (t->text.text[t->dle] == '#')) {
     // check if the first character after '#'s is space
-    char* text = T(t->text) + t->dle;
-    char* end = T(t->text) + S(t->text);
+    char* text = t->text.text + t->dle;
+    char* end = t->text.text + t->text.size;
     while (text != end) {
       if (*text != '#') {
         if (*text != ' ') {
@@ -334,7 +337,7 @@ static inline int end_of_block(Line* t, mkd_flag_t* flags) {
   if (!t)
     return 0;
 
-  return ((S(t->text) <= t->dle) || ishr(t, flags) || ishdr(t, &dummy));
+  return ((t->text.size <= t->dle) || ishr(t, flags) || ishdr(t, &dummy));
 }
 
 static int list_level(int white_space) {
@@ -358,7 +361,8 @@ static int islist(Line* t, int* clip, mkd_flag_t* flags, int* list_type,
   //  if (isdefinition(t, clip, list_type, flags))
   //    return ParagraphType::DL;
 
-  if (strchr("*-+", T(t->text)[t->dle]) && isspace(T(t->text)[t->dle + 1])) {
+  if (strchr("*-+", t->text.text[t->dle]) &&
+      isspace(t->text.text[t->dle + 1])) {
     i = nextnonblank(t, t->dle + 1);
     *clip = i;
     *list_type = UL;
@@ -367,10 +371,10 @@ static int islist(Line* t, int* clip, mkd_flag_t* flags, int* list_type,
   }
 
   if ((j = nextblank(t, t->dle)) > t->dle + 1) {
-    if (T(t->text)[j - 1] == '.' && isdigit(T(t->text)[j - 2])) {
-      if (!(is_flag_set(flags, MKD_NOALPHALIST) ||
-            is_flag_set(flags, MKD_STRICT)) &&
-          (j == t->dle + 2) && isalpha(T(t->text)[t->dle])) {
+    if (t->text.text[j - 1] == '.' && isdigit(t->text.text[j - 2])) {
+      if (!(DISCOUNT_IS_FLAG_SET(flags, MKD_NOALPHALIST) ||
+            DISCOUNT_IS_FLAG_SET(flags, MKD_STRICT)) &&
+          (j == t->dle + 2) && isalpha(t->text.text[t->dle])) {
         j = nextnonblank(t, j);
         *clip = (j > 4) ? 4 : j;
         *list_type = AL;
@@ -378,8 +382,8 @@ static int islist(Line* t, int* clip, mkd_flag_t* flags, int* list_type,
         return AL;
       }
 
-      *ol_index = (int)strtoul(T(t->text) + t->dle, &q, 10);
-      if ((q > T(t->text) + t->dle) && (q == T(t->text) + (j - 1))) {
+      *ol_index = (int)strtoul(t->text.text + t->dle, &q, 10);
+      if ((q > t->text.text + t->dle) && (q == t->text.text + (j - 1))) {
         j = nextnonblank(t, j);
         *clip = j;
         *list_type = OL;
@@ -400,7 +404,7 @@ static Line* headerblock(Line* p, int htyp, MMIOT* f) {
     case SETEXT:
       /* p->text is header, p->next->text is -'s or ='s
        */
-      hnumber = (T(p->next->text)[0] == '=') ? 1 : 2;
+      hnumber = (p->next->text.text[0] == '=') ? 1 : 2;
       f->cb->header_number(hnumber, f->cb->ud);
       ret = p->next->next;
       ___mkd_freeLine(p->next);
@@ -411,28 +415,28 @@ static Line* headerblock(Line* p, int htyp, MMIOT* f) {
       /* p->text is ###header###, so we need to trim off
        * the leading and trailing `#`'s
        */
-      CLIP(p->text, 0, p->dle);
+      Clip(p->text, 0, p->dle);
       p->markdown_offset += p->dle;
-      for (i = 0;
-           (T(p->text)[i] == T(p->text)[0]) && (i < S(p->text) - 1) && (i < 6);
+      for (i = 0; (p->text.text[i] == p->text.text[0]) &&
+                  (i < p->text.size - 1) && (i < 6);
            i++)
         ;
 
       hnumber = i;
       f->cb->header_number(hnumber, f->cb->ud);
 
-      while ((i < S(p->text)) && isspace(T(p->text)[i]))
+      while ((i < p->text.size) && isspace(p->text.text[i]))
         ++i;
 
-      CLIP(p->text, 0, i);
+      Clip(p->text, 0, i);
       p->markdown_offset += i;
       UNCHECK(p);
 
-      j = S(p->text);
-      while (j && isspace(T(p->text)[j - 1]))
+      j = p->text.size;
+      while (j && isspace(p->text.text[j - 1]))
         --j;
 
-      S(p->text) = j;
+      p->text.size = j;
 
       ret = p->next;
       p->next = 0;
@@ -458,13 +462,13 @@ static Line* fencecodeblock(Line* t, Line* end, int indent) {
 
 static int centered(Line* first, Line* last) {
   if (first && last) {
-    int len = S(last->text);
+    int len = last->text.size;
 
-    if ((len > 2) && (strncmp(T(first->text), "->", 2) == 0) &&
-        (strncmp(T(last->text) + len - 2, "<-", 2) == 0)) {
-      CLIP(first->text, 0, 2);
+    if ((len > 2) && (strncmp(first->text.text, "->", 2) == 0) &&
+        (strncmp(last->text.text + len - 2, "<-", 2) == 0)) {
+      Clip(first->text, 0, 2);
       first->markdown_offset += 2;
-      S(last->text) -= 2;
+      last->text.size -= 2;
       return CENTER;
     }
   }
@@ -496,7 +500,7 @@ static Line* quoteblock(Line* t, mkd_flag_t* flags) {
   for (; t; t = q) {
     if (isquote(t)) {
       /* clip leading spaces */
-      for (qp = 0; T(t->text)[qp] != '>'; qp++)
+      for (qp = 0; t->text.text[qp] != '>'; qp++)
         /* assert: the first nonblank character on this line
          * will be a >
          */
@@ -504,7 +508,7 @@ static Line* quoteblock(Line* t, mkd_flag_t* flags) {
       /* clip '>' */
       qp++;
       /* clip next space, if any */
-      if (T(t->text)[qp] == ' ')
+      if (t->text.text[qp] == ' ')
         qp++;
       __mkd_trim_line(t, qp);
       checkline(t, flags);
@@ -543,8 +547,8 @@ static Line* listitem(Line* p, int indent, mkd_flag_t* flags, linefn check,
 
     if (t == p) {
       int checked = -1;
-      const char* marker = T(t->text) + t->dle;
-      int remaining = S(t->text) - t->dle;
+      const char* marker = t->text.text + t->dle;
+      int remaining = t->text.size - t->dle;
       if (remaining >= 3 && marker[0] == '[' && marker[2] == ']' &&
           (remaining == 3 || isspace((unsigned char)marker[3])) &&
           (marker[1] == ' ' || marker[1] == 'x' || marker[1] == 'X')) {
@@ -640,7 +644,7 @@ static Line* extrablock(Line* p) {
   while (p && p->next) {
     np = p->next;
 
-    if (np->dle < 4 && np->dle < S(np->text)) {
+    if (np->dle < 4 && np->dle < np->text.size) {
       p->next = 0;
       return np;
     }
@@ -659,30 +663,30 @@ static Line* addfootnote(Line* p, MMIOT* f) {
   int c;
   Line* np = p->next;
 
-  Footnote* foot = &EXPAND(f->footnotes->note);
+  Footnote* foot = &Expand(f->footnotes->note);
 
-  CREATE(foot->tag);
-  CREATE(foot->link);
-  CREATE(foot->title);
+  foot->tag = {};
+  foot->link = {};
+  foot->title = {};
   foot->fn_flags = foot->height = foot->width = 0;
 
   /* keep the footnote label */
-  for (j = i = p->dle + 1; T(p->text)[j] != ']'; j++)
-    EXPAND(foot->tag) = T(p->text)[j];
-  EXPAND(foot->tag) = 0;
-  S(foot->tag)
-  --;
+  for (j = i = p->dle + 1; p->text.text[j] != ']'; j++)
+    Expand(foot->tag) = p->text.text[j];
+  Expand(foot->tag) = 0;
+  --foot->tag.size;
 
   /* consume the closing ]: */
   j = nextnonblank(p, j + 2);
 
-  if (is_flag_set(&(f->flags), MKD_EXTRA_FOOTNOTE) &&
-      !is_flag_set(&(f->flags), MKD_STRICT) && (T(foot->tag)[0] == '^')) {
+  if (DISCOUNT_IS_FLAG_SET(&(f->flags), MKD_EXTRA_FOOTNOTE) &&
+      !DISCOUNT_IS_FLAG_SET(&(f->flags), MKD_STRICT) &&
+      (foot->tag.text[0] == '^')) {
     /* markdown extra footnote: All indented lines past this point;
      * the first line includes the footnote reference, so we need to
      * snip that out as we go.
      */
-    foot->fn_flags |= EXTRA_FOOTNOTE;
+    foot->fn_flags |= DISCOUNT_EXTRA_FOOTNOTE;
     __mkd_trim_line(p, j);
 
     np = extrablock(p);
@@ -692,42 +696,41 @@ static Line* addfootnote(Line* p, MMIOT* f) {
     return np;
   }
 
-  while ((j < S(p->text)) && !isspace(T(p->text)[j]))
-    EXPAND(foot->link) = T(p->text)[j++];
-  EXPAND(foot->link) = 0;
-  S(foot->link)
-  --;
+  while ((j < p->text.size) && !isspace(p->text.text[j]))
+    Expand(foot->link) = p->text.text[j++];
+  Expand(foot->link) = 0;
+  --foot->link.size;
   j = nextnonblank(p, j);
 
-  if (T(p->text)[j] == '=') {
-    sscanf(T(p->text) + j, "=%dx%d", &foot->width, &foot->height);
+  if (p->text.text[j] == '=') {
+    sscanf(p->text.text + j, "=%dx%d", &foot->width, &foot->height);
     j = nextblank(p, j);
     j = nextnonblank(p, j);
   }
 
-  if ((j >= S(p->text)) && np && np->dle && tgood(T(np->text)[np->dle])) {
+  if ((j >= p->text.size) && np && np->dle && tgood(np->text.text[np->dle])) {
     ___mkd_freeLine(p);
     p = np;
     np = p->next;
     j = p->dle;
   }
 
-  if ((c = tgood(T(p->text)[j]))) {
+  if ((c = tgood(p->text.text[j]))) {
     /* Try to take the rest of the line as a comment; read to
      * EOL, then shrink the string back to before the final
      * quote.
      */
     ++j; /* skip leading quote */
 
-    while (j < S(p->text))
-      EXPAND(foot->title) = T(p->text)[j++];
+    while (j < p->text.size)
+      Expand(foot->title) = p->text.text[j++];
 
-    while (S(foot->title) && T(foot->title)[S(foot->title) - 1] != c)
-      --S(foot->title);
-    if (S(foot->title)) /* skip trailing quote */
-      --S(foot->title);
-    EXPAND(foot->title) = 0;
-    --S(foot->title);
+    while (foot->title.size && foot->title.text[foot->title.size - 1] != c)
+      --foot->title.size;
+    if (foot->title.size) /* skip trailing quote */
+      --foot->title.size;
+    Expand(foot->title) = 0;
+    --foot->title.size;
   }
 
   ___mkd_freeLine(p);
@@ -747,18 +750,18 @@ static Line* consume(Line* ptr, int* eaten) {
   return ptr;
 }
 
-typedef ANCHOR(Line) Cache;
+using Cache = Anchor<Line>;
 
 static void uncache(Cache* cache, /*ParagraphRoot *d,*/ MMIOT* f) {
   //  Paragraph *p;
 
-  if (T(*cache)) {
-    END(*cache)->next = 0;
+  if (cache->text) {
+    cache->end->next = 0;
     //    p = Pp(d, 0, ParagraphType::SOURCE);
     f->cb->paragraph_start(SOURCE, f->cb->ud);
-    /*p->down = */ compile(T(*cache), 1, f);
+    /*p->down = */ compile(cache->text, 1, f);
     f->cb->paragraph_end(f->cb->ud);
-    T(*cache) = END(*cache) = 0;
+    cache->text = cache->end = 0;
   }
 }
 
@@ -785,7 +788,7 @@ static void compile_document(Line* ptr, MMIOT* f) {
       /* source; cache it up to wait for eof or the
        * next html/style block
        */
-      ATTACH(source, ptr);
+      Attach(source, ptr);
       ptr = ptr->next;
     }
   }
@@ -805,8 +808,8 @@ static int actually_a_table(MMIOT* f, Line* pp, Line** end) {
   int c;
 
   /* tables need to be turned on */
-  if (is_flag_set(&(f->flags), MKD_NOTABLES) ||
-      is_flag_set(&(f->flags), MKD_STRICT))
+  if (DISCOUNT_IS_FLAG_SET(&(f->flags), MKD_NOTABLES) ||
+      DISCOUNT_IS_FLAG_SET(&(f->flags), MKD_STRICT))
     return 0;
 
   /* tables need three lines */
@@ -822,9 +825,9 @@ static int actually_a_table(MMIOT* f, Line* pp, Line** end) {
     }
 
   /* if the header has a leading |, all lines must have leading |'s */
-  if (T(pp->text)[pp->dle] == '|') {
+  if (pp->text.text[pp->dle] == '|') {
     for (r = pp; r != te; r = r->next)
-      if (T(r->text)[first_nonblank_before(r, pp->dle)] != '|') {
+      if (r->text.text[first_nonblank_before(r, pp->dle)] != '|') {
         te = r;
         break;
       }
@@ -833,8 +836,8 @@ static int actually_a_table(MMIOT* f, Line* pp, Line** end) {
   /* second line must be only whitespace, -, |, or : */
   r = pp->next;
 
-  for (j = r->dle; j < S(r->text); ++j) {
-    c = T(r->text)[j];
+  for (j = r->dle; j < r->text.size; ++j) {
+    c = r->text.text[j];
 
     if (!(isspace(c) || (c == '-') || (c == ':') || (c == '|'))) {
       return 0;
@@ -995,19 +998,20 @@ int mkd_compile(Document* doc, mkd_flag_t* flags) {
   doc->ctx->ref_prefix = doc->ref_prefix;
   doc->ctx->cb = &(doc->cb);
   if (flags)
-    COPY_FLAGS(doc->ctx->flags, *flags);
+    DISCOUNT_COPY_FLAGS(doc->ctx->flags, *flags);
   else
     mkd_init_flags(&doc->ctx->flags);
-  CREATE(doc->ctx->in);
-  doc->ctx->footnotes = malloc(sizeof doc->ctx->footnotes[0]);
+  doc->ctx->in = {};
+  doc->ctx->footnotes =
+      static_cast<footnote_list*>(malloc(sizeof(footnote_list)));
   doc->ctx->footnotes->reference = 0;
-  CREATE(doc->ctx->footnotes->note);
+  doc->ctx->footnotes->note = {};
 
   mkd_initialize();
 
-  /*doc->code = */ compile_document(T(doc->content), doc->ctx);
-  qsort(T(doc->ctx->footnotes->note), S(doc->ctx->footnotes->note),
-        sizeof T(doc->ctx->footnotes->note)[0], (stfu)__mkd_footsort);
+  /*doc->code = */ compile_document(doc->content.text, doc->ctx);
+  qsort(doc->ctx->footnotes->note.text, doc->ctx->footnotes->note.size,
+        sizeof doc->ctx->footnotes->note.text[0], (stfu)__mkd_footsort);
   memset(&doc->content, 0, sizeof doc->content);
   return 1;
 }
@@ -1022,48 +1026,48 @@ Document* populate(getc_func getc, void* ctx, mkd_flag_t* flags) {
   int c;
   int pandoc = 0;
 
-  if (flags &&
-      (is_flag_set(flags, MKD_NOHEADER) || is_flag_set(flags, MKD_STRICT)))
+  if (flags && (DISCOUNT_IS_FLAG_SET(flags, MKD_NOHEADER) ||
+                DISCOUNT_IS_FLAG_SET(flags, MKD_STRICT)))
     pandoc = EOF;
 
   if (!a)
     return 0;
 
-  if (flags &&
-      (is_flag_set(flags, MKD_TABSTOP) || is_flag_set(flags, MKD_STRICT)))
+  if (flags && (DISCOUNT_IS_FLAG_SET(flags, MKD_TABSTOP) ||
+                DISCOUNT_IS_FLAG_SET(flags, MKD_STRICT)))
     a->tabstop = 4;
   else
-    a->tabstop = TABSTOP;
+    a->tabstop = DISCOUNT_TABSTOP;
 
-  CREATE(line);
+  line = {};
   int line_offset = 0;
   while ((c = (*getc)(ctx)) != EOF) {
     if (c == '\n') {
       if (pandoc != EOF && pandoc < 3) {
-        if (S(line) && (T(line)[0] == '%'))
+        if (line.size && (line.text[0] == '%'))
           pandoc++;
         else
           pandoc = EOF;
       }
       __mkd_enqueue(a, &line, line_offset);
-      line_offset += S(line) + 1;
-      S(line) = 0;
+      line_offset += line.size + 1;
+      line.size = 0;
     } else if ((c & 0x80) || isprint(c) || isspace(c)) {
-      EXPAND(line) = c;
+      Expand(line) = c;
     }
   }
 
-  if (S(line))
+  if (line.size)
     __mkd_enqueue(a, &line, line_offset);
 
-  DELETE(line);
+  Delete(line);
 
   if (pandoc == 3) {
     /* the first three lines started with %, so we have a header.
      * clip the first three lines out of content and hang them
      * off header.
      */
-    Line* headers = T(a->content);
+    Line* headers = a->content.text;
 
     a->title = headers;
     __mkd_trim_line(a->title, 1);
@@ -1072,7 +1076,7 @@ Document* populate(getc_func getc, void* ctx, mkd_flag_t* flags) {
     a->date = headers->next->next;
     __mkd_trim_line(a->date, 1);
 
-    T(a->content) = headers->next->next->next;
+    a->content.text = headers->next->next->next;
   }
 
   return a;
@@ -1093,11 +1097,11 @@ Document* mkd_string(const char* buf, int len, mkd_flag_t* flags) {
 void __mkd_enqueue(Document* a, Cstring* line, int line_offset) {
   Line* p = (Line*)calloc(sizeof *p, 1);
   unsigned char c;
-  int size = S(*line);
-  unsigned char* str = (unsigned char*)T(*line);
+  int size = line->size;
+  unsigned char* str = (unsigned char*)line->text;
 
-  CREATE(p->text);
-  ATTACH(a->content, p);
+  p->text = {};
+  Attach(a->content, p);
 
   while (size--) {
     c = *str++;
@@ -1105,11 +1109,10 @@ void __mkd_enqueue(Document* a, Cstring* line, int line_offset) {
       c = ' ';  // replace control chars to space
     if (c == '|')
       p->has_pipechar = 1;
-    EXPAND(p->text) = c;
+    Expand(p->text) = c;
   }
-  EXPAND(p->text) = 0;
-  S(p->text)
-  --;
+  Expand(p->text) = 0;
+  --p->text.size;
   p->dle = mkd_firstnonblank(p);
   p->white_space = line_whitespace_indent(p);
   p->markdown_offset = line_offset;
@@ -1134,10 +1137,12 @@ Document* __mkd_new_Document(void) {
   if (ret) {
     ret->ctx = (MMIOT*)calloc(sizeof(MMIOT), 1);
     if (ret->ctx) {
-      ret->magic = VALID_DOCUMENT;
+      ret->magic = DISCOUNT_VALID_DOCUMENT;
       return ret;
     }
     free(ret);
   }
   return 0;
 }
+
+}  // namespace serval::markdown::discount

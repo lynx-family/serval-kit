@@ -232,8 +232,8 @@ inline std::unique_ptr<MarkdownTextRegion> LayoutMarkdownText(
   auto region = std::make_unique<MarkdownTextRegion>();
   region->engine = engine;
   region->paragraph = paragraph;
-  region->width = std::clamp(width, 0.f, 1e6f);
-  region->height = std::clamp(height, 0.f, 1e6f);
+  region->width = std::clamp(width, 0.f, TEXTRA_LAYOUT_MAX_EXTENT);
+  region->height = std::clamp(height, 0.f, TEXTRA_LAYOUT_MAX_EXTENT);
   region->width_mode = width_mode;
   region->height_mode = height_mode;
   textra_layout_region_options_t options{};

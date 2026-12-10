@@ -176,7 +176,8 @@ bool MarkdownViewGesture::OnTap(PointF position, GestureEventType event) {
   }
   const auto* link = document_->GetLinkByTouchPosition(position);
   if (link != nullptr) {
-    event_listener_->OnLinkClicked(link->url_.c_str(), link->content_.c_str());
+    event_listener_->OnLinkClicked(link->url_.c_str(),
+                                   link->GetContent().c_str());
     return true;
   }
   const auto image = document_->GetImageByTouchPosition(position);

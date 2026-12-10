@@ -35,6 +35,14 @@ cd svg/examples/android
 - HarmonyOS samples:
   - Navigate to `markdown/example/harmony` or `svg/examples/harmony`, open and build with DevEco Studio
 
+New iOS releases of `ServalMarkdown` and `ServalSVG` are published to
+[Lynx Specs](https://github.com/lynx-family/Specs). Add both sources to your Podfile:
+
+```ruby
+source 'https://github.com/lynx-family/Specs.git'
+source 'https://cdn.cocoapods.org/'
+```
+
 ## Build & Integration
 - Build the core library with CMake (Markdown as an example):
 
@@ -48,6 +56,14 @@ cmake --build build -j
 - Markdown core tests:
   - Test directory: [testing](https://github.com/lynx-family/serval-kit/tree/main/markdown/testing)
   - Build and run tests via CMake
+
+## iOS Release Configuration
+
+The iOS release workflows require repository variable `SPECS_REPO_APP_ID` and
+repository secret `SPECS_REPO_APP_PRIVATE_KEY`. Install the GitHub App in
+`lynx-family` with `contents: write` access to `Specs`. Both workflows use the
+shared `publish-pod` action to validate specs, reject conflicting versions, and
+push to the Specs repository's `master` branch with up to three attempts.
 
 ## Code Style
 - Unified Clang‑Format and Clang‑Tidy: [.clang-format](https://github.com/lynx-family/serval-kit/tree/main/.clang-format), [.clang-tidy](https://github.com/lynx-family/serval-kit/tree/main/.clang-tidy)

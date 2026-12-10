@@ -111,11 +111,11 @@ jobs:
         shell: bash
         run: |
           source tools/envsetup.sh
-          HAR_PATH="$RUNNER_TEMP/lynxtextra-harmony-0.3.0-rc.1.har"
+          HAR_PATH="$RUNNER_TEMP/lynxtextra-harmony-0.3.0-rc.7.har"
           curl --fail --location --retry 3 \
-            https://github.com/lynx-family/lynx-textra/releases/download/0.3.0-rc.1/lynxtextra-harmony-0.3.0-rc.1.har \
+            https://github.com/lynx-family/lynx-textra/releases/download/0.3.0-rc.7/lynxtextra-harmony-0.3.0-rc.7.har \
             --output "$HAR_PATH"
-          echo "b25842b964484236aedd1a840b9de75bf9e555dffee5fa8cff54657a38dfc224  $HAR_PATH" | sha256sum --check
+          echo "2e838d02ec1e25ed3bf7f534ec58b34e0e7beaeee1e27cda7a93af428e2080fd  $HAR_PATH" | sha256sum --check
           python3 - "$HAR_PATH" <<'PY'
           import json
           import sys

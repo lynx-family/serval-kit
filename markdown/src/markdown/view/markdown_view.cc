@@ -457,24 +457,20 @@ void MarkdownView::UpdateExposure() {
           ? renderer_data_.document_->GetLinksByViewRect(rect_in_screen)
           : std::vector<MarkdownLink*>{};
   std::unordered_set<ExposureKey, ExposureKey::Hash> current_links;
-  for (auto* item : links) {
-    if (item == nullptr) {
-      continue;
-    }
-    ExposureKey key;
-    key.url_ = item->url_;
-    key.char_index_ = static_cast<int32_t>(item->char_start_);
-    key.content_ = item->content_;
-    current_links.emplace(key);
-    if (renderer_data_.exposure_links_.find(key) ==
-        renderer_data_.exposure_links_.end()) {
-      exposure_listener_->OnLinkAppear(key.url_.c_str(), key.content_.c_str());
+  for (const auto* link : links) {
+    const auto [it, inserted] = current_links.emplace(ExposureKey{
+        link->url_, static_cast<int32_t>(link->char_start_),
+        std::shared_ptr<const MarkdownLink>(renderer_data_.document_, link)});
+    if (inserted && renderer_data_.exposure_links_.find(*it) ==
+                        renderer_data_.exposure_links_.end()) {
+      exposure_listener_->OnLinkAppear(link->url_.c_str(),
+                                       link->GetContent().c_str());
     }
   }
-  for (const auto& link_key : renderer_data_.exposure_links_) {
-    if (current_links.find(link_key) == current_links.end()) {
-      exposure_listener_->OnLinkDisappear(link_key.url_.c_str(),
-                                          link_key.content_.c_str());
+  for (const auto& key : renderer_data_.exposure_links_) {
+    if (current_links.find(key) == current_links.end()) {
+      exposure_listener_->OnLinkDisappear(key.url_.c_str(),
+                                          key.link_->GetContent().c_str());
     }
   }
   renderer_data_.exposure_links_ = std::move(current_links);
@@ -661,7 +657,7 @@ std::vector<std::string> MarkdownView::GetLinkContent() const {
   std::vector<std::string> contents;
   contents.reserve(links.size());
   for (const auto& link : links) {
-    contents.emplace_back(link.content_);
+    contents.emplace_back(link.GetContent());
   }
   return contents;
 }

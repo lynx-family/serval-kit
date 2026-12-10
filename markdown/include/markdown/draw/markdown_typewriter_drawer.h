@@ -22,7 +22,7 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
                                MarkdownResourceLoader* loader,
                                const MarkdownTypewriterCursorStyle& style,
                                bool draw_cursor_if_complete,
-                               MarkdownInlineObject* custom_typewriter_cursor);
+                               MarkdownDrawable* custom_typewriter_cursor);
   ~MarkdownCharTypewriterDrawer() override = default;
 
   void DrawPage(const MarkdownPage& page) override;
@@ -36,19 +36,19 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
   void DrawRegion(const MarkdownPage& page, uint32_t region_index) override;
 
  protected:
-  std::unique_ptr<MarkdownInlineObject> CreateEllipsis(float text_size,
-                                                       uint32_t color);
+  std::unique_ptr<MarkdownDrawable> CreateEllipsis(float text_size,
+                                                   uint32_t color);
   PointF CalculateCursorPosition(const MarkdownLineMetrics* cursor_line,
                                  PointF cursor_position, PointF region_offset,
-                                 MarkdownInlineObject* cursor, float page_width,
-                                 MarkdownVerticalAlign align);
+                                 const MarkdownDrawable* cursor,
+                                 float page_width, MarkdownVerticalAlign align);
   void DrawTypewriterCursor();
 
   void DrawTextRegion(MarkdownTextRegion* page) override;
   void DrawTable(const MarkdownTableRegion& table,
                  const MarkdownElement& element, int32_t row_count) override;
 
-  MarkdownInlineObject* LoadTypewriterCursor(float size, uint32_t color);
+  MarkdownDrawable* LoadTypewriterCursor(float size, uint32_t color);
   int32_t GetAttachmentMaxCharCount(const MarkdownPage& page) const override;
 
  private:
@@ -61,9 +61,9 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
   int32_t draw_char_count_{0};
   bool draw_cursor_if_complete_{false};
 
-  MarkdownInlineObject* typewriter_cursor_{nullptr};
-  std::unique_ptr<MarkdownInlineObject> default_typewriter_cursor_{nullptr};
-  MarkdownInlineObject* custom_typewriter_cursor_{nullptr};
+  MarkdownDrawable* typewriter_cursor_{nullptr};
+  std::unique_ptr<MarkdownDrawable> default_typewriter_cursor_{nullptr};
+  MarkdownDrawable* custom_typewriter_cursor_{nullptr};
 
   PointF cursor_position_{0, 0};
   float max_draw_height_{0};

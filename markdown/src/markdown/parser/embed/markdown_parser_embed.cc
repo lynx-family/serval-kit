@@ -6,9 +6,12 @@
 
 #include <algorithm>
 #include <limits>
+#include <utility>
 
+#include "discount/discount_lite/discount_markdown.h"
 #include "markdown/element/markdown_document.h"
 #include "markdown/element/markdown_paragraph.h"
+#include "markdown/element/markdown_pending_drawable.h"
 #include "markdown/element/markdown_run_delegates.h"
 #include "markdown/element/markdown_table.h"
 #include "markdown/layout/markdown_layout.h"
@@ -23,26 +26,23 @@
 #include "markdown/utils/markdown_screen_metrics.h"
 #include "markdown/utils/markdown_string_utils.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
-extern "C" {
-#include "discount/discount_lite/markdown.h"
-}
 
 namespace serval::markdown {
-MarkdownSyntaxType ParagraphTypeToSyntaxType(ParagraphType type) {
+MarkdownSyntaxType ParagraphTypeToSyntaxType(discount::ParagraphType type) {
   switch (type) {
-    case CODE:
+    case discount::CODE:
       return MarkdownSyntaxType::kCodeBlock;
-    case QUOTE:
+    case discount::QUOTE:
       return MarkdownSyntaxType::kQuote;
-    case MARKUP:
+    case discount::MARKUP:
       return MarkdownSyntaxType::kParagraph;
-    case UL:
+    case discount::UL:
       return MarkdownSyntaxType::kUnorderedList;
-    case OL:
+    case discount::OL:
       return MarkdownSyntaxType::kOrderedList;
-    case TABLE:
+    case discount::TABLE:
       return MarkdownSyntaxType::kTable;
-    case SOURCE:
+    case discount::SOURCE:
       return MarkdownSyntaxType::kSource;
     default:
       return MarkdownSyntaxType::kUndefined;
@@ -53,14 +53,14 @@ constexpr static const char* kBlockViewSchema = "blockview://";
 
 void MarkdownParserEmbed::Parse(const char* src, int size,
                                 int32_t markdown_start, int32_t markdown_end,
-                                float width) {
+                                float /*width*/) {
   if (document_ == nullptr)
     return;
   markdown_start =
       static_cast<int32_t>(UTF8IndexToCIndex(src, size, markdown_start));
   markdown_end =
       static_cast<int32_t>(UTF8IndexToCIndex(src, size, markdown_end));
-  auto* doc = mkd_string(src, size, 0);
+  auto* doc = discount::mkd_string(src, size, 0);
   doc->cb.ud = this;
   doc->cb.paragraph_start = &MarkdownParserEmbed::OnParagraphStart;
   doc->cb.paragraph_end = &MarkdownParserEmbed::OnParagraphEnd;
@@ -70,40 +70,38 @@ void MarkdownParserEmbed::Parse(const char* src, int size,
   doc->cb.list_check = &MarkdownParserEmbed::OnListCheck;
   doc->cb.list_index = &MarkdownParserEmbed::OnListIndex;
   doc->cb.list_extra_level = &MarkdownParserEmbed::OnListExtraLevel;
-  mkd_initialize();
+  discount::mkd_initialize();
   context_.char_offset_ = 0;
   context_.markdown_source_ = std::string_view(src, size);
   context_.byte_index_to_char_index_ =
       CalculateByteIndexToCharIndexMap(context_.markdown_source_);
   context_.markdown_start_ = markdown_start;
   context_.markdown_end_ = markdown_end;
-  context_.max_width_ = width;
   context_.indent_ = 0;
   document_->ClearForParse();
   style_ = document_->GetStyle();
-  loader_ = document_->GetResourceLoader();
-  document_->UpdateTruncation(width);
-  mkd_compile(doc, 0);
-  mkd_cleanup(doc);
+  discount::mkd_compile(doc, 0);
+  discount::mkd_cleanup(doc);
 }
 
 void MarkdownParserEmbed::OnParagraphStart(int type) {
-  if (context_.current_paragraph_ && context_.para_stack_.back() == LISTITEM &&
-      type != MARKUP && type != HDR) {
+  if (context_.GetParagraph() &&
+      context_.para_stack_.back() == discount::LISTITEM &&
+      type != discount::MARKUP && type != discount::HDR) {
     // A block child needs its own paragraph, after the list marker.
-    GenerateParagraph(MARKUP);
+    GenerateParagraph(discount::MARKUP);
   }
   context_.para_stack_.push_back(type);
-  if (type != OL && type != UL && type != SOURCE && type != QUOTE &&
-      type != HR) {
-    if ((type != TABLE && context_.current_paragraph_ == nullptr) ||
-        (type == TABLE && context_.current_table_ == nullptr)) {
-      if (type == TABLE) {
-        context_.current_table_ = std::make_unique<MarkdownTable>();
-        context_.current_paragraph_ = nullptr;
+  if (type != discount::OL && type != discount::UL &&
+      type != discount::SOURCE && type != discount::QUOTE &&
+      type != discount::HR) {
+    if (!context_.GetCurrentElement()) {
+      if (type == discount::TABLE) {
+        auto table = std::make_shared<MarkdownTableElement>();
+        table->SetTable(std::make_unique<MarkdownTable>());
+        context_.PushElement(std::move(table), context_.char_offset_);
       } else {
-        context_.current_paragraph_ = std::make_unique<MarkdownTextParagraph>();
-        context_.current_table_ = nullptr;
+        context_.PushParagraph(context_.char_offset_);
       }
       context_.text_size_ = style_.normal_text_.base_.font_size_;
       context_.have_normal_text_ = false;
@@ -135,12 +133,12 @@ void MarkdownParserEmbed::OnParagraphStart(int type) {
                      context_.border_style_.border_width_ +
                      context_.block_style_.padding_left_;
     }
-    if (context_.list_level_ > 0 && type == LISTITEM &&
+    if (context_.list_level_ > 0 && type == discount::LISTITEM &&
         !context_.list_index_stack_.empty()) {
       context_.list_index_stack_.back()++;
       int list_type = context_.para_stack_[context_.para_stack_.size() - 2];
       context_.block_style_ = style_.list_item_.block_;
-      if (list_type == UL) {
+      if (list_type == discount::UL) {
         float indent =
             style_.unordered_list_.indent_.indent_ >= 0
                 ? style_.unordered_list_.indent_.indent_
@@ -159,7 +157,7 @@ void MarkdownParserEmbed::OnParagraphStart(int type) {
           context_.block_style_.padding_top_ +=
               style_.unordered_list_.block_.padding_top_;
         }
-      } else if (list_type == OL) {
+      } else if (list_type == discount::OL) {
         float indent =
             style_.ordered_list_.indent_.indent_ >= 0
                 ? style_.ordered_list_.indent_.indent_
@@ -178,38 +176,38 @@ void MarkdownParserEmbed::OnParagraphStart(int type) {
               style_.ordered_list_.block_.padding_top_;
         }
       }
-    } else if (type == CODE) {
+    } else if (type == discount::CODE) {
       context_.border_type_ = MarkdownBorder::kRect;
       context_.block_style_ = style_.code_block_.block_;
       context_.border_style_ = style_.code_block_.border_;
       context_.block_style_.margin_left_ += quote_indent;
-    } else if (type == TABLE) {
+    } else if (type == discount::TABLE) {
       context_.block_style_ = style_.table_.block_;
       context_.border_style_ = style_.table_.border_;
       context_.border_type_ = MarkdownBorder::kNone;
       context_.block_style_.margin_left_ += quote_indent;
-    } else if (type == HDR) {
+    } else if (type == discount::HDR) {
       context_.block_style_ = GetHNBlockStyle(style_, context_.hn_);
       context_.block_style_.margin_left_ += quote_indent;
     } else {
       auto parent_type = context_.para_stack_[context_.para_stack_.size() - 2];
-      if (parent_type == SOURCE) {
+      if (parent_type == discount::SOURCE) {
         // not in other block node
         context_.block_style_ = style_.normal_text_.block_;
       } else if (context_.list_level_ > 0 &&
-                 (context_.current_paragraph_ == nullptr ||
-                  context_.current_paragraph_->RunCount() == 0)) {
+                 (context_.GetParagraph() == nullptr ||
+                  context_.GetParagraph()->RunCount() == 0)) {
         context_.block_style_.margin_left_ += context_.indent_;
       }
     }
   }
-  if (type == OL || type == UL) {
+  if (type == discount::OL || type == discount::UL) {
     context_.list_level_++;
     context_.list_level_ += context_.list_extra_level_;
     context_.list_level_stack_.emplace_back(context_.list_level_);
     context_.list_index_stack_.emplace_back(context_.list_start_index_ - 1);
   }
-  if (type == QUOTE) {
+  if (type == discount::QUOTE) {
     context_.quote_level_++;
     // TODO(zhouchaoying): temporarily fix quote border, will be removed next
     // commit
@@ -255,12 +253,12 @@ std::string MarkdownParserEmbed::MarkdownNumberTypeToString(
 
 void MarkdownParserEmbed::OnParagraphEnd() {
   int type = context_.para_stack_.back();
-  if (type == LISTITEM && context_.current_paragraph_) {
+  if (type == discount::LISTITEM && context_.GetParagraph()) {
     // A list item without child blocks still has a marker.
-    GenerateParagraph(MARKUP);
+    GenerateParagraph(discount::MARKUP);
   }
   context_.para_stack_.pop_back();
-  if (type == QUOTE) {
+  if (type == discount::QUOTE) {
     // TODO(zhouchaoying): temporarily fix quote border, will be removed next
     // commit
     if (context_.quote_level_ == 1) {
@@ -274,16 +272,16 @@ void MarkdownParserEmbed::OnParagraphEnd() {
       }
     }
     context_.quote_level_--;
-  } else if ((type == OL || type == UL) &&
+  } else if ((type == discount::OL || type == discount::UL) &&
              !context_.list_index_stack_.empty()) {
     if (context_.list_index_stack_.back() != context_.list_start_index_ - 1 &&
         context_.list_level_ == 1) {
       // if list has at least one paragraph, add list margin bottom to the last
       // paragraph.
       MarkdownBlockStylePart* list_block_style = nullptr;
-      if (type == OL) {
+      if (type == discount::OL) {
         list_block_style = &style_.ordered_list_.block_;
-      } else if (type == UL) {
+      } else if (type == discount::UL) {
         list_block_style = &style_.unordered_list_.block_;
       }
       if (list_block_style != nullptr && !document_->GetParagraphs().empty()) {
@@ -303,7 +301,7 @@ void MarkdownParserEmbed::OnParagraphEnd() {
     context_.list_start_index_ = 1;
     context_.indent_ = 0;
   }
-  if (type == HR) {
+  if (type == discount::HR) {
     if (context_.processed_markdown_length_ >= context_.markdown_start_ &&
         context_.processed_markdown_length_ < context_.markdown_end_) {
       MarkdownStyleInitializer::ResetBlockStyle(&context_.block_style_);
@@ -312,24 +310,28 @@ void MarkdownParserEmbed::OnParagraphEnd() {
       context_.block_style_ = style_.split_.block_;
       context_.border_type_ = MarkdownBorder::kTop;
       auto para = std::make_shared<MarkdownElement>(MarkdownElementType::kNone);
+      para->SetCharStart(context_.char_offset_);
       para->SetSpaceAfter(style_.normal_text_.base_.paragraph_space_);
       GenerateElement(para.get());
       document_->AddParagraph(std::move(para));
     }
-  } else if (context_.current_paragraph_ != nullptr &&
-             context_.current_paragraph_->CharCount() > 0) {
-    GenerateParagraph(type);
-  } else if (context_.current_table_ != nullptr &&
-             !context_.current_table_->Empty()) {
-    auto table = std::make_shared<MarkdownTableElement>();
-    GenerateTable(table.get());
-    document_->AddParagraph(std::move(table));
+  } else if (type == discount::TABLE) {
+    auto table =
+        std::static_pointer_cast<MarkdownTableElement>(context_.PopElement());
+    if (!table->GetTable()->Empty()) {
+      GenerateTable(table.get());
+      document_->AddParagraph(std::move(table));
+    }
+  } else if (auto* paragraph = context_.GetParagraph()) {
+    if (paragraph->CharCount() > 0) {
+      GenerateParagraph(type);
+    } else {
+      context_.PopElement();
+    }
   }
-  if (type == HDR) {
+  if (type == discount::HDR) {
     context_.hn_ = -1;
   }
-  context_.current_paragraph_ = nullptr;
-  context_.current_table_ = nullptr;
 }
 
 void MarkdownParserEmbed::SetParagraphStyle(
@@ -357,9 +359,11 @@ void MarkdownParserEmbed::SetParagraphStyle(
     if (!document->GetTruncationText().empty()) {
       const auto text = U16StringToU8(document->GetTruncationText());
       textra_paragraph_style_set_ellipsis(style, text.data(), text.size());
-    } else if (document->GetTruncationDelegate() != nullptr) {
+    } else if (auto* delegate = document->GetTruncationHandle()) {
+      textra_paragraph_style_set_ellipsis_delegate(style, delegate);
+    } else if (document->truncation_placeholder_) {
       textra_paragraph_style_set_ellipsis_delegate(
-          style, document->GetTruncationHandle());
+          style, document->truncation_placeholder_.get());
     }
   }
   if (base_style_part.text_maxline_ > 0) {
@@ -567,7 +571,7 @@ MarkdownParserEmbed::GetTextLineByteRangeByMarkdownRange(uint32_t line_offset,
           std::min(line_end, context_.markdown_end_) - line_start};
 }
 
-void MarkdownParserEmbed::OnParagraphText(line* text_line) {
+void MarkdownParserEmbed::OnParagraphText(discount::Line* text_line) {
   if (text_line == nullptr) {
     return;
   }
@@ -580,8 +584,8 @@ void MarkdownParserEmbed::OnParagraphText(line* text_line) {
   context_.markdown_source_range_ =
       Range{.start_ = first_line->markdown_offset,
             .end_ = last_line->markdown_offset + last_line->text.size};
-  line* text_end = nullptr;
-  if (context_.para_stack_.back() == CODE) {
+  discount::Line* text_end = nullptr;
+  if (context_.para_stack_.back() == discount::CODE) {
     if (strncmp(text_line->text.text + text_line->dle, "```", 3) == 0) {
       auto end = text_line;
       while (end->next != nullptr) {
@@ -594,7 +598,7 @@ void MarkdownParserEmbed::OnParagraphText(line* text_line) {
       text_line = text_line->next;
     }
   }
-  if (context_.para_stack_.back() == CODE) {
+  if (context_.para_stack_.back() == discount::CODE) {
     context_.have_normal_text_ = true;
     auto run_style = NewMarkdownTextStyle();
     SetTTStyleByMarkdownBaseStyle(style_.code_block_.base_, run_style.get());
@@ -609,7 +613,7 @@ void MarkdownParserEmbed::OnParagraphText(line* text_line) {
             static_cast<uint32_t>(text_line->markdown_offset) <
                 context_.markdown_end_ &&
             text_line->next != text_end) {
-          context_.current_paragraph_->AppendText(run_style.get(), "\n");
+          context_.GetParagraph()->AppendText(run_style.get(), "\n");
         }
         text_line = text_line->next;
         continue;
@@ -617,11 +621,11 @@ void MarkdownParserEmbed::OnParagraphText(line* text_line) {
       char* content = text_line->text.text + line_start;
       int len = line_end - line_start;
       int32_t char_start =
-          context_.current_paragraph_->CharCount() + context_.char_offset_;
-      context_.current_paragraph_->AppendText(run_style.get(),
-                                              std::string_view(content, len));
+          context_.GetParagraph()->CharCount() + context_.char_offset_;
+      context_.GetParagraph()->AppendText(run_style.get(),
+                                          std::string_view(content, len));
       int32_t char_end =
-          context_.current_paragraph_->CharCount() + context_.char_offset_;
+          context_.GetParagraph()->CharCount() + context_.char_offset_;
       auto markdown_start = text_line->markdown_offset + line_start;
       auto markdown_end = text_line->markdown_offset + line_end;
       document_->markdown_index_to_char_index_.emplace_back(
@@ -630,10 +634,10 @@ void MarkdownParserEmbed::OnParagraphText(line* text_line) {
           Range{char_start, char_end});
       text_line = text_line->next;
       if (text_line != text_end) {
-        context_.current_paragraph_->AppendText(run_style.get(), "\n");
+        context_.GetParagraph()->AppendText(run_style.get(), "\n");
       }
     }
-  } else if (context_.para_stack_.back() == TABLE) {
+  } else if (context_.para_stack_.back() == discount::TABLE) {
     if (static_cast<uint32_t>(text_line->markdown_offset) >=
             context_.markdown_start_ &&
         context_.markdown_end_ >
@@ -652,32 +656,29 @@ void MarkdownParserEmbed::OnParagraphText(line* text_line) {
             context_.para_stack_.size() < 3
                 ? -1
                 : context_.para_stack_[context_.para_stack_.size() - 3];
-        if (list_type == OL || list_type == UL) {
+        if (list_type == discount::OL || list_type == discount::UL) {
           if ((context_.markdown_start_ >
                    static_cast<uint32_t>(text_line->markdown_offset) ||
                context_.markdown_end_ <=
                    static_cast<uint32_t>(text_line->markdown_offset)) &&
-              context_.current_paragraph_ != nullptr) {
+              context_.GetParagraph() != nullptr) {
             // remove list mark/number but apply list indent
-            if (context_.current_paragraph_->CharCount() > 0) {
-              document_->RemoveLastShapeRunAltString(
-                  context_.char_offset_ +
-                  context_.current_paragraph_->CharCount() - 1);
-            }
-            auto para = std::move(context_.current_paragraph_);
-            context_.current_paragraph_ =
-                std::make_unique<MarkdownTextParagraph>();
+            auto para_style =
+                CopyMarkdownParagraphStyle(context_.GetParagraph()->style());
             float indent = 0;
-            textra_paragraph_style_get_hanging_indent(para->style(), &indent);
-            context_.current_paragraph_->SetStyle(para->style());
-            textra_paragraph_style_set_first_line_indent(
-                context_.current_paragraph_->style(), indent);
+            textra_paragraph_style_get_hanging_indent(para_style.get(),
+                                                      &indent);
+            context_.PopElement();
+            context_.PushParagraph(context_.char_offset_);
+            textra_paragraph_style_set_first_line_indent(para_style.get(),
+                                                         indent);
+            context_.GetParagraph()->SetStyle(para_style.get());
           }
         }
-        if (list_type == OL) {
+        if (list_type == discount::OL) {
           SetTTStyleByMarkdownBaseStyle(style_.ordered_list_.base_,
                                         run_style.get());
-        } else if (list_type == UL) {
+        } else if (list_type == discount::UL) {
           SetTTStyleByMarkdownBaseStyle(style_.unordered_list_.base_,
                                         run_style.get());
         }
@@ -714,9 +715,9 @@ void MarkdownParserEmbed::OnParagraphText(line* text_line) {
         context_.lines_offset_.emplace_back(offset);
       }
     }
-    ParseInlineSyntax(content, context_.current_paragraph_.get(),
-                      run_style.get(), &context_.have_normal_text_,
-                      context_.char_offset_, markdown_offset, true);
+    ParseInlineSyntax(content, context_.GetParagraph(), run_style.get(),
+                      &context_.have_normal_text_, context_.char_offset_,
+                      markdown_offset, true);
     context_.lines_offset_.clear();
     context_.line_index_ = 0;
   }
@@ -727,38 +728,34 @@ void MarkdownParserEmbed::GenerateElement(
   element->SetBlockStyle(context_.block_style_);
   element->SetBorderStyle(context_.border_style_);
   element->SetBorderType(context_.border_type_);
-  element->SetCharStart(context_.char_offset_);
 }
 
 void MarkdownParserEmbed::GenerateParagraph(int type) {
-  auto para = std::make_shared<MarkdownParagraphElement>();
+  auto para = context_.PopParagraph();
+  auto* paragraph_style = para->GetParagraph()->style();
   if (context_.quote_level_ > 0) {
-    SetParagraphStyle(style_.quote_.base_, context_.current_paragraph_->style(),
-                      para.get());
+    SetParagraphStyle(style_.quote_.base_, paragraph_style, para.get());
   } else if (context_.list_level_ > 0) {
     int list_type = context_.para_stack_[context_.para_stack_.size() - 2];
-    if (list_type == UL) {
-      SetParagraphStyle(style_.unordered_list_.base_,
-                        context_.current_paragraph_->style(), para.get());
-    } else if (list_type == OL) {
-      SetParagraphStyle(style_.ordered_list_.base_,
-                        context_.current_paragraph_->style(), para.get());
+    if (list_type == discount::UL) {
+      SetParagraphStyle(style_.unordered_list_.base_, paragraph_style,
+                        para.get());
+    } else if (list_type == discount::OL) {
+      SetParagraphStyle(style_.ordered_list_.base_, paragraph_style,
+                        para.get());
     }
-  } else if (type == CODE) {
-    SetParagraphStyle(style_.code_block_.base_,
-                      context_.current_paragraph_->style(), para.get());
+  } else if (type == discount::CODE) {
+    SetParagraphStyle(style_.code_block_.base_, paragraph_style, para.get());
   } else if (context_.hn_ > 0) {
-    SetParagraphStyle(GetHNStyle(style_, context_.hn_),
-                      context_.current_paragraph_->style(), para.get());
+    SetParagraphStyle(GetHNStyle(style_, context_.hn_), paragraph_style,
+                      para.get());
   } else {
-    SetParagraphStyle(style_.normal_text_.base_,
-                      context_.current_paragraph_->style(), para.get());
+    SetParagraphStyle(style_.normal_text_.base_, paragraph_style, para.get());
   }
   if (!context_.extra_class_.empty()) {
     const auto style = style_.span_styles_.find(context_.extra_class_);
     if (style != style_.span_styles_.end()) {
-      SetParagraphStyle(style->second.base_,
-                        context_.current_paragraph_->style(), para.get());
+      SetParagraphStyle(style->second.base_, paragraph_style, para.get());
       const auto& block = style->second.block_;
       context_.block_style_.margin_top_ = block.margin_top_;
       context_.block_style_.padding_top_ = block.padding_top_;
@@ -769,21 +766,19 @@ void MarkdownParserEmbed::GenerateParagraph(int type) {
   }
   if (!context_.have_normal_text_) {
     textra_paragraph_style_set_horizontal_alignment(
-        context_.current_paragraph_->style(),
-        TEXTRA_HORIZONTAL_ALIGNMENT_CENTER);
+        paragraph_style, TEXTRA_HORIZONTAL_ALIGNMENT_CENTER);
     textra_paragraph_style_set_vertical_alignment(
-        context_.current_paragraph_->style(), TEXTRA_VERTICAL_ALIGNMENT_CENTER);
+        paragraph_style, TEXTRA_VERTICAL_ALIGNMENT_CENTER);
   }
   GenerateElement(para.get());
-  auto char_count = context_.current_paragraph_->CharCount();
+  auto char_count = para->GetParagraph()->CharCount();
   para->SetCharCount(char_count);
   context_.char_offset_ += char_count;
-  para->SetParagraph(std::move(context_.current_paragraph_));
-  if (type == CODE) {
+  if (type == discount::CODE) {
     para->SetScrollX(style_.code_block_.scroll_.scroll_x_);
   }
   para->SetMarkdownSourceType(
-      ParagraphTypeToSyntaxType(static_cast<ParagraphType>(type)));
+      ParagraphTypeToSyntaxType(static_cast<discount::ParagraphType>(type)));
   para->SetMarkdownSourceRange(
       Range{.start_ = MarkdownSourceByteIndexToCharIndex(
                 context_.markdown_source_range_.start_),
@@ -795,16 +790,14 @@ void MarkdownParserEmbed::GenerateParagraph(int type) {
 void MarkdownParserEmbed::GenerateTable(
     serval::markdown::MarkdownTableElement* table) {
   GenerateElement(table);
-  context_.current_table_->SetCellStyle(style_.table_cell_.block_);
-  context_.current_table_->SetCellBackground(
-      style_.table_cell_.base_.background_color_);
-  context_.current_table_->SetHeaderStyle(style_.table_header_.block_);
-  context_.current_table_->SetHeaderBackground(
-      style_.table_header_.base_.background_color_);
-  context_.current_table_->SetTableStyle(style_.table_.table_);
-  table->SetCharCount(context_.current_table_->GetCharCount());
-  context_.char_offset_ += context_.current_table_->GetCharCount();
-  table->SetTable(std::move(context_.current_table_));
+  auto* content = table->GetTable();
+  content->SetCellStyle(style_.table_cell_.block_);
+  content->SetCellBackground(style_.table_cell_.base_.background_color_);
+  content->SetHeaderStyle(style_.table_header_.block_);
+  content->SetHeaderBackground(style_.table_header_.base_.background_color_);
+  content->SetTableStyle(style_.table_.table_);
+  table->SetCharCount(content->GetCharCount());
+  context_.char_offset_ += content->GetCharCount();
   table->SetSpaceAfter(0);
   table->SetTextOverflow(style_.table_cell_.base_.text_overflow_);
   table->SetScrollX(style_.table_.scroll_.scroll_x_);
@@ -815,8 +808,9 @@ float MarkdownParserEmbed::AppendListMark(int list_type, int checked) {
   auto align = style_.unordered_list_marker_.align_.vertical_align_;
   const char* alt_text = "- ";
   if (checked >= 0) {
-    const auto& list_text = list_type == OL ? style_.ordered_list_.base_
-                                            : style_.unordered_list_.base_;
+    const auto& list_text = list_type == discount::OL
+                                ? style_.ordered_list_.base_
+                                : style_.unordered_list_.base_;
     const float font_size = context_.quote_level_ > 0
                                 ? style_.quote_.base_.font_size_
                                 : list_text.font_size_;
@@ -835,13 +829,13 @@ float MarkdownParserEmbed::AppendListMark(int list_type, int checked) {
     mark = std::make_shared<MarkdownUnorderedListMarkDelegate>(
         mark_type, style_.unordered_list_marker_);
   }
-  const float width = mark->Measure(MeasureSpec{}).width_;
+  const float width =
+      checked >= 0 ? style_.task_list_marker_.GetAdvance() : mark->GetAdvance();
   auto style = NewMarkdownTextStyle();
   textra_style_set_vertical_alignment(style.get(), ConvertVerticalAlign(align));
-  document_->SetShapeRunAltString(
-      context_.char_offset_ + context_.current_paragraph_->CharCount(),
-      alt_text);
-  context_.current_paragraph_->AppendObject(style.get(), std::move(mark));
+  context_.GetCurrentElement()->AddShapeRunAltText(
+      context_.GetParagraph()->CharCount(), alt_text);
+  context_.GetParagraphElement()->AddShapeRun(style.get(), std::move(mark));
   return width;
 }
 
@@ -861,22 +855,15 @@ float MarkdownParserEmbed::AppendOrderedListNumber() {
                     ".";
   auto tmp_para = std::make_unique<MarkdownTextParagraph>();
   if (style_.ordered_list_number_.block_.margin_left_ > 0) {
-    context_.current_paragraph_->AppendObject(
-        nullptr,
-        std::make_unique<MarkdownEmptySpaceDelegate>(
-            style_.ordered_list_number_.block_.margin_left_),
-        true);
+    context_.GetParagraphElement()->AddGhostShapeRun(
+        nullptr, std::make_unique<MarkdownEmptySpaceDelegate>(
+                     style_.ordered_list_number_.block_.margin_left_));
   }
-  context_.current_paragraph_->AppendText(
-      number_style.get(),
-      std::string_view(number_str.c_str(),
-                       static_cast<uint32_t>(number_str.length())));
+  context_.GetParagraph()->AppendText(number_style.get(), number_str);
   if (style_.ordered_list_number_.block_.margin_right_ > 0) {
-    context_.current_paragraph_->AppendObject(
-        nullptr,
-        std::make_unique<MarkdownEmptySpaceDelegate>(
-            style_.ordered_list_number_.block_.margin_right_),
-        true);
+    context_.GetParagraphElement()->AddGhostShapeRun(
+        nullptr, std::make_unique<MarkdownEmptySpaceDelegate>(
+                     style_.ordered_list_number_.block_.margin_right_));
   }
   tmp_para->AppendText(
       number_style.get(),
@@ -889,12 +876,11 @@ float MarkdownParserEmbed::AppendOrderedListNumber() {
          style_.ordered_list_number_.block_.margin_right_;
 }
 
-void MarkdownParserEmbed::HandleTableLines(line* text_line) {
-  if (context_.current_table_ == nullptr) {
-    return;
-  }
+void MarkdownParserEmbed::HandleTableLines(discount::Line* text_line) {
+  auto* table = static_cast<MarkdownTableElement*>(context_.GetCurrentElement())
+                    ->GetTable();
   int line_count = 0;
-  for (line* tmp = text_line; tmp != nullptr; tmp = tmp->next) {
+  for (discount::Line* tmp = text_line; tmp != nullptr; tmp = tmp->next) {
     line_count++;
   }
   // remove align line
@@ -919,7 +905,7 @@ void MarkdownParserEmbed::HandleTableLines(line* text_line) {
   auto split = Split(header_string, '|');
   int col_count = static_cast<int>(split.size());
   if (line_count > 0 && !split.empty()) {
-    context_.current_table_->Resize(line_count, col_count);
+    table->Resize(line_count, col_count);
   }
   text_line = text_line->next;
   // align
@@ -934,14 +920,15 @@ void MarkdownParserEmbed::HandleTableLines(line* text_line) {
   for (int col = 0; col < col_count; col++) {
     auto str = TrimSpace(split[col]);
     MarkdownTableCell cell{
-        .paragraph_ = nullptr,
+        .element_ = nullptr,
         .alignment_ = align[col],
         .vertical_alignment_ = style_.table_header_.align_.vertical_align_,
         .char_start_ = char_offset,
         .char_count_ = 0,
     };
     if (!str.empty()) {
-      auto para = std::make_unique<MarkdownTextParagraph>();
+      context_.PushParagraph(context_.char_offset_ + char_offset);
+      auto* para = context_.GetParagraph();
       auto header_style = CopyMarkdownTextStyle(run_style.get());
       auto header_base = style_.table_header_.base_;
       header_base.background_color_ = 0;
@@ -950,16 +937,17 @@ void MarkdownParserEmbed::HandleTableLines(line* text_line) {
       textra_paragraph_style_set_horizontal_alignment(para->style(),
                                                       align[col]);
       ParseInlineSyntax(
-          std::string(str), para.get(), header_style.get(), nullptr,
+          str, para, header_style.get(), nullptr,
           char_offset + context_.char_offset_,
           static_cast<uint32_t>(str.data() - header_line->text.text) +
               header_line->markdown_offset,
           false);
-      cell.paragraph_ = std::move(para);
-      cell.char_count_ = cell.paragraph_->CharCount();
+      cell.element_ = context_.PopParagraph();
+      cell.char_count_ = para->CharCount();
+      cell.element_->SetCharCount(cell.char_count_);
     }
-    context_.current_table_->SetCell(0, col, std::move(cell));
-    char_offset += context_.current_table_->GetCell(0, col).char_count_;
+    table->SetCell(0, col, std::move(cell));
+    char_offset += table->GetCell(0, col).char_count_;
   }
   int row_index = 1;
   while (text_line != nullptr) {
@@ -971,34 +959,35 @@ void MarkdownParserEmbed::HandleTableLines(line* text_line) {
         continue;
       auto str = TrimSpace(split[col]);
       MarkdownTableCell cell{
-          .paragraph_ = nullptr,
+          .element_ = nullptr,
           .alignment_ = align[col],
           .vertical_alignment_ = style_.table_cell_.align_.vertical_align_,
           .char_start_ = char_offset,
           .char_count_ = 0,
       };
       if (!str.empty()) {
-        auto para = std::make_unique<MarkdownTextParagraph>();
+        context_.PushParagraph(context_.char_offset_ + char_offset);
+        auto* para = context_.GetParagraph();
         para->SetStyle(paragraph_style.get());
         textra_paragraph_style_set_horizontal_alignment(para->style(),
                                                         align[col]);
         ParseInlineSyntax(
-            std::string(str), para.get(), run_style.get(), nullptr,
+            str, para, run_style.get(), nullptr,
             char_offset + context_.char_offset_,
             static_cast<uint32_t>(str.data() - text_line->text.text) +
                 text_line->markdown_offset,
             false);
-        cell.paragraph_ = std::move(para);
-        cell.char_count_ = cell.paragraph_->CharCount();
+        cell.element_ = context_.PopParagraph();
+        cell.char_count_ = para->CharCount();
+        cell.element_->SetCharCount(cell.char_count_);
       }
-      context_.current_table_->SetCell(row_index, col, std::move(cell));
-      char_offset +=
-          context_.current_table_->GetCell(row_index, col).char_count_;
+      table->SetCell(row_index, col, std::move(cell));
+      char_offset += table->GetCell(row_index, col).char_count_;
     }
     row_index++;
     text_line = text_line->next;
   }
-  context_.current_table_->char_count_ = char_offset;
+  table->char_count_ = char_offset;
 }
 
 const MarkdownBaseStylePart& MarkdownParserEmbed::GetHNStyle(
@@ -1113,11 +1102,11 @@ MarkdownParserEmbed::HandleTableAlign(const std::string_view& content) {
 
 void MarkdownParserEmbed::OnListCheck(int checked) {
   const int list_type = context_.para_stack_[context_.para_stack_.size() - 2];
-  const float width = list_type == OL && checked < 0
+  const float width = list_type == discount::OL && checked < 0
                           ? AppendOrderedListNumber()
                           : AppendListMark(list_type, checked);
-  textra_paragraph_style_set_hanging_indent(
-      context_.current_paragraph_->style(), width);
+  textra_paragraph_style_set_hanging_indent(context_.GetParagraph()->style(),
+                                            width);
   context_.indent_ += width;
 }
 
@@ -1136,7 +1125,7 @@ void MarkdownParserEmbed::OnListExtraLevel(int list_extra_level) {
 }
 
 void MarkdownParserEmbed::ParseInlineSyntax(
-    const std::string& content, MarkdownTextParagraph* para,
+    std::string_view content, MarkdownTextParagraph* para,
     const textra_style_t* base_style, bool* have_normal_text,
     uint32_t char_offset, uint32_t markdown_offset, bool check_paragraph_tag) {
   auto result = MarkdownInlineSyntaxParser::Parse(
@@ -1176,16 +1165,34 @@ void MarkdownParserEmbed::AppendLinkToParagraph(
   SetDecorationStyle(style_.link_.decoration_, decoration_style.get());
   para->ApplyPaint(decoration_style.get(), count_before,
                    count_after - count_before);
-  if (char_offset != static_cast<uint32_t>(-1)) {
-    auto link_content = para->Text(count_before, count_after - count_before);
-    document_->links_.emplace_back(
-        MarkdownLink{.url_ = std::string(node->GetLink()),
-                     .content_ = link_content,
-                     .char_start_ = char_offset + count_before,
-                     .char_count_ = count_after - count_before,
-                     .attached_paragraph_ = para,
-                     .char_start_in_paragraph_ = count_before});
+  if (char_offset != MarkdownElement::kNoDocumentOffset) {
+    document_->AddLink(MarkdownLink{.url_ = std::string(node->GetLink()),
+                                    .element_ = context_.element_stack_.back(),
+                                    .char_start_ = char_offset + count_before,
+                                    .char_count_ = count_after - count_before,
+                                    .attached_paragraph_ = para,
+                                    .char_start_in_paragraph_ = count_before});
   }
+}
+
+std::shared_ptr<MarkdownParagraphElement>
+MarkdownParserEmbed::ParseImageAltText(std::string_view alt,
+                                       const textra_style_t* base_style) {
+  if (alt.empty() || !style_.image_.image_.enable_alt_text_)
+    return nullptr;
+  auto parent_context = std::exchange(context_, {});
+  context_.enable_split_render_ = false;
+  context_.PushParagraph(MarkdownElement::kNoDocumentOffset);
+  auto* paragraph = context_.GetParagraph();
+  textra_paragraph_style_set_horizontal_alignment(
+      paragraph->style(), TEXTRA_HORIZONTAL_ALIGNMENT_CENTER);
+  paragraph->AppendText(base_style, "\ufffd");
+  ParseInlineSyntax(alt, paragraph, base_style, nullptr,
+                    MarkdownElement::kNoDocumentOffset, 0, false);
+  auto element = context_.PopParagraph();
+  element->SetCharCount(paragraph->CharCount());
+  context_ = std::move(parent_context);
+  return element;
 }
 
 void MarkdownParserEmbed::AppendImgToParagraph(MarkdownImageNode* node,
@@ -1194,150 +1201,66 @@ void MarkdownParserEmbed::AppendImgToParagraph(MarkdownImageNode* node,
                                                uint32_t char_offset,
                                                uint32_t markdown_offset) {
   std::string url(node->GetUrl());
-  float max_height = -1;
-  bool is_inline_view = BeginsWith(url, kInlineViewSchema);
-  bool is_block_view = BeginsWith(url, kBlockViewSchema);
-  float indent = context_.indent_ + context_.block_style_.margin_left_ +
-                 context_.block_style_.padding_left_ +
-                 context_.border_style_.border_width_ * 2 +
-                 context_.block_style_.margin_right_ +
-                 context_.block_style_.padding_right_;
-  float max_width =
-      is_block_view ? context_.max_width_ : context_.max_width_ - indent;
-  if (is_inline_view || is_block_view) {
-    // inline view or block view
-    context_.have_normal_text_ = true;
-    std::string inline_view_id = is_inline_view
-                                     ? url.substr(strlen(kInlineViewSchema))
-                                     : url.substr(strlen(kBlockViewSchema));
-    if (!inline_view_id.empty() && loader_ != nullptr) {
-      auto delegate = loader_->LoadInlineView(inline_view_id.c_str(), max_width,
-                                              max_height);
-      if (delegate != nullptr) {
-        document_->AddInlineView(MarkdownInlineView{
-            .id_ = inline_view_id,
-            .char_index_ =
-                static_cast<int32_t>(char_offset + para->CharCount()),
-            .is_block_view_ = is_block_view,
-            .view_ = delegate.get(),
-        });
-        if (is_block_view) {
-          delegate = std::make_shared<BlockViewWrapper>(
-              context_.max_width_, indent,
-              std::static_pointer_cast<MarkdownDrawable>(std::move(delegate)));
-        } else {
-          delegate = std::make_shared<MarkdownInlineViewWrapper>(
-              std::move(delegate), max_width, max_height,
-              MarkdownTextSize(base_style), /*use_view_vertical_align=*/true);
-        }
-        const uint32_t char_start = para->CharCount();
-        document_->SetShapeRunAltString(char_offset + char_start,
-                                        node->GetAltText());
-        para->AppendObject(base_style, std::move(delegate));
-        para->AllowInlineHeight();
-        AddMarkdownIndexToCharIndexMap(
-            char_offset, char_start, para->CharCount(), markdown_offset,
-            static_cast<int32_t>(markdown_offset + node->GetText().length()));
-      }
-    }
-  } else {
-    // img
-    float width = style_.image_.size_.width_;
-    float height = style_.image_.size_.height_;
-    if (node->GetWidth() > 0) {
-      width = MarkdownScreenMetrics::DPToPx(node->GetWidth());
-    }
-    if (node->GetHeight() > 0) {
-      height = MarkdownScreenMetrics::DPToPx(node->GetHeight());
-    }
-    bool need_alt_text = false;
-    if (loader_ != nullptr) {
-      auto delegate =
-          loader_->LoadImage(url.c_str(), width, height, max_width, max_height,
-                             style_.image_.image_.radius_);
-      if (delegate == nullptr && !(style_.image_.image_.alt_image_.empty())) {
-        delegate = loader_->LoadImage(style_.image_.image_.alt_image_.c_str(),
-                                      width, height, max_width, max_height,
-                                      style_.image_.image_.radius_);
-      }
-      if (delegate != nullptr) {
-        document_->AddImage(MarkdownImage{
-            .url_ = url,
-            .char_index_ =
-                static_cast<int32_t>(para->CharCount() + char_offset),
-            .image_ = delegate.get(),
-        });
-        if (!node->GetCaption().empty()) {
-          auto caption = std::make_unique<MarkdownTextParagraph>();
-          auto style = CopyMarkdownTextStyle(base_style);
-          SetTTStyleByMarkdownBaseStyle(style_.image_caption_.base_,
-                                        style.get());
-          SetParagraphStyle(style_.image_caption_.base_, caption->style(),
-                            nullptr);
-          caption->AppendText(
-              style.get(), std::string_view(node->GetCaption().data(),
-                                            static_cast<uint32_t>(
-                                                node->GetCaption().length())));
-          delegate = std::make_shared<ImageWithCaption>(
-              document_->GetContextPtr(),
-              std::static_pointer_cast<MarkdownDrawable>(std::move(delegate)),
-              std::move(caption), max_width,
-              style_.image_caption_.image_caption_.caption_position_,
-              style_.image_caption_.base_.text_align_);
-        }
-        const uint32_t char_start = para->CharCount();
-        document_->SetShapeRunAltString(char_offset + char_start,
-                                        node->GetAltText());
-        para->AppendObject(base_style, std::move(delegate));
-        para->AllowInlineHeight();
-        AddMarkdownIndexToCharIndexMap(
-            char_offset, char_start, para->CharCount(), markdown_offset,
-            static_cast<int32_t>(markdown_offset + node->GetText().length()));
-      } else {
-        need_alt_text = style_.image_.image_.enable_alt_text_;
-      }
-    } else {
-      need_alt_text = style_.image_.image_.enable_alt_text_;
-    }
-
-    if (need_alt_text && !node->GetAltText().empty()) {
-      if (max_width > 0 && width > max_width) {
-        height *= max_width / width;
-        width = max_width;
-      }
-      if (max_height > 0 && height > max_height) {
-        width *= max_height / height;
-        height = max_height;
-      }
-      auto alt_text = std::make_unique<MarkdownTextParagraph>();
-      textra_paragraph_style_set_horizontal_alignment(
-          alt_text->style(), TEXTRA_HORIZONTAL_ALIGNMENT_CENTER);
-      alt_text->AppendText(base_style, "\ufffd");
-      context_.enable_split_render_ = false;
-      AppendChildrenToParagraph(node, alt_text.get(), base_style, char_offset,
-                                markdown_offset);
-      context_.enable_split_render_ = true;
-      document_->SetShapeRunAltString(char_offset + para->CharCount(),
-                                      node->GetAltText());
-      para->AppendObject(base_style, std::make_unique<MarkdownTextDelegate>(
-                                         document_->GetContextPtr(),
-                                         std::move(alt_text), width, height));
-      para->AllowInlineHeight();
-    }
-  }
+  const bool is_inline = BeginsWith(url, kInlineViewSchema);
+  const bool is_block = BeginsWith(url, kBlockViewSchema);
+  const auto char_start = para->CharCount();
+  auto* element = context_.GetParagraphElement();
+  const auto line_height_rule = context_.line_height_rule_;
   context_.line_height_rule_ = TEXTRA_LINE_HEIGHT_RULE_AT_LEAST;
+
+  std::shared_ptr<MarkdownDrawable> placeholder;
+  if (is_inline || is_block) {
+    context_.have_normal_text_ = true;
+    auto id =
+        url.substr(strlen(is_block ? kBlockViewSchema : kInlineViewSchema));
+    if (id.empty()) {
+      return;
+    }
+    const auto alt_index =
+        element->AddShapeRunAltText(char_start, node->GetAltText());
+    placeholder = std::make_shared<MarkdownRunPlaceholder>(
+        *document_, *element,
+        MarkdownViewRequest{std::move(id), alt_index, is_block,
+                            MarkdownTextSize(base_style)},
+        is_block ? 0 : context_.GetListMarkerWidth());
+  } else {
+    const float width = node->GetWidth() > 0
+                            ? MarkdownScreenMetrics::DPToPx(node->GetWidth())
+                            : style_.image_.size_.width_;
+    const float height = node->GetHeight() > 0
+                             ? MarkdownScreenMetrics::DPToPx(node->GetHeight())
+                             : style_.image_.size_.height_;
+    const auto alt_index =
+        element->AddShapeRunAltText(char_start, node->GetAltText());
+    float hanging_indent = 0;
+    textra_paragraph_style_get_hanging_indent(para->style(), &hanging_indent);
+    placeholder = std::make_shared<MarkdownRunPlaceholder>(
+        *document_, *element,
+        MarkdownImageRequest{
+            std::move(url), alt_index, width, height,
+            CopyMarkdownTextStyle(base_style),
+            MarkdownEmbedImageOptions{
+                std::string(node->GetCaption()), line_height_rule,
+                ParseImageAltText(node->GetAltText(), base_style)}},
+        hanging_indent);
+  }
+  element->AddShapeRun(base_style, std::move(placeholder));
+  para->AllowInlineHeight();
+  AddMarkdownIndexToCharIndexMap(
+      char_offset, char_start, para->CharCount(), markdown_offset,
+      static_cast<int32_t>(markdown_offset + node->GetText().length()));
 }
 
 void MarkdownParserEmbed::AppendInlineBorderLeft(
     const MarkdownBlockStylePart& block, const MarkdownBorderStylePart& border,
-    MarkdownBackgroundStylePart* background, MarkdownTextParagraph* para,
+    MarkdownBackgroundStylePart* background, MarkdownParagraphElement* element,
     textra_style_t* style) {
   float left_empty =
       block.margin_left_ + block.padding_left_ + border.border_width_;
   if (left_empty != 0) {
     auto left_delegate =
         std::make_unique<MarkdownEmptySpaceDelegate>(left_empty);
-    para->AppendObject(nullptr, std::move(left_delegate), true);
+    element->AddGhostShapeRun(nullptr, std::move(left_delegate));
   }
   if (block.padding_left_ > 0 || block.padding_right_ > 0 ||
       (background != nullptr && !background->background_image_.empty())) {
@@ -1348,16 +1271,16 @@ void MarkdownParserEmbed::AppendInlineBorderLeft(
 void MarkdownParserEmbed::AppendInlineBorderRight(
     MarkdownDocument* document, const MarkdownBaseStylePart& base,
     const MarkdownBlockStylePart& block, const MarkdownBorderStylePart& border,
-    MarkdownBackgroundStylePart* background, MarkdownTextParagraph* para,
+    MarkdownBackgroundStylePart* background, MarkdownParagraphElement* element,
     uint32_t char_offset, uint32_t char_offset_end) {
   float right_empty =
       block.margin_right_ + block.padding_right_ + border.border_width_;
   if (right_empty != 0) {
     auto right_delegate =
         std::make_unique<MarkdownEmptySpaceDelegate>(right_empty);
-    para->AppendObject(nullptr, std::move(right_delegate), true);
+    element->AddGhostShapeRun(nullptr, std::move(right_delegate));
   }
-  if (char_offset_end <= char_offset) {
+  if (!element->HasDocumentOffset() || char_offset_end <= char_offset) {
     return;
   }
   if (block.padding_left_ > 0 || block.padding_right_ > 0 ||
@@ -1404,15 +1327,16 @@ void MarkdownParserEmbed::AppendInlineCode(MarkdownInlineNode* node,
   auto new_style = CopyMarkdownTextStyle(base_style);
   SetTTStyleByMarkdownBaseStyle(style_.inline_code_.base_, new_style.get());
   AppendInlineBorderLeft(style_.inline_code_.block_,
-                         style_.inline_code_.border_, nullptr, para,
-                         new_style.get());
+                         style_.inline_code_.border_, nullptr,
+                         context_.GetParagraphElement(), new_style.get());
   auto char_start = char_offset + para->CharCount();
   AppendChildrenToParagraph(node, para, new_style.get(), char_offset,
                             markdown_offset);
   auto char_end = char_offset + para->CharCount();
-  AppendInlineBorderRight(
-      document_, style_.inline_code_.base_, style_.inline_code_.block_,
-      style_.inline_code_.border_, nullptr, para, char_start, char_end);
+  AppendInlineBorderRight(document_, style_.inline_code_.base_,
+                          style_.inline_code_.block_,
+                          style_.inline_code_.border_, nullptr,
+                          context_.GetParagraphElement(), char_start, char_end);
 }
 
 void MarkdownParserEmbed::AppendFormula(MarkdownFormulaNode* node,
@@ -1420,39 +1344,20 @@ void MarkdownParserEmbed::AppendFormula(MarkdownFormulaNode* node,
                                         const textra_style_t* base_style,
                                         uint32_t char_offset,
                                         uint32_t markdown_offset) {
-  const float indent = context_.indent_ + context_.block_style_.margin_left_ +
-                       context_.block_style_.padding_left_ +
-                       context_.border_style_.border_width_ * 2 +
-                       context_.block_style_.margin_right_ +
-                       context_.block_style_.padding_right_;
-  auto delegate =
-      loader_ == nullptr
-          ? nullptr
-          : loader_->LoadFormula(
-                std::string(node->GetFormula()).c_str(),
-                MarkdownTextSize(base_style), MarkdownTextColor(base_style),
-                context_.max_width_ - indent, node->IsDisplayMode());
   const auto text = node->GetText();
-  if (delegate == nullptr) {
-    // Keep LaTeX escapes and Markdown punctuation literal when not replaced.
-    size_t start = 0;
-    while (start < text.size()) {
-      auto end = text.find('\n', start);
-      if (end == std::string_view::npos)
-        end = text.size();
-      MarkdownRawTextNode raw(text.substr(start, end - start));
-      AppendRawText(&raw, para, base_style, char_offset,
-                    markdown_offset + start);
-      if (end < text.size()) {
-        MarkdownBreakLineNode newline(text.substr(end, 1));
-        AppendRawText(&newline, para, base_style, char_offset,
-                      markdown_offset + end);
-      }
-      start = end + 1;
-    }
+  auto* element = context_.GetParagraphElement();
+  const auto char_start = para->CharCount();
+  const auto alt_index = element->AddShapeRunAltText(char_start, text);
+  auto placeholder = std::make_shared<MarkdownRunPlaceholder>(
+      *document_, *element,
+      MarkdownFormulaRequest{alt_index, node->GetDelimiterSize(),
+                             node->IsDisplayMode(),
+                             CopyMarkdownTextStyle(base_style)},
+      context_.GetListMarkerWidth());
+  element->AddShapeRun(base_style, std::move(placeholder));
+  context_.line_height_rule_ = TEXTRA_LINE_HEIGHT_RULE_AT_LEAST;
+  if (!element->HasDocumentOffset())
     return;
-  }
-
   // Quoted or indented lines have different offsets in the original source.
   const auto source_offset = [this]() {
     return context_.line_index_ < context_.lines_offset_.size()
@@ -1462,15 +1367,11 @@ void MarkdownParserEmbed::AppendFormula(MarkdownFormulaNode* node,
   const auto markdown_start = markdown_offset + source_offset();
   context_.line_index_ += std::count(text.begin(), text.end(), '\n');
   const auto markdown_end = markdown_offset + text.size() + source_offset();
-  const auto char_start = char_offset + para->CharCount();
-  document_->SetShapeRunAltString(char_start, text);
-  para->AppendObject(base_style, std::move(delegate));
   document_->markdown_index_to_char_index_.emplace_back(
       Range{MarkdownSourceByteIndexToCharIndex(markdown_start),
             MarkdownSourceByteIndexToCharIndex(markdown_end)},
-      Range{static_cast<int32_t>(char_start),
+      Range{static_cast<int32_t>(char_offset + char_start),
             static_cast<int32_t>(char_offset + para->CharCount())});
-  context_.line_height_rule_ = TEXTRA_LINE_HEIGHT_RULE_AT_LEAST;
 }
 
 void MarkdownParserEmbed::AppendRawText(MarkdownInlineNode* node,
@@ -1520,6 +1421,8 @@ void MarkdownParserEmbed::AddMarkdownIndexToCharIndexMap(uint32_t char_offset,
                                                          uint32_t char_end,
                                                          int32_t markdown_start,
                                                          int32_t markdown_end) {
+  if (char_offset == MarkdownElement::kNoDocumentOffset)
+    return;
   if (context_.line_index_ > 0 &&
       context_.line_index_ < context_.lines_offset_.size()) {
     const auto offset = context_.lines_offset_[context_.line_index_];
@@ -1544,14 +1447,15 @@ void MarkdownParserEmbed::AppendInlineHtml(MarkdownInlineHtmlTag* node,
   } else if (node->GetTag() == "mark") {
     SetTTStyleByMarkdownBaseStyle(style_.mark_.base_, new_style.get());
     AppendInlineBorderLeft(style_.mark_.block_, style_.mark_.border_,
-                           &style_.mark_.background_, para, new_style.get());
+                           &style_.mark_.background_,
+                           context_.GetParagraphElement(), new_style.get());
     auto start = char_offset + para->CharCount();
     AppendChildrenToParagraph(node, para, new_style.get(), char_offset,
                               markdown_offset);
     auto end = char_offset + para->CharCount();
     AppendInlineBorderRight(document_, style_.mark_.base_, style_.mark_.block_,
                             style_.mark_.border_, &style_.mark_.background_,
-                            para, start, end);
+                            context_.GetParagraphElement(), start, end);
   } else if (node->GetTag() == "span") {
     const auto cls = std::string(node->GetClass());
     const auto iter = style_.span_styles_.find(cls);
@@ -1563,14 +1467,15 @@ void MarkdownParserEmbed::AppendInlineHtml(MarkdownInlineHtmlTag* node,
       SetTTStyleByMarkdownBaseStyle(span_style.base_, new_style.get());
       uint32_t count_before = para->CharCount();
       AppendInlineBorderLeft(span_style.block_, span_style.border_,
-                             &span_style.background_, para, new_style.get());
+                             &span_style.background_,
+                             context_.GetParagraphElement(), new_style.get());
       auto start = char_offset + para->CharCount();
       AppendChildrenToParagraph(node, para, new_style.get(), char_offset,
                                 markdown_offset);
       auto end = char_offset + para->CharCount();
       AppendInlineBorderRight(document_, span_style.base_, span_style.block_,
-                              span_style.border_, &span_style.background_, para,
-                              start, end);
+                              span_style.border_, &span_style.background_,
+                              context_.GetParagraphElement(), start, end);
       uint32_t count_after = para->CharCount();
       auto decoration_style = NewMarkdownTextStyle();
       SetDecorationStyle(span_style.decoration_, decoration_style.get());
@@ -1593,34 +1498,37 @@ void MarkdownParserEmbed::AppendDoubleBraces(MarkdownInlineNode* node,
   context_.block_style_.margin_bottom_ +=
       style_.double_braces_.block_.margin_bottom_;
   SetTTStyleByMarkdownBaseStyle(style_.double_braces_.base_, new_style.get());
-  AppendInlineBorderLeft(
-      style_.double_braces_.block_, style_.double_braces_.border_,
-      &style_.double_braces_.background_, para, new_style.get());
+  AppendInlineBorderLeft(style_.double_braces_.block_,
+                         style_.double_braces_.border_,
+                         &style_.double_braces_.background_,
+                         context_.GetParagraphElement(), new_style.get());
   auto start = para->CharCount() + char_offset;
   AppendChildrenToParagraph(node, para, new_style.get(), char_offset,
                             markdown_offset);
   auto end = char_offset + para->CharCount();
-  AppendInlineBorderRight(document_, style_.double_braces_.base_,
-                          style_.double_braces_.block_,
-                          style_.double_braces_.border_,
-                          &style_.double_braces_.background_, para, start, end);
+  AppendInlineBorderRight(
+      document_, style_.double_braces_.base_, style_.double_braces_.block_,
+      style_.double_braces_.border_, &style_.double_braces_.background_,
+      context_.GetParagraphElement(), start, end);
 }
 
 void MarkdownParserEmbed::AppendDoubleSquareBracket(
-    MarkdownInlineNode* node, MarkdownTextParagraph* para,
-    const textra_style_t* base_style, uint32_t char_offset,
-    uint32_t markdown_offset) {
+    MarkdownInlineNode* node, const textra_style_t* base_style,
+    uint32_t char_offset, uint32_t markdown_offset) {
   auto new_style = CopyMarkdownTextStyle(base_style);
   const auto& ref_style = style_.ref_;
   SetTTStyleByMarkdownBaseStyle(ref_style.base_, new_style.get());
   textra_style_set_background_color(new_style.get(), 0);
-  auto new_para = std::make_unique<MarkdownTextParagraph>();
-  AppendChildrenToParagraph(node, new_para.get(), new_style.get(), char_offset,
-                            markdown_offset);
-  auto delegate = std::make_unique<MarkdownRefDelegate>(
-      document_->GetContextPtr(), std::move(new_para), style_.ref_,
+  context_.PushParagraph(char_offset);
+  AppendChildrenToParagraph(node, context_.GetParagraph(), new_style.get(),
+                            char_offset, markdown_offset);
+  auto ref_element = context_.PopParagraph();
+  ref_element->SetCharCount(ref_element->GetParagraph()->CharCount());
+  auto ref = std::make_shared<MarkdownRefDelegate>(
+      document_->GetContext(), std::move(ref_element), ref_style,
       MarkdownTextSize(base_style));
-  para->AppendObject(new_style.get(), std::move(delegate), true);
+  context_.GetParagraphElement()->AddGhostShapeRun(new_style.get(),
+                                                   std::move(ref));
 }
 
 void MarkdownParserEmbed::AppendNodeToParagraph(
@@ -1654,8 +1562,7 @@ void MarkdownParserEmbed::AppendNodeToParagraph(
   } else if (node->GetSyntax() == MarkdownInlineSyntax::kDoubleBraces) {
     AppendDoubleBraces(node, para, base_style, char_offset, markdown_offset);
   } else if (node->GetSyntax() == MarkdownInlineSyntax::kDoubleSquareBrackets) {
-    AppendDoubleSquareBracket(node, para, base_style, char_offset,
-                              markdown_offset);
+    AppendDoubleSquareBracket(node, base_style, char_offset, markdown_offset);
   } else {
     auto new_style = CopyMarkdownTextStyle(base_style);
     if (node->GetSyntax() == MarkdownInlineSyntax::kBold) {
@@ -1733,7 +1640,6 @@ std::vector<std::string_view> SplitLines(std::string_view content) {
 void MarkdownParserEmbed::ParsePlainText(const char* src, int size) {
   auto content = std::string_view(src, size);
   document_->ClearForParse();
-  document_->UpdateTruncation(document_->GetMaxWidth());
   auto lines = SplitLines(content);
   uint32_t char_count = 0;
   for (auto line : lines) {

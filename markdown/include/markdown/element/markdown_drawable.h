@@ -24,7 +24,8 @@ class MarkdownDrawable : public MarkdownInlineObject {
   MarkdownDrawable() = default;
   ~MarkdownDrawable() override = default;
 
-  void Layout() override { Measure(MeasureSpec{}); }
+  // TTText calls this when a run is inserted, before its width is known.
+  void Layout() final {}
   float GetAdvance() const override { return measure_result_.width_; }
   float GetAscent() const override { return -measure_result_.baseline_; }
   float GetDescent() const override {

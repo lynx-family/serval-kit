@@ -17,7 +17,10 @@
 namespace serval::markdown {
 
 struct MarkdownTableCell {
-  std::unique_ptr<MarkdownTextParagraph> paragraph_{nullptr};
+  std::shared_ptr<MarkdownParagraphElement> element_;
+  MarkdownTextParagraph* GetParagraph() const {
+    return element_ ? element_->GetParagraph() : nullptr;
+  }
   textra_horizontal_alignment_t alignment_{TEXTRA_HORIZONTAL_ALIGNMENT_LEFT};
   MarkdownVerticalAlign vertical_alignment_{MarkdownVerticalAlign::kCenter};
   uint32_t char_start_{0};

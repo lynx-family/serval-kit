@@ -13,12 +13,17 @@ CUR_DIR = os.path.dirname(os.path.abspath(__file__))
 HARMONY_DIR = os.path.normpath(os.path.join(CUR_DIR, '..'))
 
 def patch_oh_package(module_path, version):
-    cmd = 'ohpm version {}'.format(version)
-    print(f'run command {cmd} in {module_path}')
-    check_call(cmd, shell=True, cwd=module_path)
-    
+    import json5
+
     package_file = os.path.join(module_path, "oh-package.json5")
-    # print replaced file
+    with open(package_file, "r") as f:
+        current_version = json5.load(f).get("version")
+
+    if current_version != version:
+        cmd = ["ohpm", "version", version]
+        print(f"run command {' '.join(cmd)} in {module_path}")
+        check_call(cmd, cwd=module_path)
+
     with open(package_file, "r") as f:
         print(f.read())
 
@@ -32,7 +37,7 @@ def collect_module_config_list(args):
         print('module_config_list is'+ str(module_config_list))
     return module_config_list
 
-def run_package_har(module_name, module_path, verbose):
+def run_package_har(module_name, module_path, build_mode, verbose):
     if verbose:
         print(f'===== start run package {module_name} =====')
 
@@ -48,7 +53,8 @@ def run_package_har(module_name, module_path, verbose):
         else:
             print('harmony/local.properties not found, and HARMONY_HOME is not set.')
 
-    cmd = f'hvigorw assembleHar --mode module -p module={module_name}@default -p product=default -p buildMode=debug --no-daemon'
+    cmd = (f'hvigorw assembleHar --mode module -p module={module_name}@default '
+           f'-p product=default -p buildMode={build_mode} --no-daemon')
     if verbose:
         print(f'run command {cmd}')
     check_call(cmd, shell=True, cwd=HARMONY_DIR)
@@ -72,6 +78,8 @@ def main():
         print('no module specified to build')
         return 0
 
+    build_mode = "release" if args.publish_har else "debug"
+
     for module in modules:
         module_config_list = collect_module_config_list(args)
         for module_config in module_config_list:
@@ -88,7 +96,7 @@ def main():
             else:
                 print(f"version is required when publish har")
                 return 1
-        run_package_har(module, module_full_path, args.verbose)
+        run_package_har(module, module_full_path, build_mode, args.verbose)
 
 
 if __name__ == "__main__":

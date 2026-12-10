@@ -4,14 +4,19 @@
 
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_RUN_DELEGATES_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_RUN_DELEGATES_H_
+#include <algorithm>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "markdown/draw/markdown_canvas.h"
 #include "markdown/element/markdown_context.h"
 #include "markdown/element/markdown_drawable.h"
+#include "markdown/element/markdown_paragraph.h"
 #include "markdown/layout/markdown_selection.h"
 #include "markdown/style/markdown_style.h"
 #include "markdown/style/markdown_style_value.h"
@@ -119,33 +124,27 @@ class MarkdownEmptySpaceDelegate : public MarkdownDrawable {
 
 class MarkdownRefDelegate : public MarkdownDrawable {
  public:
-  MarkdownRefDelegate(MarkdownContext* context,
-                      std::unique_ptr<MarkdownTextParagraph> paragraph,
+  MarkdownRefDelegate(std::shared_ptr<MarkdownContext> context,
+                      std::shared_ptr<MarkdownParagraphElement> element,
                       MarkdownRefStyle style, float base_text_size)
-      : context_(context),
-        paragraph_(std::move(paragraph)),
+      : context_(std::move(context)),
+        element_(std::move(element)),
         style_(std::move(style)),
         base_text_height_(base_text_size * 0.9f) {}
   ~MarkdownRefDelegate() override = default;
-  void Layout() override;
   void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  private:
-  MarkdownContext* context_{nullptr};
-  std::unique_ptr<MarkdownTextParagraph> paragraph_;
+  std::shared_ptr<MarkdownContext> context_;
+  std::shared_ptr<MarkdownParagraphElement> element_;
   std::unique_ptr<MarkdownTextRegion> page_;
-  bool layout_{false};
   float width_{};
   float height_{};
-  float base_line_{};
   MarkdownRefStyle style_;
   float base_text_height_;
 
  protected:
-  MeasureResult OnMeasure(MeasureSpec spec) override {
-    Layout();
-    return measure_result_;
-  }
+  MeasureResult OnMeasure(MeasureSpec spec) override;
 };
 
 class MarkdownTextDelegate : public MarkdownDrawable {
@@ -157,13 +156,15 @@ class MarkdownTextDelegate : public MarkdownDrawable {
                        std::unique_ptr<MarkdownTextParagraph> text,
                        MarkdownBlockStylePart block, float width, float height);
 
-  void Layout() override;
+  static std::shared_ptr<MarkdownTextDelegate> FromText(
+      MarkdownContext* context, std::string_view text,
+      const textra_style_t* style);
 
   void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  private:
   MarkdownContext* context_{nullptr};
-  bool layout_{false};
+  std::optional<float> layout_width_;
   float ascent_{0};
   float descent_{0};
   float advance_{0};
@@ -174,10 +175,7 @@ class MarkdownTextDelegate : public MarkdownDrawable {
   MarkdownBlockStylePart block_style_{};
 
  protected:
-  MeasureResult OnMeasure(MeasureSpec spec) override {
-    Layout();
-    return measure_result_;
-  }
+  MeasureResult OnMeasure(MeasureSpec spec) override;
 };
 
 enum class InlineBorderDirection {
@@ -232,11 +230,9 @@ class MarkdownInlineViewWrapper : public MarkdownDrawable {
  public:
   // Replacement nodes default to center; embedded views use their alignment.
   MarkdownInlineViewWrapper(std::shared_ptr<MarkdownDrawable> view,
-                            float max_width, float max_height, float font_size,
+                            float font_size,
                             bool use_view_vertical_align = false)
       : view_(std::move(view)),
-        max_width_(max_width),
-        max_height_(max_height),
         font_size_(font_size),
         use_view_vertical_align_(use_view_vertical_align) {}
 
@@ -250,12 +246,6 @@ class MarkdownInlineViewWrapper : public MarkdownDrawable {
 
  protected:
   MeasureResult OnMeasure(MeasureSpec spec) override {
-    if (max_width_ > 0) {
-      spec.width_ = max_width_;
-    }
-    if (max_height_ > 0) {
-      spec.height_ = max_height_;
-    }
     auto size = view_->Measure(spec);
     const auto vertical_align = use_view_vertical_align_
                                     ? view_->GetVerticalAlign()
@@ -284,39 +274,34 @@ class MarkdownInlineViewWrapper : public MarkdownDrawable {
 
  private:
   std::shared_ptr<MarkdownDrawable> view_;
-  float max_width_{0};
-  float max_height_{0};
   float font_size_;
   bool use_view_vertical_align_;
 };
 
 class BlockViewWrapper : public MarkdownDrawable {
  public:
-  BlockViewWrapper(const float max_width, const float indent,
-                   std::shared_ptr<MarkdownDrawable> delegate)
-      : max_width_(max_width),
-        indent_(indent),
-        delegate_(std::move(delegate)) {}
+  BlockViewWrapper(std::shared_ptr<MarkdownDrawable> delegate,
+                   float hanging_indent)
+      : delegate_(std::move(delegate)), hanging_indent_(hanging_indent) {}
 
   void Draw(MarkdownCanvas* canvas, float x, float y) override {
-    canvas->Save();
-    float offset = (max_width_ - delegate_->GetAdvance()) / 2;
-    canvas->Translate(x - indent_, 0);
-    delegate_->Draw(canvas, offset, y);
-    canvas->Restore();
+    // TTText has already moved x past the hanging indent on this line.
+    const float content_left = x - hanging_indent_;
+    const float content_width = GetAdvance() + hanging_indent_;
+    delegate_->Draw(
+        canvas, content_left + (content_width - delegate_->GetAdvance()) / 2,
+        y);
   }
 
- protected:
-  float max_width_;
-  float indent_;
+ private:
   std::shared_ptr<MarkdownDrawable> delegate_;
+  float hanging_indent_;
 
  protected:
   MeasureResult OnMeasure(MeasureSpec spec) override {
-    spec.width_ = max_width_;
     spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
     const auto child = delegate_->Measure(spec);
-    return {.width_ = max_width_,
+    return {.width_ = std::max(0.f, spec.width_ - hanging_indent_),
             .height_ = child.height_,
             .baseline_ = child.baseline_};
   }
@@ -364,16 +349,14 @@ class ImageWithCaption final : public MarkdownDrawable {
  public:
   ImageWithCaption(
       MarkdownContext* context, std::shared_ptr<MarkdownDrawable> image,
-      std::unique_ptr<MarkdownTextParagraph> caption, const float max_width,
+      std::unique_ptr<MarkdownTextParagraph> caption,
       const MarkdownCaptionPosition position = MarkdownCaptionPosition::kBottom,
       const MarkdownTextAlign align = MarkdownTextAlign::kCenter)
       : context_(context),
         image_(std::move(image)),
         caption_(std::move(caption)),
-        max_width_(max_width),
         caption_position_(position),
         align_(align) {}
-  void Layout() override;
   void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  private:
@@ -381,18 +364,14 @@ class ImageWithCaption final : public MarkdownDrawable {
   std::shared_ptr<MarkdownDrawable> image_;
   std::unique_ptr<MarkdownTextParagraph> caption_;
   std::unique_ptr<MarkdownTextRegion> region_;
-  float max_width_;
   MarkdownCaptionPosition caption_position_;
   MarkdownTextAlign align_;
   float width_{};
   float height_{};
-  bool layout_{false};
+  std::optional<float> layout_width_;
 
  protected:
-  MeasureResult OnMeasure(MeasureSpec spec) override {
-    Layout();
-    return measure_result_;
-  }
+  MeasureResult OnMeasure(MeasureSpec spec) override;
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_RUN_DELEGATES_H_

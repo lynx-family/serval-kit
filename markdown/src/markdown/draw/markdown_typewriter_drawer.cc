@@ -11,9 +11,8 @@ namespace serval::markdown {
 PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
     const MarkdownLineMetrics* cursor_line,
     serval::markdown::PointF cursor_position, PointF region_offset,
-    MarkdownInlineObject* cursor, float page_width,
+    const MarkdownDrawable* cursor, float page_width,
     MarkdownVerticalAlign align) {
-  cursor->Layout();
   auto cursor_width = cursor->GetAdvance();
   auto cursor_ascent = -cursor->GetAscent();
   auto cursor_descent = cursor->GetDescent();
@@ -47,8 +46,8 @@ PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
   return cursor_position;
 }
 
-std::unique_ptr<MarkdownInlineObject>
-MarkdownCharTypewriterDrawer::CreateEllipsis(float text_size, uint32_t color) {
+std::unique_ptr<MarkdownDrawable> MarkdownCharTypewriterDrawer::CreateEllipsis(
+    float text_size, uint32_t color) {
   auto paragraph = std::make_unique<MarkdownTextParagraph>();
   auto style = NewMarkdownTextStyle();
   textra_style_set_text_size(style.get(), text_size);
@@ -61,8 +60,7 @@ MarkdownCharTypewriterDrawer::CreateEllipsis(float text_size, uint32_t color) {
 MarkdownCharTypewriterDrawer::MarkdownCharTypewriterDrawer(
     MarkdownContext* context, MarkdownCanvas* canvas, int32_t max_char_count,
     MarkdownResourceLoader* loader, const MarkdownTypewriterCursorStyle& style,
-    bool draw_cursor_if_complete,
-    MarkdownInlineObject* custom_typewriter_cursor)
+    bool draw_cursor_if_complete, MarkdownDrawable* custom_typewriter_cursor)
     : MarkdownDrawer(canvas, context),
       style_(&style),
       max_char_count_(max_char_count),
@@ -221,7 +219,7 @@ int32_t MarkdownCharTypewriterDrawer::GetVisibleTableRowCount(
   return row_count;
 }
 
-MarkdownInlineObject* MarkdownCharTypewriterDrawer::LoadTypewriterCursor(
+MarkdownDrawable* MarkdownCharTypewriterDrawer::LoadTypewriterCursor(
     float size, uint32_t color) {
   if (custom_typewriter_cursor_ != nullptr) {
     return custom_typewriter_cursor_;
@@ -233,6 +231,9 @@ MarkdownInlineObject* MarkdownCharTypewriterDrawer::LoadTypewriterCursor(
     return default_typewriter_cursor_.get();
   }
   default_typewriter_cursor_ = CreateEllipsis(size, color);
+  default_typewriter_cursor_->Measure(
+      {.width_ = page_->GetMaxWidth(),
+       .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST});
   return default_typewriter_cursor_.get();
 }
 

@@ -9,6 +9,7 @@
 #include "markdown/view/markdown_view_measurer.h"
 #include "markdown/view/markdown_view_renderer.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
+#include "testing/markdown/mock_platform/mock_markdown_canvas.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
 
 namespace serval::markdown::testing {
@@ -61,6 +62,40 @@ struct InlineViewAlignmentCase {
   float normal_baseline;
   float heading_baseline;
 };
+
+TEST(MarkdownInlineViewRenderTest, MeasuresCustomCursorOncePerPageLayout) {
+  InlineViewResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownViewMeasurer measurer(context, &loader);
+  auto style = MarkdownStyleReader::ReadStyle({}, &loader, context.get());
+  style.typewriter_cursor_.typewriter_cursor_.custom_cursor_ = "cursor";
+  measurer.SetStyle(style);
+  measurer.SetContent("abcd");
+  MarkdownViewRenderer renderer;
+  renderer.SetMarkdownAnimationType(MarkdownAnimationType::kTypewriter);
+  MockMarkdownCanvas canvas(&loader);
+
+  for (float width : {200.f, 300.f}) {
+    const int expected_count = loader.view_->measure_count_ + 1;
+    measurer.Measure(
+        {.width_ = width, .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
+    ASSERT_EQ(loader.view_->measure_count_, expected_count);
+    EXPECT_FLOAT_EQ(loader.view_->last_spec_.width_, width);
+    EXPECT_EQ(loader.view_->last_spec_.width_mode_, TEXTRA_LAYOUT_MODE_AT_MOST);
+    EXPECT_EQ(loader.view_->last_spec_.height_mode_,
+              TEXTRA_LAYOUT_MODE_INDEFINITE);
+    renderer.SetDocument(measurer.GetDocument());
+    for (int step : {1, 2}) {
+      renderer.SetMarkdownAnimationStep(step);
+      EXPECT_FLOAT_EQ(loader.view_->bounds_.GetWidth(), 20);
+      EXPECT_FLOAT_EQ(loader.view_->bounds_.GetHeight(), 30);
+      canvas.StartPaint();
+      renderer.Draw(&canvas, 0, 0);
+      canvas.EndPaint();
+      EXPECT_EQ(loader.view_->measure_count_, expected_count);
+    }
+  }
+}
 
 TEST(MarkdownInlineViewRenderTest, TableScrollUpdatesBoundsWithoutLayout) {
   InlineViewResourceLoader loader;

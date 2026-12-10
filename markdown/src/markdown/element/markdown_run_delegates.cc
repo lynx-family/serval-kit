@@ -11,8 +11,6 @@
 
 #include "markdown/draw/markdown_path.h"
 #include "markdown/element/markdown_context.h"
-#include "markdown/element/markdown_document.h"
-#include "markdown/parser/markdown_parser.h"
 #include "markdown/utils/markdown_platform.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 namespace serval::markdown {
@@ -43,46 +41,48 @@ void MarkdownTaskListMarkerDelegate::Draw(MarkdownCanvas* canvas, float x,
                    painter.get());
 }
 
-void MarkdownRefDelegate::Layout() {
-  if (layout_)
-    return;
-  if (context_ == nullptr) {
-    return;
+MeasureResult MarkdownRefDelegate::OnMeasure(MeasureSpec spec) {
+  spec.width_ = std::max(0.f, spec.width_ - style_.block_.margin_left_ -
+                                  style_.block_.margin_right_);
+  element_->MeasureDelegates(spec);
+  if (!context_) {
+    return {};
   }
+  auto* paragraph = element_->GetParagraph();
   textra_paragraph_style_set_horizontal_alignment(
-      paragraph_->style(), TEXTRA_HORIZONTAL_ALIGNMENT_LEFT);
-  page_ = LayoutMarkdownText(context_->GetTextLayout(), paragraph_.get(), 1e6f,
-                             1e6f, TEXTRA_LAYOUT_MODE_AT_MOST,
+      paragraph->style(), TEXTRA_HORIZONTAL_ALIGNMENT_LEFT);
+  page_ = LayoutMarkdownText(context_->GetTextLayout(), paragraph, spec.width_,
+                             MeasureSpec::LAYOUT_MAX_SIZE,
+                             TEXTRA_LAYOUT_MODE_AT_MOST,
                              TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
-  if (!page_ || page_->Empty())
-    return;
+  if (!page_ || page_->Empty()) {
+    page_.reset();
+    return {};
+  }
   float text_width = MarkdownPlatform::GetMdLayoutRegionWidth(page_.get());
   float text_height = MarkdownPlatform::GetMdLayoutRegionHeight(page_.get());
-  float text_base_line = page_->Line(0).baseline;
   if (style_.ref_.background_type_ == MarkdownBackgroundType::kCapsule) {
     constexpr float sqrt5_2 = 2.2360679775 * 0.5;
     float diameter = text_height * sqrt5_2;
     width_ = diameter + std::max(0.f, text_width - text_height * 0.5f);
     height_ = diameter;
-    base_line_ = text_base_line + (height_ - text_height) * 0.5;
   } else {
     width_ = text_width;
     height_ = text_height;
-    base_line_ = text_base_line;
   }
-  measure_result_ = {
+  return {
       .width_ =
           width_ + style_.block_.margin_left_ + style_.block_.margin_right_,
       .height_ = height_,
       .baseline_ = base_text_height_,
   };
-  layout_ = true;
 }
 
 void serval::markdown::MarkdownRefDelegate::Draw(MarkdownCanvas* canvas,
                                                  float x, float y) {
-  if (!page_)
+  if (!page_) {
     return;
+  }
   canvas->Save();
   canvas->Translate(style_.block_.margin_left_ + x, y);
   auto drawer_painter = canvas->CreatePainter();
@@ -128,20 +128,27 @@ MarkdownTextDelegate::MarkdownTextDelegate(
       height_(height),
       block_style_(block) {}
 
-void MarkdownTextDelegate::Layout() {
-  if (layout_) {
-    return;
-  }
-  if (context_ == nullptr) {
-    return;
+std::shared_ptr<MarkdownTextDelegate> MarkdownTextDelegate::FromText(
+    MarkdownContext* context, std::string_view text,
+    const textra_style_t* style) {
+  auto para = std::make_unique<MarkdownTextParagraph>();
+  para->AppendText(style, text);
+  return std::make_shared<MarkdownTextDelegate>(context, std::move(para), -1,
+                                                -1);
+}
+
+MeasureResult MarkdownTextDelegate::OnMeasure(MeasureSpec spec) {
+  const float width = width_ > 0 ? width_ : spec.width_;
+  if (layout_width_ == width || context_ == nullptr) {
+    return measure_result_;
   }
   const auto engine = context_->GetTextLayout();
-  page_ = LayoutMarkdownText(engine, text_.get(), width_ > 0 ? width_ : 1e6f,
-                             height_ > 0 ? height_ : 1e6f,
+  page_ = LayoutMarkdownText(engine, text_.get(), width,
+                             height_ > 0 ? height_ : TEXTRA_LAYOUT_MAX_EXTENT,
                              TEXTRA_LAYOUT_MODE_AT_MOST,
                              TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
   if (!page_)
-    return;
+    return {};
   if (width_ <= 0 || height_ <= 0) {
     const float layout_width = width_ > 0 ? width_ : std::ceil(page_->Width());
     const float layout_height =
@@ -150,7 +157,7 @@ void MarkdownTextDelegate::Layout() {
                                TEXTRA_LAYOUT_MODE_DEFINITE,
                                TEXTRA_LAYOUT_MODE_DEFINITE, true, true);
     if (!page_)
-      return;
+      return {};
   }
   const float left = block_style_.margin_left_;
   const float top = block_style_.margin_top_;
@@ -179,7 +186,8 @@ void MarkdownTextDelegate::Layout() {
   if (height_ > 0) {
     measure_result_.height_ = height_;
   }
-  layout_ = true;
+  layout_width_ = width;
+  return measure_result_;
 }
 
 void MarkdownTextDelegate::Draw(MarkdownCanvas* canvas, float x, float y) {
@@ -278,13 +286,13 @@ void RoundRectImageWrapper::Draw(MarkdownCanvas* canvas, float x, float y) {
   canvas->Restore();
 }
 
-void ImageWithCaption::Layout() {
-  image_->Measure(MeasureSpec{});
-  if (!layout_ && context_ != nullptr) {
+MeasureResult ImageWithCaption::OnMeasure(MeasureSpec spec) {
+  image_->Measure(spec);
+  if (layout_width_ != spec.width_ && context_ != nullptr) {
     const auto engine = context_->GetTextLayout();
-    region_ = LayoutMarkdownText(engine, caption_.get(), max_width_, 1e6f,
-                                 TEXTRA_LAYOUT_MODE_AT_MOST,
-                                 TEXTRA_LAYOUT_MODE_AT_MOST, false);
+    region_ = LayoutMarkdownText(
+        engine, caption_.get(), spec.width_, MeasureSpec::LAYOUT_MAX_SIZE,
+        TEXTRA_LAYOUT_MODE_AT_MOST, TEXTRA_LAYOUT_MODE_AT_MOST, false);
     if (region_) {
       const auto width = region_->Width();
       const auto height = region_->Height();
@@ -292,21 +300,18 @@ void ImageWithCaption::Layout() {
                                    TEXTRA_LAYOUT_MODE_DEFINITE,
                                    TEXTRA_LAYOUT_MODE_DEFINITE);
     }
-    layout_ = true;
+    layout_width_ = spec.width_;
   }
   if (region_ == nullptr) {
     width_ = image_->GetAdvance();
     height_ = image_->GetDescent() - image_->GetAscent();
-    measure_result_ = {
-        .width_ = width_, .height_ = height_, .baseline_ = height_};
-    return;
+    return {.width_ = width_, .height_ = height_, .baseline_ = height_};
   }
   const auto content_width = region_->Width();
   const auto content_height = region_->Height();
   width_ = std::max(image_->GetAdvance(), content_width);
   height_ = image_->GetDescent() - image_->GetAscent() + content_height;
-  measure_result_ = {
-      .width_ = width_, .height_ = height_, .baseline_ = height_};
+  return {.width_ = width_, .height_ = height_, .baseline_ = height_};
 }
 void ImageWithCaption::Draw(MarkdownCanvas* canvas, float x, float y) {
   if (!region_) {

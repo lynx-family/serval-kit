@@ -23,7 +23,7 @@ Pod::Spec.new do |s|
   s.public_header_files = "markdown/include/markdown/platform/ios/*.h"
   s.private_header_files = "markdown/include/markdown/platform/ios/internal/**/*.h"
 
-  s.dependency 'LynxTextra', '0.3.0-rc.6'
+  s.dependency 'LynxTextra', '0.3.0-rc.7'
 
   s.source_files =  "markdown/include/markdown/*.h",
                     "markdown/include/markdown/draw/**/*.h",
@@ -42,7 +42,7 @@ Pod::Spec.new do |s|
                     "markdown/src/markdown/utils/**/*.{h,m,mm,cc}",
                     "markdown/src/markdown/view/**/*.{h,m,mm,cc}",
                     "markdown/src/markdown/platform/ios/**/*.{h,m,mm,cc}",
-                    "markdown/third_party/discount/discount_lite/*.{h,c}"
+                    "markdown/third_party/discount/discount_lite/*.{h,cc}"
 
   s.pod_target_xcconfig = {
     "GCC_PREPROCESSOR_DEFINITIONS" => "OS_IOS=1",
