@@ -1,0 +1,30 @@
+name: Prepare ServalKit release Podspec
+
+description: Generate and validate the resolved source Podspec.
+
+inputs:
+  podspec:
+    description: Podspec file in the repository root
+    required: true
+  version:
+    description: Pod version
+    required: true
+  commit-id:
+    description: Serval Kit source commit
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Generate and validate podspec
+      shell: bash
+      env:
+        LANG: en_US.UTF-8
+        PODSPEC: ${{ inputs.podspec }}
+        POD_VERSION: ${{ inputs.version }}
+        SERVAL_KIT_COMMIT_ID: ${{ inputs.commit-id }}
+      run: |
+        set -euo pipefail
+        bundle exec pod ipc spec "$PODSPEC" > "$RUNNER_TEMP/$PODSPEC.json"
+        bundle exec pod spec lint "$RUNNER_TEMP/$PODSPEC.json" \
+          --sources=https://github.com/lynx-family/Specs.git,https://cdn.cocoapods.org/ \
+          --skip-import-validation --allow-warnings --verbose

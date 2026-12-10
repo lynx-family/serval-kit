@@ -1,16 +1,13 @@
 name: Publish Pod to Lynx Specs
 
-description: Validate and publish a podspec to lynx-family/Specs using a GitHub App.
+description: Publish a generated Podspec to lynx-family/Specs using a GitHub App.
 
 inputs:
   podspec:
-    description: Podspec file in the repository root
+    description: Podspec name used by the prepare-pod action
     required: true
   version:
     description: Pod version
-    required: true
-  commit-id:
-    description: Serval Kit source commit
     required: true
   app-id:
     description: Specs repository GitHub App ID
@@ -22,20 +19,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Generate and validate podspec
-      shell: bash
-      env:
-        LANG: en_US.UTF-8
-        PODSPEC: ${{ inputs.podspec }}
-        POD_VERSION: ${{ inputs.version }}
-        SERVAL_KIT_COMMIT_ID: ${{ inputs.commit-id }}
-      run: |
-        set -euo pipefail
-        bundle exec pod ipc spec "$PODSPEC" > "$RUNNER_TEMP/$PODSPEC.json"
-        bundle exec pod spec lint "$RUNNER_TEMP/$PODSPEC.json" \
-          --sources=https://github.com/lynx-family/Specs.git,https://cdn.cocoapods.org/ \
-          --skip-import-validation --allow-warnings --verbose
-
     - name: Create Specs repo GitHub App token
       id: specs_app_token
       uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3

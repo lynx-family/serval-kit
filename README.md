@@ -57,6 +57,31 @@ cmake --build build -j
   - Test directory: [testing](https://github.com/lynx-family/serval-kit/tree/main/markdown/testing)
   - Build and run tests via CMake
 
+## SDK releases
+
+Publish a GitHub Release to start the Markdown and SVG workflows for Android,
+iOS, and Harmony. A tag push alone does not publish packages. The build checks
+out the commit referenced by the release tag. Each platform uploads its GitHub
+Release assets before publishing the same artifacts to its package registry.
+A failed upload stops registry publication for that platform.
+
+| GitHub Release channel | Package version | Registries |
+| --- | --- | --- |
+| Prerelease | Tag + `-SNAPSHOT` | Sonatype Snapshots, Lynx Specs, OHPM |
+| Regular release | `a.b.c` | Maven Central, Lynx Specs, OHPM |
+
+For example, publish tag `0.4.0-rc.5` as a GitHub Prerelease to produce
+`0.4.0-rc.5-SNAPSHOT` packages. Publish a new `a.b.c` tag for a regular
+release. Use the workflow's manual dispatch to retry one component and platform.
+Select the existing tag and its release channel. Dispatch defaults to
+`prerelease` and fails if the selected channel differs from GitHub.
+
+Android Snapshot publication uses the Central Portal user token stored as
+`MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD`. Enable
+Snapshots for the publishing namespace and configure
+`https://central.sonatype.com/repository/maven-snapshots/` in consumers that
+use a Snapshot dependency.
+
 ## iOS Release Configuration
 
 The iOS release workflows require repository variable `SPECS_REPO_APP_ID` and
