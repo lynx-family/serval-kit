@@ -3,7 +3,20 @@
 // LICENSE file in the root directory of this source tree.
 
 #include "markdown/element/markdown_page.h"
+
+#include <algorithm>
+
 namespace serval::markdown {
+bool MarkdownPage::HasDeferredDrawable(float top, float bottom) const {
+  const auto first = std::lower_bound(
+      deferred_drawable_regions_.begin(), deferred_drawable_regions_.end(), top,
+      [this](uint32_t index, float y) {
+        return GetRegionRect(index).GetBottom() < y;
+      });
+  return first != deferred_drawable_regions_.end() &&
+         GetRegionRect(*first).GetTop() <= bottom;
+}
+
 std::vector<ScrollState> MarkdownPage::GetScrollState() const {
   std::vector<ScrollState> state;
   for (uint32_t i = 0; i < regions_.size(); i++) {

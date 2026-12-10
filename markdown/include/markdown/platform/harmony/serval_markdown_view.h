@@ -44,6 +44,8 @@ class L_EXPORT NativeServalMarkdownView
   // thread. ArkUI then consumes this snapshot without measuring the document.
   void SetExternalMeasure(bool external);
   void SetExternalMeasuredSize(MeasureResult size);
+  void SetPresetRenderRegion(RectF region);
+  void ClearPresetRenderRegion();
   void SetContent(const std::string& content) const;
   void SetStyle(const ValueMap& style) const;
   void SetConfig(const ValueMap& config);

@@ -13,6 +13,31 @@
 
 namespace serval::markdown {
 
+void DrawableViewportBuffer::Publish(RectF rect) {
+  if (rect.GetWidth() <= 0 || rect.GetHeight() <= 0)
+    return;
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (rect_.GetHeight() == 0) {
+    rect_ = rect;
+  } else {
+    if (rect_.GetTop() - rect.GetTop() < kViewVisibilityTolerant &&
+        rect.GetBottom() - rect_.GetBottom() < kViewVisibilityTolerant)
+      return;
+    rect_.Union(rect);
+  }
+  pending_ = true;
+}
+
+bool DrawableViewportBuffer::Consume(RectF& rect) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!pending_)
+    return false;
+  rect = rect_;
+  pending_ = false;
+  return true;
+}
+
 MarkdownViewMeasurer::MarkdownViewMeasurer(
     std::shared_ptr<MarkdownContext> context,
     MarkdownResourceLoader* resource_loader)
@@ -37,6 +62,8 @@ void MarkdownViewMeasurer::SetContent(std::string_view content) {
 }
 
 void MarkdownViewMeasurer::SetContentID(std::string_view id) {
+  if (content_id_ != id && DrawableLazyLoadEnabled())
+    ResetDrawableViewport(true);
   content_id_ = id;
   NeedsMeasure();
 }
@@ -110,6 +137,56 @@ void MarkdownViewMeasurer::SetPaddings(Paddings paddings) {
   NeedsMeasure();
 }
 
+void MarkdownViewMeasurer::ResetDrawableViewport(bool enable) {
+  viewport_buffer_ =
+      enable ? std::make_shared<DrawableViewportBuffer>() : nullptr;
+  renderer_viewport_ = {};
+  drawable_window_ = {};
+  NeedsMeasure();
+  IncludeDrawableViewport(preset_rect_);
+}
+
+void MarkdownViewMeasurer::EnableDrawableLazyLoad(bool enable) {
+  if (enable != DrawableLazyLoadEnabled())
+    ResetDrawableViewport(enable);
+}
+
+bool MarkdownViewMeasurer::RefreshDrawableViewport() {
+  if (!viewport_buffer_ || !viewport_buffer_->Consume(renderer_viewport_))
+    return false;
+  return IncludeDrawableViewport(renderer_viewport_);
+}
+
+bool MarkdownViewMeasurer::SetPresetVisibleRect(RectF rect) {
+  preset_rect_ = rect;
+  return IncludeDrawableViewport(rect);
+}
+
+void MarkdownViewMeasurer::SetDrawablePreloadMargin(float margin) {
+  preload_margin_ = std::max(0.f, margin);
+  NeedsMeasure();
+  IncludeDrawableViewport(renderer_viewport_);
+  IncludeDrawableViewport(preset_rect_);
+}
+
+bool MarkdownViewMeasurer::IncludeDrawableViewport(RectF rect) {
+  if (!viewport_buffer_)
+    return false;
+  const bool expanded =
+      drawable_window_.Include(rect, preload_margin_ + kViewVisibilityTolerant);
+  if (!expanded || needs_measure_)
+    return false;
+
+  const auto page = document_->GetPage();
+  // A host callback can expand the viewport before layout publishes its page.
+  if (page &&
+      !page->HasDeferredDrawable(drawable_window_.top, drawable_window_.bottom))
+    return false;
+
+  NeedsMeasure();
+  return true;
+}
+
 void MarkdownViewMeasurer::InitialDocument() {
   auto new_document = std::make_shared<MarkdownDocument>(context_);
   new_document->InheritState(document_.get());
@@ -127,6 +204,7 @@ void MarkdownViewMeasurer::InitialDocument() {
 
 SizeF MarkdownViewMeasurer::Measure(MeasureSpec spec) {
   did_layout_in_last_measure_ = false;
+  RefreshDrawableViewport();
 
   if (spec.width_mode_ == tttext::LayoutMode::kIndefinite && spec.width_ <= 0) {
     spec.width_ = MeasureSpec::LAYOUT_MAX_SIZE;
@@ -148,7 +226,11 @@ SizeF MarkdownViewMeasurer::Measure(MeasureSpec spec) {
   last_measure_spec_ = spec;
 
   if (needs_measure_) {
+    needs_measure_ = false;
     InitialDocument();
+    // Host callbacks during parsing or layout can update the next load window.
+    const auto load_window =
+        viewport_buffer_ ? std::optional(drawable_window_) : std::nullopt;
     document_->SetMaxSize(spec.width_, spec.height_);
     if (source_type_ == SourceType::kMarkdown) {
       MarkdownParserImpl::ParseMarkdown(parser_type_, document_.get(),
@@ -163,6 +245,7 @@ SizeF MarkdownViewMeasurer::Measure(MeasureSpec spec) {
       event_listener_->OnParseEnd();
     }
     MarkdownLayout layout(document_.get());
+    layout.SetDrawableLoadWindow(load_window);
     layout.SetPaddings(paddings_);
     layout.Layout(spec.width_, spec.height_,
                   text_max_lines_ > 0 ? text_max_lines_ : -1);
@@ -174,7 +257,6 @@ SizeF MarkdownViewMeasurer::Measure(MeasureSpec spec) {
       measured_width_ = 0;
       measured_height_ = 0;
     }
-    needs_measure_ = false;
     did_layout_in_last_measure_ = true;
   }
 
@@ -185,25 +267,10 @@ void MarkdownViewMeasurer::Align() {
   if (document_ == nullptr) {
     return;
   }
-  for (auto& inline_view : document_->GetInlineViews()) {
-    if (inline_view.view_ == nullptr) {
-      continue;
-    }
-    auto pos = document_->GetElementOrigin(inline_view.char_index_,
-                                           inline_view.is_block_view_);
-    static_cast<MarkdownDrawable*>(inline_view.view_)->Align(pos.x_, pos.y_);
-  }
-  for (auto& image : document_->GetImages()) {
-    if (image.image_ == nullptr) {
-      continue;
-    }
-    auto pos = document_->GetElementOrigin(image.char_index_);
-    static_cast<MarkdownDrawable*>(image.image_)->Align(pos.x_, pos.y_);
-  }
-  if (auto truncation = document_->GetTruncationDelegate()) {
-    const auto pos = document_->GetTruncationOrigin();
-    truncation->Align(pos.x_, pos.y_);
-  }
+  document_->ForEachPositionedDrawable(
+      [](MarkdownDrawable* drawable, PointF pos) {
+        drawable->Align(pos.x_, pos.y_);
+      });
 }
 
 std::shared_ptr<MarkdownDocument> MarkdownViewMeasurer::GetDocument() {

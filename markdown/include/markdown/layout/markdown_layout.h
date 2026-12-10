@@ -5,12 +5,14 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_H_
 
+#include <algorithm>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "markdown/element/markdown_document.h"
 #include "markdown/element/markdown_page.h"
-#include "markdown/element/markdown_pending_drawable.h"
 #include "markdown/utils/markdown_marco.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 
@@ -18,10 +20,34 @@ namespace serval::markdown {
 class MarkdownContext;
 class MarkdownTable;
 class MarkdownTableRegion;
+// Vertical extent reached by the viewport, including the preload margin.
+struct DrawableLoadWindow {
+  float top = std::numeric_limits<float>::infinity();
+  float bottom = -std::numeric_limits<float>::infinity();
+
+  bool Include(RectF rect, float margin) {
+    if (rect.GetWidth() <= 0 || rect.GetHeight() <= 0)
+      return false;
+    const float new_top = rect.GetTop() - margin;
+    const float new_bottom = rect.GetBottom() + margin;
+    if (new_top >= top && new_bottom <= bottom)
+      return false;
+    top = std::min(top, new_top);
+    bottom = std::max(bottom, new_bottom);
+    return true;
+  }
+  bool Intersects(float region_top, float region_bottom) const {
+    return region_bottom >= top && region_top <= bottom;
+  }
+};
+
 class L_EXPORT MarkdownLayout {
  public:
   explicit MarkdownLayout(MarkdownDocument* document);
   void SetPaddings(Paddings paddings);
+  void SetDrawableLoadWindow(std::optional<DrawableLoadWindow> window) {
+    drawable_window_ = window;
+  }
   std::pair<float, float> Layout(float width, float height, int text_max_lines);
 
   static std::pair<float, float> MeasureParagraph(MarkdownContext* context,
@@ -32,17 +58,12 @@ class L_EXPORT MarkdownLayout {
  private:
   void Layout(const std::shared_ptr<MarkdownElement>& paragraph, int max_lines,
               bool last);
-  std::unique_ptr<MarkdownPageRegion> LayoutElement(
-      MarkdownElement& paragraph, int max_lines, float max_width,
-      float max_height, float region_left, float region_top, bool last);
-  friend class MarkdownRunPlaceholder;
-  static std::shared_ptr<MarkdownDrawable> LoadDrawable(
-      MarkdownDocument* document, MarkdownParagraphElement& element,
-      const MarkdownDrawableRequest& request, float width, float height);
-  static std::shared_ptr<MarkdownDrawable> LoadImage(
-      MarkdownDocument* document, const MarkdownElement& element,
-      const MarkdownImageRequest& request, float layout_width,
-      float layout_height);
+  std::unique_ptr<MarkdownPageRegion> LayoutRegionWithDrawables(
+      MarkdownElement& element, RectF available, float top, float bottom_inset,
+      int max_lines, bool last);
+  std::unique_ptr<MarkdownPageRegion> LayoutElement(MarkdownElement& element,
+                                                    RectF available,
+                                                    int max_lines, bool last);
   void ForceAppendEllipsis(MarkdownPageRegion* region);
   std::unique_ptr<MarkdownTableRegion> LayoutTable(
       MarkdownContext* context, MarkdownTable* table, float width, float height,
@@ -54,6 +75,7 @@ class L_EXPORT MarkdownLayout {
       MarkdownTextOverflow overflow, bool* full_filled, bool last);
 
  private:
+  std::optional<DrawableLoadWindow> drawable_window_;
   Paddings paddings_{};
   float max_width_{0};
   float max_height_{0};

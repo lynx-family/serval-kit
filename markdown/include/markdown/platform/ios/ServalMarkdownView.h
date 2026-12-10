@@ -88,6 +88,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setColorProp:(ServalMarkdownProps)prop Value:(uint32_t)color;
 - (void)setArrayProp:(ServalMarkdownProps)prop Value:(nullable NSArray*)array;
 - (void)setMapProp:(ServalMarkdownProps)prop Value:(nullable NSDictionary*)dict;
+- (void)setPresetRenderRegion:(CGRect)region;
+- (void)clearPresetRenderRegion;
 - (void)onImageLoaded:(nullable NSString*)url;
 - (void)onFontLoaded:(nullable NSString*)family
               Weight:(int)weight

@@ -32,6 +32,8 @@ typedef NS_ENUM(NSUInteger, ServalMarkdownProps) {
   kServalMarkdownPropsTextMarkAttachments,
   kServalMarkdownPropsTypewriterHeightTransitionPrefetch,
   kServalMarkdownPropsEnableSyntaxCompletion,
+  kServalMarkdownPropsEnableDrawableLazyLoad,
+  kServalMarkdownPropsDrawablePreloadMargin,
 };
 
 typedef NS_ENUM(NSUInteger, ServalMarkdownTextOverflow) {

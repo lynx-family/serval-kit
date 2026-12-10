@@ -58,6 +58,7 @@ class L_EXPORT MarkdownPage {
   uint32_t GetRegionCount() const {
     return static_cast<uint32_t>(regions_.size());
   }
+  bool HasDeferredDrawable(float top, float bottom) const;
   MarkdownQuoteBorder* GetExtraBorder(uint32_t index) const {
     if (index >= quote_borders_.size())
       return nullptr;
@@ -95,6 +96,7 @@ class L_EXPORT MarkdownPage {
  private:
   std::vector<std::shared_ptr<MarkdownElement>> elements_;
   std::vector<std::unique_ptr<MarkdownPageRegion>> regions_;
+  std::vector<uint32_t> deferred_drawable_regions_;
   std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
   std::vector<std::unique_ptr<MarkdownTextAttachment>> border_attachments_;
   int line_count_{0};

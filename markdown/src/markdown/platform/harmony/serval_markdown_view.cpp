@@ -83,6 +83,12 @@ void NativeServalMarkdownView::SetExternalRenderRegion(bool external) {
 void NativeServalMarkdownView::SetRenderRegion(RectF region) {
   cached_view_rect_in_screen_ = region;
 }
+void NativeServalMarkdownView::SetPresetRenderRegion(RectF region) {
+  measurer_->SetPresetRenderRegion(region);
+}
+void NativeServalMarkdownView::ClearPresetRenderRegion() {
+  measurer_->ClearPresetRenderRegion();
+}
 void NativeServalMarkdownView::SetExternalMeasure(bool external) {
   external_measure_ = external;
   MarkNeedsMeasure();

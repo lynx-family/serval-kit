@@ -124,6 +124,15 @@ MarkdownTextDelegate::MarkdownTextDelegate(
 }
 
 MarkdownTextDelegate::MarkdownTextDelegate(
+    MarkdownContext* context,
+    std::shared_ptr<MarkdownParagraphElement> alt_paragraph, float width,
+    float height)
+    : MarkdownTextDelegate(context, std::unique_ptr<tttext::Paragraph>{}, width,
+                           height) {
+  alt_paragraph_ = std::move(alt_paragraph);
+}
+
+MarkdownTextDelegate::MarkdownTextDelegate(
     MarkdownContext* context, std::unique_ptr<tttext::Paragraph> text,
     MarkdownBlockStylePart block, float width, float height)
     : context_(context),
@@ -143,8 +152,15 @@ std::shared_ptr<MarkdownTextDelegate> MarkdownTextDelegate::FromText(
 
 MeasureResult MarkdownTextDelegate::OnMeasure(MeasureSpec spec) {
   const float width = width_ > 0 ? width_ : spec.width_;
-  if (layout_width_ == width || context_ == nullptr) {
+  // A deferred run in formatted alt text can change size at the same width.
+  if ((!alt_paragraph_ && layout_width_ == width) || context_ == nullptr) {
     return measure_result_;
+  }
+  auto* paragraph = text_.get();
+  if (alt_paragraph_) {
+    alt_paragraph_->MeasureDelegates(
+        {.width_ = width, .width_mode_ = tttext::LayoutMode::kAtMost});
+    paragraph = alt_paragraph_->GetParagraph();
   }
   auto* layout = context_->GetTextLayout();
   page_ = std::make_unique<tttext::LayoutRegion>(
@@ -153,7 +169,7 @@ MeasureResult MarkdownTextDelegate::OnMeasure(MeasureSpec spec) {
   tttext::TTTextContext context;
   context.SetHarmonyShaperForceLowAPI(true);
   context.SetLastLineCanOverflow(true);
-  layout->LayoutEx(text_.get(), page_.get(), context);
+  layout->LayoutEx(paragraph, page_.get(), context);
   if (width_ <= 0 || height_ <= 0) {
     const float layout_width =
         width_ > 0
@@ -167,7 +183,7 @@ MeasureResult MarkdownTextDelegate::OnMeasure(MeasureSpec spec) {
     page_ = std::make_unique<tttext::LayoutRegion>(
         layout_width, layout_height, tttext::LayoutMode::kDefinite,
         tttext::LayoutMode::kDefinite);
-    layout->LayoutEx(text_.get(), page_.get(), context);
+    layout->LayoutEx(paragraph, page_.get(), context);
   }
   context.Reset();
   const float left = block_style_.margin_left_;

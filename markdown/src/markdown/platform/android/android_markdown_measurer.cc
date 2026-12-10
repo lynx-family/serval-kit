@@ -21,6 +21,32 @@
 namespace serval::markdown {
 namespace {
 
+android::ScopedLocalJavaRef<jstring> NewStringFromUtf8(JNIEnv* env,
+                                                       const char* value) {
+  const auto utf16 = U8StringToU16(value);
+  return {env, env->NewString(reinterpret_cast<const jchar*>(utf16.data()),
+                              static_cast<jsize>(utf16.size()))};
+}
+
+template <size_t N, typename... Args>
+bool QueryPlaceholder(jobject measurer, jmethodID method, const char* id,
+                      jfloat (&values)[N], Args... args) {
+  auto* env = MarkdownClassCache::GetEnv();
+  if (!env)
+    return false;
+  android::ScopedLocalJavaRef<jobject> owner(env, env->NewLocalRef(measurer));
+  if (!owner.Get())
+    return false;
+  auto key = NewStringFromUtf8(env, id);
+  android::ScopedLocalJavaRef<jfloatArray> metrics(env, env->NewFloatArray(N));
+  env->SetFloatArrayRegion(metrics.Get(), 0, N, values);
+  bool lazyable = env->CallBooleanMethod(owner.Get(), method, key.Get(),
+                                         args..., metrics.Get());
+  if (lazyable)
+    env->GetFloatArrayRegion(metrics.Get(), 0, N, values);
+  return lazyable;
+}
+
 class AndroidFormulaRunDelegate final : public MarkdownRunDelegate {
  public:
   AndroidFormulaRunDelegate(JNIEnv* env, jobject measurer, jmethodID release,
@@ -88,6 +114,12 @@ AndroidMarkdownMeasurer::Methods AndroidMarkdownMeasurer::methods_{};
 
 void AndroidMarkdownMeasurer::Initialize(JNIEnv* env) {
   auto clazz = env->FindClass("com/lynx/markdown/MarkdownMeasurer");
+  methods_.measure_image_ =
+      env->GetMethodID(clazz, "measureImage", "(Ljava/lang/String;FFFF[F)Z");
+  methods_.measure_inline_view_ = env->GetMethodID(
+      clazz, "measureInlineView", "(Ljava/lang/String;IIII[F)Z");
+  methods_.measure_formula_ =
+      env->GetMethodID(clazz, "measureFormula", "(Ljava/lang/String;FFZ[F)Z");
   methods_.load_image_ =
       env->GetMethodID(clazz, "loadImage", "(Ljava/lang/String;)I");
   methods_.get_image_size_ = env->GetMethodID(clazz, "getImageSize", "(I)J");
@@ -164,6 +196,44 @@ void AndroidMarkdownMeasurer::RequestMeasure() {
     return;
   }
   env->CallVoidMethod(measurer, methods_.request_measure_);
+}
+
+ImagePlaceholderSpec AndroidMarkdownMeasurer::MeasureImage(const char* src,
+                                                           float desire_width,
+                                                           float desire_height,
+                                                           float max_width,
+                                                           float max_height) {
+  jfloat metrics[] = {-1, -1};
+  bool lazyable = QueryPlaceholder(measurer_ref_.Get(), methods_.measure_image_,
+                                   src, metrics, desire_width, desire_height,
+                                   max_width, max_height);
+  return {{metrics[0], metrics[1]}, lazyable};
+}
+
+InlineViewPlaceholderSpec AndroidMarkdownMeasurer::MeasureInlineView(
+    const char* id, float max_width, float max_height) {
+  jfloat metrics[] = {-1, -1, 0, 2 /* VERTICAL_ALIGN_BASELINE */, 0};
+  bool lazyable = QueryPlaceholder(
+      measurer_ref_.Get(), methods_.measure_inline_view_, id, metrics,
+      static_cast<jint>(max_width),
+      static_cast<jint>(tttext::LayoutMode::kAtMost),
+      static_cast<jint>(max_height),
+      static_cast<jint>(max_height < 0 ? tttext::LayoutMode::kIndefinite
+                                       : tttext::LayoutMode::kAtMost));
+  return {
+      {metrics[0], metrics[1], metrics[2]},
+      AndroidMarkdownView::ConvertVerticalAlign(static_cast<jint>(metrics[3])),
+      metrics[4],
+      lazyable};
+}
+
+DrawablePlaceholderSpec AndroidMarkdownMeasurer::MeasureFormula(
+    const char* formula, float font_size, float max_width, bool display_mode) {
+  jfloat metrics[] = {-1, 0, 0};
+  bool lazyable = QueryPlaceholder(
+      measurer_ref_.Get(), methods_.measure_formula_, formula, metrics,
+      font_size, max_width, static_cast<jboolean>(display_mode));
+  return {{metrics[0], metrics[2] - metrics[1], -metrics[1]}, lazyable};
 }
 
 int AndroidMarkdownMeasurer::LoadImage(const char* source) {
@@ -249,10 +319,7 @@ std::shared_ptr<MarkdownDrawable> AndroidMarkdownMeasurer::LoadFormula(
       env, env->NewLocalRef(measurer_ref_.Get()));
   if (!owner.Get())
     return nullptr;
-  const auto utf16 = U8StringToU16(formula);
-  android::ScopedLocalJavaRef<jstring> text(
-      env, env->NewString(reinterpret_cast<const jchar*>(utf16.data()),
-                          static_cast<jsize>(utf16.size())));
+  auto text = NewStringFromUtf8(env, formula);
   android::ScopedLocalJavaRef<jfloatArray> metrics(env, env->NewFloatArray(3));
   const auto id =
       env->CallIntMethod(owner.Get(), methods_.load_formula_, text.Get(),

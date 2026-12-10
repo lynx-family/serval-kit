@@ -100,9 +100,11 @@ class MarkdownElement {
   const std::vector<MarkdownShapeRunAltText>& GetShapeRunAltTexts() const {
     return shape_run_alt_texts_;
   }
+  MarkdownShapeRunAltText& GetShapeRunAltText(size_t index) {
+    return shape_run_alt_texts_[index];
+  }
 
  private:
-  friend class MarkdownLayout;
   std::vector<MarkdownShapeRunAltText> shape_run_alt_texts_;
 
  protected:

@@ -7,11 +7,13 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include "markdown/element/markdown_context.h"
 #include "markdown/element/markdown_document.h"
 #include "markdown/element/markdown_drawable.h"
+#include "markdown/layout/markdown_layout.h"
 #include "markdown/parser/markdown_resource_loader.h"
 #include "markdown/utils/markdown_value.h"
 namespace serval::markdown {
@@ -21,6 +23,19 @@ enum class MarkdownAnimationType {
   kLineExpand,
 };
 enum class SourceType { kPlainText, kMarkdown };
+
+// Layout snapshots for the same content share one renderer-to-layout buffer.
+class DrawableViewportBuffer {
+ public:
+  void Publish(RectF rect);
+  bool Consume(RectF& rect);
+
+ private:
+  std::mutex mutex_;
+  RectF rect_;
+  bool pending_{false};
+};
+
 class MarkdownViewMeasurer {
  public:
   MarkdownViewMeasurer() = delete;
@@ -52,6 +67,17 @@ class MarkdownViewMeasurer {
   void SetTrimParagraphSpaces(bool trim);
   void SetPaddings(Paddings paddings);
 
+  bool IsNeedsMeasure() const { return needs_measure_; }
+  void EnableDrawableLazyLoad(bool enable);
+  std::shared_ptr<DrawableViewportBuffer> GetDrawableViewportBuffer() const {
+    return viewport_buffer_;
+  }
+  bool DrawableLazyLoadEnabled() const { return viewport_buffer_ != nullptr; }
+  bool SetPresetVisibleRect(RectF rect);
+  void ClearPresetVisibleRect() { preset_rect_ = {}; }
+  void SetDrawablePreloadMargin(float margin);
+  bool RefreshDrawableViewport();
+
   void NeedsMeasure();
 
   SizeF Measure(MeasureSpec spec);
@@ -66,6 +92,13 @@ class MarkdownViewMeasurer {
 
  private:
   std::shared_ptr<MarkdownDocument> document_;
+  void ResetDrawableViewport(bool enable);
+  bool IncludeDrawableViewport(RectF rect);
+  std::shared_ptr<DrawableViewportBuffer> viewport_buffer_;
+  RectF renderer_viewport_;
+  DrawableLoadWindow drawable_window_;
+  RectF preset_rect_;
+  float preload_margin_{0};
   std::string content_;
   std::string content_id_;
   MarkdownStyle style_{};

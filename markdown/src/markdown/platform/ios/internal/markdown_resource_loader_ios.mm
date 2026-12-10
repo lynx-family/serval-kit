@@ -5,6 +5,7 @@
 #include "markdown/platform/ios/internal/markdown_resource_loader_ios.h"
 
 #include "markdown/platform/ios/internal/markdown_run_delegate_ios.h"
+#include "markdown/platform/ios/internal/markdown_value_convert.h"
 
 namespace serval::markdown {
 namespace {
@@ -36,6 +37,55 @@ int32_t ConvertToPlatformFontWeight(MarkdownFontWeight weight) {
   }
 }
 }  // namespace
+
+ImagePlaceholderSpec MarkdownResourceLoaderIOS::MeasureImage(
+    const char* src, float desire_width, float desire_height, float max_width,
+    float max_height) {
+  id<IMarkdownResourceDelegate> delegate = delegate_;
+  if (![delegate respondsToSelector:@selector
+                 (measureImageByURL:
+                        desireWidth:desireHeight:maxWidth:maxHeight:)])
+    return {};
+  auto result = [delegate measureImageByURL:[NSString stringWithUTF8String:src]
+                                desireWidth:desire_width
+                               desireHeight:desire_height
+                                   maxWidth:max_width
+                                  maxHeight:max_height];
+  return {{result.width, result.height}, result.lazyable != NO};
+}
+
+InlineViewPlaceholderSpec MarkdownResourceLoaderIOS::MeasureInlineView(
+    const char* key, float max_width, float max_height) {
+  id<IMarkdownResourceDelegate> delegate = delegate_;
+  if (![delegate respondsToSelector:@selector
+                 (measureInlineView:byWidth:widthMode:height:heightMode:)])
+    return {};
+  auto result = [delegate
+      measureInlineView:[NSString stringWithUTF8String:key]
+                byWidth:max_width
+              widthMode:kServalMarkdownLayoutModeAtMost
+                 height:max_height
+             heightMode:(max_height < 0 ? kServalMarkdownLayoutModeIndefinite
+                                        : kServalMarkdownLayoutModeAtMost)];
+  return {{result.size.width, result.size.height, result.size.baseline},
+          MarkdownValueConvert::ConvertVerticalAlign(result.verticalAlign),
+          result.verticalAlignLength,
+          result.lazyable != NO};
+}
+
+DrawablePlaceholderSpec MarkdownResourceLoaderIOS::MeasureFormula(
+    const char* formula, float font_size, float max_width, bool display_mode) {
+  id<IMarkdownResourceDelegate> delegate = delegate_;
+  if (![delegate respondsToSelector:@selector
+                 (measureFormula:fontSize:maxWidth:displayMode:)])
+    return {};
+  auto result = [delegate measureFormula:[NSString stringWithUTF8String:formula]
+                                fontSize:font_size
+                                maxWidth:max_width
+                             displayMode:display_mode];
+  return {{result.size.width, result.size.height, result.size.baseline},
+          result.lazyable != NO};
+}
 
 MarkdownResourceLoaderIOS::~MarkdownResourceLoaderIOS() = default;
 

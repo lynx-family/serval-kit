@@ -300,8 +300,9 @@ class MarkdownMeasureHostIOS final
 
 - (void)onLayoutFrame:(int64_t)frameTimeNanos {
   current_time_ms_ = frameTimeNanos / 1000000;
-  if (!animation_paused_ && native_view_ != nullptr) {
-    native_view_->OnLayoutFrame(current_time_ms_ - total_paused_duration_ms_);
+  if (native_view_ != nullptr) {
+    native_view_->OnLayoutFrame(current_time_ms_ - total_paused_duration_ms_,
+                                animation_paused_);
   }
 }
 
@@ -343,6 +344,15 @@ class MarkdownMeasureHostIOS final
   }
 }
 
+- (void)setPresetRenderRegion:(CGRect)region {
+  [self getMarkdownView]->SetPresetVisibleRect(
+      serval::markdown::RectF::MakeLTRB(
+          CGRectGetMinX(region), CGRectGetMinY(region), CGRectGetMaxX(region),
+          CGRectGetMaxY(region)));
+}
+- (void)clearPresetRenderRegion {
+  [self getMarkdownView]->ClearPresetVisibleRect();
+}
 - (void)onImageLoaded:(NSString*)url {
   if (url != nil && url.UTF8String != nullptr) {
     [self getMarkdownView]->OnImageLoaded(url.UTF8String);

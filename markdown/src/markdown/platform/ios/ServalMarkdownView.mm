@@ -685,6 +685,12 @@ serval::markdown::MarkdownSelection::CharRangeType ConvertCharRangeType(
 - (void)onFontLoaded:(NSString*)family Weight:(int)weight Style:(int)style {
   [self.markdownMeasurer onFontLoaded:family Weight:weight Style:style];
 }
+- (void)setPresetRenderRegion:(CGRect)region {
+  [self.markdownMeasurer setPresetRenderRegion:region];
+}
+- (void)clearPresetRenderRegion {
+  [self.markdownMeasurer clearPresetRenderRegion];
+}
 - (void)onImageLoaded:(NSString*)url {
   [self.markdownMeasurer onImageLoaded:url];
 }

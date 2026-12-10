@@ -27,6 +27,10 @@ class L_EXPORT NativeMarkdownMeasurer : public MarkdownResourceLoader,
   ~NativeMarkdownMeasurer() override;
 
   MarkdownView* GetMarkdownView() const { return view_.get(); }
+  void SetPresetRenderRegion(RectF region) {
+    view_->SetPresetVisibleRect(region);
+  }
+  void ClearPresetRenderRegion() { view_->ClearPresetVisibleRect(); }
   void SetContent(const std::string& content) const;
   void SetStyle(const ValueMap& style) const;
   void MarkDirty() const;
@@ -55,6 +59,17 @@ class L_EXPORT NativeMarkdownMeasurer : public MarkdownResourceLoader,
   void SetRequestMeasureCallback(std::function<void()> callback);
   void RequestMeasure() override;
 
+  ImagePlaceholderSpec MeasureImage(const char* src, float desire_width,
+                                    float desire_height, float max_width,
+                                    float max_height) override;
+  InlineViewPlaceholderSpec MeasureInlineView(const char* id, float max_width,
+                                              float max_height) override;
+  DrawablePlaceholderSpec MeasureFormula(const char* formula, float font_size,
+                                         float max_width,
+                                         bool display_mode) override;
+  DrawablePlaceholderSpec MeasureReplacementView(void* ud, int32_t id,
+                                                 float max_width,
+                                                 float max_height) override;
   void* LoadFont(const char* family, MarkdownFontWeight weight) override;
   std::shared_ptr<MarkdownDrawable> LoadFormula(const char* formula,
                                                 float font_size, uint32_t color,

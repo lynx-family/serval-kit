@@ -9,6 +9,7 @@
 #include <string>
 
 #include "arkui/native_type.h"
+#include "markdown/parser/markdown_resource_loader.h"
 #include "native_drawing/drawing_types.h"
 namespace serval::markdown {
 class MarkdownDrawable;
@@ -16,7 +17,7 @@ struct HarmonyReplacementView {
   ArkUI_NodeHandle view_{nullptr};
   std::string alt_text_;
 };
-class IHarmonyResourceLoader {
+class IHarmonyResourceLoader : public MarkdownPlaceholderMeasurer {
  public:
   // Numeric weight (100..900) and style (0 normal, 1 italic), matching the
   // Android/iOS resource contract.

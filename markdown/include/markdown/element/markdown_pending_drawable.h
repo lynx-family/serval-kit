@@ -17,6 +17,7 @@ namespace serval::markdown {
 
 class MarkdownDocument;
 class MarkdownParagraphElement;
+class MarkdownPlaceholderMeasurer;
 
 struct MarkdownEmbedImageOptions {
   std::string caption;
@@ -58,7 +59,7 @@ using MarkdownDrawableRequest =
     std::variant<MarkdownImageRequest, MarkdownViewRequest,
                  MarkdownFormulaRequest, MarkdownReplacementRequest>;
 
-// Keep the request until the paragraph first lays out this run.
+// Resolve the request during measurement, when the run's available width is known.
 class MarkdownRunPlaceholder final : public MarkdownDrawable {
  public:
   MarkdownRunPlaceholder(MarkdownDocument& document,
@@ -67,6 +68,7 @@ class MarkdownRunPlaceholder final : public MarkdownDrawable {
                          float list_marker_width = 0)
       : pending_(PendingLoad{document, paragraph, std::move(request)}),
         list_marker_width_(list_marker_width) {}
+  void KeepPlaceholder() { pending_.reset(); }
   void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
 
  protected:
@@ -74,9 +76,24 @@ class MarkdownRunPlaceholder final : public MarkdownDrawable {
 
  private:
   struct PendingLoad {
+    struct Result {
+      std::shared_ptr<MarkdownDrawable> drawable;
+      bool deferred{false};
+    };
+
     MarkdownDocument& document;
     MarkdownParagraphElement& paragraph;
     MarkdownDrawableRequest request;
+
+    Result Resolve(const MarkdownImageRequest& image, MeasureSpec spec,
+                   MarkdownPlaceholderMeasurer* placeholders) const;
+    Result Resolve(const MarkdownViewRequest& view, MeasureSpec spec,
+                   MarkdownPlaceholderMeasurer* placeholders) const;
+    Result Resolve(const MarkdownFormulaRequest& formula, MeasureSpec spec,
+                   MarkdownPlaceholderMeasurer* placeholders) const;
+    Result Resolve(const MarkdownReplacementRequest& replacement,
+                   MeasureSpec spec,
+                   MarkdownPlaceholderMeasurer* placeholders) const;
   };
   std::optional<PendingLoad> pending_;
   std::shared_ptr<MarkdownDrawable> drawable_;

@@ -4,7 +4,12 @@ project(markdown_source)
 set(MARKDOWN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/markdown)
 set(INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../include)
 
-file(GLOB MARKDOWN_SOURCES CONFIGURE_DEPENDS
+# Android uses CMake 3.10. Its source glob is refreshed at configure time.
+if(NOT CMAKE_VERSION VERSION_LESS 3.12)
+    set(markdown_glob_options CONFIGURE_DEPENDS)
+endif()
+
+file(GLOB MARKDOWN_SOURCES ${markdown_glob_options}
         ${MARKDOWN_DIR}/*.cc
         ${MARKDOWN_DIR}/draw/*.cc
         ${MARKDOWN_DIR}/element/*.cc

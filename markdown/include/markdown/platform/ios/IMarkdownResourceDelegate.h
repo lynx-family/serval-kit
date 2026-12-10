@@ -18,6 +18,25 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)drawInContext:(CGContextRef)context rect:(CGRect)rect;
 @end
 
+// Set lazyable to YES to defer loading offscreen. NO or an unimplemented
+// measure method requests an immediate load during layout. Use negative
+// dimensions for the built-in placeholder. Sizes are in points.
+typedef struct {
+  float width;
+  float height;
+  BOOL lazyable;
+} ServalMarkdownImagePlaceholder;
+typedef struct {
+  ServalMarkdownMeasureResult size;
+  ServalMarkdownVerticalAlign verticalAlign;
+  float verticalAlignLength;
+  BOOL lazyable;
+} ServalMarkdownInlineViewPlaceholder;
+typedef struct {
+  ServalMarkdownMeasureResult size;
+  BOOL lazyable;
+} ServalMarkdownFormulaPlaceholder;
+
 @protocol IMarkdownResourceDelegate <NSObject>
 // Called during layout, which may run off the main thread.
 - (nullable UIImage*)loadImageByURL:(nonnull NSString*)url;
@@ -28,6 +47,21 @@ NS_ASSUME_NONNULL_BEGIN
     (nonnull NSString*)idSelector;
 
 @optional
+- (ServalMarkdownImagePlaceholder)measureImageByURL:(NSString*)url
+                                        desireWidth:(CGFloat)desireWidth
+                                       desireHeight:(CGFloat)desireHeight
+                                           maxWidth:(CGFloat)maxWidth
+                                          maxHeight:(CGFloat)maxHeight;
+- (ServalMarkdownInlineViewPlaceholder)
+    measureInlineView:(NSString*)idSelector
+              byWidth:(CGFloat)width
+            widthMode:(ServalMarkdownLayoutMode)widthMode
+               height:(CGFloat)height
+           heightMode:(ServalMarkdownLayoutMode)heightMode;
+- (ServalMarkdownFormulaPlaceholder)measureFormula:(NSString*)formula
+                                          fontSize:(CGFloat)fontSize
+                                          maxWidth:(CGFloat)maxWidth
+                                       displayMode:(BOOL)displayMode;
 // Return a ready formula during layout, or nil to display its literal source.
 - (nullable id<IMarkdownFormula>)loadFormula:(NSString*)formula
                                     fontSize:(CGFloat)fontSize

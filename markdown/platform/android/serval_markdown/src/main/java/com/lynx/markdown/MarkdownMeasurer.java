@@ -196,8 +196,9 @@ public final class MarkdownMeasurer {
   }
   public void onLayoutFrame(long frameTimeNanos) {
     mCurrentTimeMs = frameTimeNanos / 1000000;
-    if (!mAnimationPaused && mInstance != 0) {
-      nativeOnLayoutFrame(mInstance, mCurrentTimeMs - mTotalPausedDurationMs);
+    if (mInstance != 0) {
+      nativeOnLayoutFrame(mInstance, mCurrentTimeMs - mTotalPausedDurationMs,
+                          mAnimationPaused);
     }
   }
   public void setBooleanProp(int key, boolean value) {
@@ -244,6 +245,15 @@ public final class MarkdownMeasurer {
       requestMeasure();
     }
   }
+  public void setPresetRenderRegion(float left, float top, float right,
+                                    float bottom) {
+    if (mInstance != 0)
+      nativeSetPresetRenderRegion(mInstance, left, top, right, bottom);
+  }
+  public void clearPresetRenderRegion() {
+    if (mInstance != 0)
+      nativeClearPresetRenderRegion(mInstance);
+  }
   public void onImageLoaded(String url) {
     if (mInstance != 0 && url != null) {
       nativeOnImageLoaded(mInstance, url);
@@ -251,6 +261,24 @@ public final class MarkdownMeasurer {
     }
   }
 
+  boolean measureImage(String source, float desireWidth, float desireHeight,
+                       float maxWidth, float maxHeight, float[] outSize) {
+    return mLoader != null &&
+        mLoader.measureImage(source, desireWidth, desireHeight, maxWidth,
+                             maxHeight, outSize);
+  }
+  boolean measureInlineView(String id, int maxWidth, int widthMode,
+                            int maxHeight, int heightMode, float[] outMetrics) {
+    return mLoader != null &&
+        mLoader.measureInlineView(id, maxWidth, widthMode, maxHeight,
+                                  heightMode, outMetrics);
+  }
+  boolean measureFormula(String formula, float fontSize, float maxWidth,
+                         boolean displayMode, float[] outMetrics) {
+    return mLoader != null &&
+        mLoader.measureFormula(formula, fontSize, maxWidth, displayMode,
+                               outMetrics);
+  }
   int loadImage(String source) {
     if (mLoader == null)
       return 0;
@@ -413,7 +441,8 @@ public final class MarkdownMeasurer {
                                             int widthMode, float height,
                                             int heightMode);
   private native void nativeAlignInstance(long instance, float left, float top);
-  private native void nativeOnLayoutFrame(long instance, long timeMs);
+  private native void nativeOnLayoutFrame(long instance, long timeMs,
+                                          boolean paused);
   private native void nativeSetContent(long instance, String content);
   private native void nativeMarkDirty(long instance);
   private native void nativeSetTextSelection(long instance, int start, int end);
@@ -425,6 +454,10 @@ public final class MarkdownMeasurer {
   private native void nativeSetValueProp(long instance, int key, byte[] value);
   private native void nativeOnFontLoaded(long instance, String family,
                                          int weight, int style);
+  private native void nativeSetPresetRenderRegion(long instance, float left,
+                                                  float top, float right,
+                                                  float bottom);
+  private native void nativeClearPresetRenderRegion(long instance);
   private native void nativeOnImageLoaded(long instance, String url);
   private native void nativeSetExposureListenerEnabled(long instance,
                                                        boolean enabled);

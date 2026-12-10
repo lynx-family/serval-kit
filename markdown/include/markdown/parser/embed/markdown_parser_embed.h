@@ -105,6 +105,10 @@ class MarkdownParserEmbed {
       int32_t markdown_end = std::numeric_limits<int32_t>::max(),
       float width = -1);
   L_EXPORT void ParsePlainText(const char* src, int size);
+  static std::unique_ptr<tttext::Paragraph> CreateImageCaption(
+      MarkdownDocument& document, const std::string& caption,
+      tttext::Style text_style, tttext::RulerType line_height_rule,
+      float max_width);
 
  private:
   static void OnParagraphStart(int type, void* ud) {

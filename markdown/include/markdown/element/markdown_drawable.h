@@ -4,11 +4,13 @@
 
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_DRAWABLE_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_DRAWABLE_H_
+
 #include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 namespace serval::markdown {
 
+class MarkdownPlatformView;
 class MarkdownPath;
 
 struct MeasureSpec {
@@ -38,8 +40,13 @@ class MarkdownDrawable : public tttext::RunDelegate {
     measure_result_ = OnMeasure(spec);
     return measure_result_;
   }
+  virtual MarkdownPlatformView* AsPlatformView() { return nullptr; }
   virtual void Align(float x, float y) {}
   virtual void SetBounds(RectF bounds) {}
+  void SetBoundsAt(PointF origin) {
+    SetBounds(RectF::MakeLTWH(origin.x_, origin.y_, GetAdvance(),
+                              GetDescent() - GetAscent()));
+  }
   virtual MarkdownVerticalAlign GetVerticalAlign() const {
     return MarkdownVerticalAlign::kBaseline;
   }

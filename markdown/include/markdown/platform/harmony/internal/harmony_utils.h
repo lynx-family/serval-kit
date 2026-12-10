@@ -228,6 +228,18 @@ class HarmonyValues {
   }
 
   template <>
+  napi_value MakeNapiValue(napi_env env, float value) {
+    napi_value result;
+    napi_create_double(env, value, &result);
+    return result;
+  }
+  template <>
+  napi_value MakeNapiValue(napi_env env, bool value) {
+    napi_value result;
+    napi_get_boolean(env, value, &result);
+    return result;
+  }
+  template <>
   napi_value MakeNapiValue(napi_env env, int64_t v) {
     napi_value result;
     napi_create_int64(env, v, &result);
@@ -263,6 +275,8 @@ class HarmonyValues {
     constexpr int N = sizeof...(Args);
     std::array<napi_value, N> args_value;
     FillValueArray(env, args_value.data(), args...);
+    if (!recv)
+      napi_get_undefined(env, &recv);
     napi_call_function(env, recv, function, N, args_value.data(), &result);
     return result;
   }

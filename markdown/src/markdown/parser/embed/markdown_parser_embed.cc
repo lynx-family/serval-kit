@@ -1166,6 +1166,22 @@ MarkdownParserEmbed::ParseImageAltText(std::string_view alt,
   return element;
 }
 
+std::unique_ptr<tttext::Paragraph> MarkdownParserEmbed::CreateImageCaption(
+    MarkdownDocument& document, const std::string& caption,
+    tttext::Style text_style, tttext::RulerType line_height_rule,
+    float max_width) {
+  const auto& style = document.GetStyle().image_caption_.base_;
+  auto paragraph = tttext::Paragraph::Create();
+  auto& paragraph_style = paragraph->GetParagraphStyle();
+  SetTTStyleByMarkdownBaseStyle(&document, style, &text_style);
+  SetParagraphStyle(&document, style, &paragraph_style, nullptr,
+                    line_height_rule);
+  document.ResolveParagraphTruncation(paragraph_style, max_width);
+  paragraph->AddTextRun(&text_style, caption.c_str(),
+                        static_cast<uint32_t>(caption.size()));
+  return paragraph;
+}
+
 void MarkdownParserEmbed::AppendImgToParagraph(MarkdownImageNode* node,
                                                tttext::Paragraph* para,
                                                const tttext::Style& base_style,

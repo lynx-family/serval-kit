@@ -40,6 +40,8 @@ export interface ServalMarkdownStyleSheet {
 }
 
 export interface ServalMarkdownConfig {
+  enableDrawableLazyLoad?: boolean
+  drawablePreloadMargin?: number
   animationType?: string
   animationVelocity?: number
   typewriterDynamicHeight?: boolean
@@ -58,6 +60,22 @@ export enum MarkdownMeasureMode {
   Definite = 1,
   AtMost = 2,
 }
+
+export interface DrawablePlaceholder {
+  // Only true defers loading offscreen. Dimensions are optional.
+  lazyable?: boolean
+  width?: number
+  height?: number
+  baseline?: number
+  verticalAlign?: number
+  verticalAlignLength?: number
+}
+
+type ImageMeasurer = (src: string, desireWidth: number, desireHeight: number,
+  maxWidth: number, maxHeight: number) => DrawablePlaceholder
+type InlineViewMeasurer = (id: string, maxWidth: number, maxHeight: number) => DrawablePlaceholder
+type FormulaMeasurer = (formula: string, fontSize: number, maxWidth: number,
+  displayMode: boolean) => DrawablePlaceholder
 
 export interface MarkdownMeasureSpec {
   width: number
@@ -103,6 +121,26 @@ export class MarkdownMeasurer {
 
   registerInlineViewLoader(fn: (id: string) => FrameNode | null) {
     serval_markdown.registerInlineViewLoader(this, fn)
+  }
+
+  registerImageMeasurer(fn: ImageMeasurer) {
+    serval_markdown.registerImageMeasurer(this, fn)
+  }
+
+  registerInlineViewMeasurer(fn: InlineViewMeasurer) {
+    serval_markdown.registerInlineViewMeasurer(this, fn)
+  }
+
+  registerFormulaMeasurer(fn: FormulaMeasurer) {
+    serval_markdown.registerFormulaMeasurer(this, fn)
+  }
+
+  setPresetRenderRegion(left: number, top: number, right: number, bottom: number) {
+    serval_markdown.setPresetRenderRegion(this, left, top, right, bottom)
+  }
+
+  clearPresetRenderRegion() {
+    serval_markdown.clearPresetRenderRegion(this)
   }
 
   registerImageLoader(fn: Function) {
@@ -176,6 +214,26 @@ export class ServalMarkdownView extends NodeContent {
 
   registerInlineViewLoader(fn: (id: string) => FrameNode | null) {
     this.markdownMeasurer?.registerInlineViewLoader(fn)
+  }
+
+  registerImageMeasurer(fn: ImageMeasurer) {
+    this.markdownMeasurer?.registerImageMeasurer(fn)
+  }
+
+  registerInlineViewMeasurer(fn: InlineViewMeasurer) {
+    this.markdownMeasurer?.registerInlineViewMeasurer(fn)
+  }
+
+  registerFormulaMeasurer(fn: FormulaMeasurer) {
+    this.markdownMeasurer?.registerFormulaMeasurer(fn)
+  }
+
+  setPresetRenderRegion(left: number, top: number, right: number, bottom: number) {
+    this.markdownMeasurer?.setPresetRenderRegion(left, top, right, bottom)
+  }
+
+  clearPresetRenderRegion() {
+    this.markdownMeasurer?.clearPresetRenderRegion()
   }
 
   registerImageLoader(fn: Function) {

@@ -108,5 +108,15 @@
         "type": "boolean",
         "default": false,
         "description": "Close unmatched inline HTML tags at the end of the current content."
+    },
+    "enable-drawable-lazy-load": {
+        "type": "boolean",
+        "default": false,
+        "description": "Load external drawables in regions intersecting the accumulated viewport."
+    },
+    "drawable-preload-margin": {
+        "type": "number",
+        "default": 0,
+        "description": "Vertical preload distance in layout units."
     }
 }

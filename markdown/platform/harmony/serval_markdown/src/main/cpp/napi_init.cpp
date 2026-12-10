@@ -132,39 +132,37 @@ static napi_value NAPI_Global_setMarkdownConfig(napi_env env,
   return nullptr;
 }
 
-static napi_value NAPI_Global_registerImageLoader(napi_env env,
-                                                  napi_callback_info info) {
-  const auto& [content_value, function] =
-      HarmonyValues::GetValueFromParams<2>(env, info);
-  if (auto* holder = UnwrapMeasurer(env, content_value); holder != nullptr) {
-    holder->resource_loader_->SetImageLoader(function);
+template <HarmonyValueRef HarmonyResourceLoaderImpl::*slot>
+static napi_property_descriptor RegisterResourceCallback(const char* name) {
+  auto callback = [](napi_env env, napi_callback_info info) -> napi_value {
+    const auto& [owner, fn] = HarmonyValues::GetValueFromParams<2>(env, info);
+    if (auto* holder = UnwrapMeasurer(env, owner)) {
+      auto& loader = *holder->resource_loader_;
+      loader.*slot = HarmonyValueRef(env, fn);
+    }
+    return nullptr;
+  };
+  return {name,    nullptr, callback,     nullptr,
+          nullptr, nullptr, napi_default, nullptr};
+}
+static napi_value NAPI_Global_setPresetRenderRegion(napi_env env,
+                                                    napi_callback_info info) {
+  const auto& [owner, left, top, right, bottom] =
+      HarmonyValues::GetValueFromParams<5>(env, info);
+  if (auto* holder = UnwrapMeasurer(env, owner)) {
+    holder->measurer_->SetPresetRenderRegion(serval::markdown::RectF::MakeLTRB(
+        HarmonyValues::ConvertValue<float>(env, left),
+        HarmonyValues::ConvertValue<float>(env, top),
+        HarmonyValues::ConvertValue<float>(env, right),
+        HarmonyValues::ConvertValue<float>(env, bottom)));
   }
   return nullptr;
 }
-static napi_value NAPI_Global_registerFontLoader(napi_env env,
-                                                 napi_callback_info info) {
-  const auto& [content_value, function] =
-      HarmonyValues::GetValueFromParams<2>(env, info);
-  if (auto* holder = UnwrapMeasurer(env, content_value); holder != nullptr) {
-    holder->resource_loader_->SetFontLoader(function);
-  }
-  return nullptr;
-}
-static napi_value NAPI_Global_registerInlineViewLoader(
-    napi_env env, napi_callback_info info) {
-  const auto& [content_value, function] =
-      HarmonyValues::GetValueFromParams<2>(env, info);
-  if (auto* holder = UnwrapMeasurer(env, content_value); holder != nullptr) {
-    holder->resource_loader_->SetInlineViewLoader(function);
-  }
-  return nullptr;
-}
-static napi_value NAPI_Global_registerReplacementViewLoader(
-    napi_env env, napi_callback_info info) {
-  const auto& [content_value, function] =
-      HarmonyValues::GetValueFromParams<2>(env, info);
-  if (auto* holder = UnwrapMeasurer(env, content_value); holder != nullptr) {
-    holder->resource_loader_->SetReplacementViewLoader(function);
+static napi_value NAPI_Global_clearPresetRenderRegion(napi_env env,
+                                                      napi_callback_info info) {
+  const auto& [owner] = HarmonyValues::GetValueFromParams<1>(env, info);
+  if (auto* holder = UnwrapMeasurer(env, owner)) {
+    holder->measurer_->ClearPresetRenderRegion();
   }
   return nullptr;
 }
@@ -285,16 +283,26 @@ static napi_value Init(napi_env env, napi_value exports) {
        napi_default, nullptr},
       {"setMarkdownConfig", nullptr, NAPI_Global_setMarkdownConfig, nullptr,
        nullptr, nullptr, napi_default, nullptr},
-      {"registerImageLoader", nullptr, NAPI_Global_registerImageLoader, nullptr,
-       nullptr, nullptr, napi_default, nullptr},
-      {"registerFontLoader", nullptr, NAPI_Global_registerFontLoader, nullptr,
-       nullptr, nullptr, napi_default, nullptr},
-      {"registerInlineViewLoader", nullptr,
-       NAPI_Global_registerInlineViewLoader, nullptr, nullptr, nullptr,
-       napi_default, nullptr},
-      {"registerReplacementViewLoader", nullptr,
-       NAPI_Global_registerReplacementViewLoader, nullptr, nullptr, nullptr,
-       napi_default, nullptr},
+      RegisterResourceCallback<&HarmonyResourceLoaderImpl::image_measurer_>(
+          "registerImageMeasurer"),
+      RegisterResourceCallback<
+          &HarmonyResourceLoaderImpl::inline_view_measurer_>(
+          "registerInlineViewMeasurer"),
+      RegisterResourceCallback<&HarmonyResourceLoaderImpl::formula_measurer_>(
+          "registerFormulaMeasurer"),
+      {"setPresetRenderRegion", nullptr, NAPI_Global_setPresetRenderRegion,
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"clearPresetRenderRegion", nullptr, NAPI_Global_clearPresetRenderRegion,
+       nullptr, nullptr, nullptr, napi_default, nullptr},
+      RegisterResourceCallback<&HarmonyResourceLoaderImpl::image_loader_>(
+          "registerImageLoader"),
+      RegisterResourceCallback<&HarmonyResourceLoaderImpl::font_loader_>(
+          "registerFontLoader"),
+      RegisterResourceCallback<&HarmonyResourceLoaderImpl::inline_view_loader_>(
+          "registerInlineViewLoader"),
+      RegisterResourceCallback<
+          &HarmonyResourceLoaderImpl::replacement_view_loader_>(
+          "registerReplacementViewLoader"),
       {"bindEvent", nullptr, NAPI_Global_bindEvent, nullptr, nullptr, nullptr,
        napi_default, nullptr},
       {"bindExposure", nullptr, NAPI_Global_bindExposure, nullptr, nullptr,

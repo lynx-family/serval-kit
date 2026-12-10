@@ -4,6 +4,7 @@
 
 #include "markdown/view/markdown_view.h"
 
+#include <set>
 #include <utility>
 
 #include "markdown/draw/markdown_typewriter_drawer.h"
@@ -16,6 +17,22 @@
 #include "markdown/view/markdown_view_animator.h"
 namespace serval::markdown {
 namespace {
+std::set<MarkdownPlatformView*> GetPlatformViews(MarkdownDocument& document) {
+  std::set<MarkdownPlatformView*> views;
+  auto add = [&](MarkdownDrawable* drawable) {
+    if (auto* view = drawable ? drawable->AsPlatformView() : nullptr) {
+      views.insert(view);
+    }
+  };
+  for (const auto& image : document.GetImages())
+    add(image.image_);
+  for (const auto& view : document.GetInlineViews())
+    add(view.view_);
+  add(document.GetTruncationDelegate().get());
+  add(document.GetPage()->GetCustomTypewriterCursor().get());
+  return views;
+}
+
 std::unique_ptr<Value> ConvertEffectToAttachment(ValueMap& effect) {
   const auto color = effect.find("color");
   const auto start_iter = effect.find("rangeStart");
@@ -77,8 +94,8 @@ void MarkdownView::DetachView() {
   renderer_.SetMainView(nullptr);
   view_ = nullptr;
   handle_ = nullptr;
-  renderer_data_.exposure_links_.clear();
-  renderer_data_.exposure_images_.clear();
+  exposure_links_.clear();
+  exposure_images_.clear();
   exposure_skip_counter_ = 0;
 }
 
@@ -223,14 +240,22 @@ void MarkdownView::SetSelectionHighlightColor(uint32_t color) {
   gesture_.SetSelectionHighlightColor(color);
 }
 MeasureResult MarkdownView::OnMeasure(MeasureSpec spec) {
+  // Host callbacks during measure may start a new viewport for the next layout.
+  auto viewport_buffer = measurer_.GetDrawableViewportBuffer();
   measurer_.Measure(spec);
   if (measurer_.DidLayoutInLastMeasure()) {
-    auto before_views = GetInlineViews();
-    layout_data_.document_ = measurer_.GetDocument();
+    const auto previous_document =
+        std::exchange(layout_data_.document_, measurer_.GetDocument());
+    layout_data_.viewport_buffer_ = std::move(viewport_buffer);
     UpdateTextAttachments();
     draw_end_sent_ = false;
-    auto after_views = GetInlineViews();
-    RemoveUnusedViews(before_views, after_views);
+    if (handle_ && previous_document) {
+      const auto current_views = GetPlatformViews(*layout_data_.document_);
+      for (auto* view : GetPlatformViews(*previous_document)) {
+        if (!current_views.count(view))
+          handle_->RemoveSubView(view);
+      }
+    }
     animator_.SetMaxAnimationStep(GetCharCount());
     animator_.SetLineExpandLineEndSteps(GetLineExpandAnimationSteps());
   }
@@ -261,7 +286,7 @@ MeasureResult MarkdownView::OnMeasure(MeasureSpec spec) {
 void MarkdownView::Align(float x, float y) {
   measurer_.Align();
   if (layout_data_.document_ == nullptr ||
-      layout_data_.custom_cursor_position_ == PointF{0, 0}) {
+      custom_cursor_position_ == PointF{0, 0}) {
     return;
   }
   const auto page = layout_data_.document_->GetPage();
@@ -270,8 +295,7 @@ void MarkdownView::Align(float x, float y) {
   }
   const auto cursor = page->GetCustomTypewriterCursor();
   if (cursor != nullptr) {
-    cursor->Align(layout_data_.custom_cursor_position_.x_,
-                  layout_data_.custom_cursor_position_.y_);
+    cursor->Align(custom_cursor_position_.x_, custom_cursor_position_.y_);
   }
 }
 void MarkdownView::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
@@ -310,36 +334,35 @@ void MarkdownView::UpdateTextAttachments() {
     page->AddTextAttachments(std::move(effect));
   }
 }
-void MarkdownView::OnLayoutFrame(int64_t timestamp) {
-  animator_.UpdateCurrentTime(timestamp);
-  UpdateAnimationStep();
-  UpdateTransitionHeight();
-  UpdateDrawEventsByAnimation();
+void MarkdownView::OnLayoutFrame(int64_t timestamp, bool animation_paused) {
+  bool measure_animation = false;
+  if (!animation_paused) {
+    animator_.UpdateCurrentTime(timestamp);
+    const bool advanced = animator_.UpdateAnimationStep() > 0;
+    const bool dynamic_height = animator_.GetTypewriterDynamicHeight();
+    if (advanced && !dynamic_height)
+      PublishRendererBundle();
+    measure_animation =
+        (advanced && dynamic_height) || animator_.IsHeightTransitionRunning();
+    UpdateDrawEventsByAnimation();
+  }
+  const bool layout_pending =
+      measurer_.DrawableLazyLoadEnabled() && measurer_.IsNeedsMeasure();
+  if (measurer_.RefreshDrawableViewport() ||
+      (measure_animation && !layout_pending)) {
+    measure_host_->RequestMeasure();
+  }
 }
 void MarkdownView::OnRendererFrame(int64_t /*timestamp*/) {
   ConsumeRendererBundleIfNeeded();
+  if (handle_ && renderer_data_.viewport_buffer_) {
+    renderer_data_.viewport_buffer_->Publish(handle_->GetViewRectInScreen());
+  }
   UpdateExposure();
   renderer_.OnNextFrame();
 }
 int32_t MarkdownView::GetCharIndexByPosition(PointF position) const {
   return gesture_.GetCharIndexByPosition(position);
-}
-
-void MarkdownView::UpdateAnimationStep() {
-  const auto result = animator_.UpdateAnimationStep();
-  if (result > 0) {
-    if (animator_.GetTypewriterDynamicHeight()) {
-      measure_host_->RequestMeasure();
-    } else {
-      PublishRendererBundle();
-    }
-  }
-}
-
-void MarkdownView::UpdateTransitionHeight() const {
-  if (animator_.IsHeightTransitionRunning()) {
-    measure_host_->RequestMeasure();
-  }
 }
 
 void MarkdownView::UpdateDrawEventsByAnimation() {
@@ -351,49 +374,41 @@ void MarkdownView::UpdateDrawEventsByAnimation() {
 }
 
 void MarkdownView::PublishRendererBundle() {
-  auto bundle = std::make_unique<RendererBundle>();
-  bundle->document_ = layout_data_.document_;
-  bundle->animation_type_ = animator_.GetAnimationType();
-  bundle->animation_step_ = animator_.GetAnimationStep();
-  bundle->content_complete_ = layout_data_.content_complete_;
-  bundle->expose_links_ = layout_data_.expose_links_;
-  bundle->expose_images_ = layout_data_.expose_images_;
+  RendererBundle bundle{layout_data_, animator_.GetAnimationType(),
+                        animator_.GetAnimationStep()};
   std::lock_guard<std::mutex> guard(renderer_bundle_mutex_);
   renderer_bundle_ = std::move(bundle);
 }
 
 void MarkdownView::ConsumeRendererBundleIfNeeded() {
-  if (render_update_paused_) {
+  if (render_update_paused_)
     return;
-  }
-  std::unique_ptr<RendererBundle> bundle;
+
+  std::optional<RendererBundle> bundle;
   {
     std::lock_guard<std::mutex> guard(renderer_bundle_mutex_);
-    if (renderer_bundle_ == nullptr) {
-      return;
-    }
-    bundle = std::move(renderer_bundle_);
+    bundle = std::exchange(renderer_bundle_, std::nullopt);
   }
-  if (renderer_data_.expose_links_ != bundle->expose_links_ ||
-      renderer_data_.expose_images_ != bundle->expose_images_) {
-    renderer_data_.expose_links_ = bundle->expose_links_;
-    renderer_data_.expose_images_ = bundle->expose_images_;
+  if (!bundle)
+    return;
+
+  const auto& content = bundle->content;
+  const bool document_changed = renderer_data_.document_ != content.document_;
+  if (renderer_data_.expose_links_ != content.expose_links_ ||
+      renderer_data_.expose_images_ != content.expose_images_) {
     exposure_skip_counter_ = 0;
   }
-  if (renderer_data_.document_.get() != bundle->document_.get()) {
-    renderer_.SetDocument(bundle->document_);
-    renderer_data_.document_ = bundle->document_;
-    gesture_.SetDocument(bundle->document_);
-    // New document: run exposure check on the next renderer frame instead of
-    // waiting for the skip interval.
+  if (document_changed)
+    renderer_.SetDocument(content.document_);
+  renderer_data_ = content;
+  if (document_changed) {
+    gesture_.SetDocument(content.document_);
     exposure_skip_counter_ = 0;
     UpdateExposure();
   }
-  renderer_.SetMarkdownAnimationType(bundle->animation_type_);
-  renderer_.SetMarkdownAnimationStep(bundle->animation_step_);
-  renderer_data_.animation_type_ = bundle->animation_type_;
-  renderer_data_.animation_step_ = bundle->animation_step_;
-  renderer_.SetContentComplete(bundle->content_complete_);
+  renderer_.SetMarkdownAnimationType(bundle->animation_type);
+  renderer_.SetMarkdownAnimationStep(bundle->animation_step);
+  renderer_.SetContentComplete(content.content_complete_);
 }
 
 void MarkdownView::SendDrawStart() {
@@ -440,17 +455,16 @@ void MarkdownView::UpdateExposure() {
     key.url_ = image->url_;
     key.char_index_ = image->char_index_;
     current_images.emplace(key);
-    if (renderer_data_.exposure_images_.find(key) ==
-        renderer_data_.exposure_images_.end()) {
+    if (exposure_images_.find(key) == exposure_images_.end()) {
       exposure_listener_->OnImageAppear(key.url_.c_str());
     }
   }
-  for (const auto& image_key : renderer_data_.exposure_images_) {
+  for (const auto& image_key : exposure_images_) {
     if (current_images.find(image_key) == current_images.end()) {
       exposure_listener_->OnImageDisappear(image_key.url_.c_str());
     }
   }
-  renderer_data_.exposure_images_ = std::move(current_images);
+  exposure_images_ = std::move(current_images);
 
   auto links =
       renderer_data_.expose_links_ && !rect_in_screen.IsEmpty()
@@ -461,52 +475,19 @@ void MarkdownView::UpdateExposure() {
     const auto [it, inserted] = current_links.emplace(ExposureKey{
         link->url_, static_cast<int32_t>(link->char_start_),
         std::shared_ptr<const MarkdownLink>(renderer_data_.document_, link)});
-    if (inserted && renderer_data_.exposure_links_.find(*it) ==
-                        renderer_data_.exposure_links_.end()) {
+    if (inserted && exposure_links_.find(*it) == exposure_links_.end()) {
       exposure_listener_->OnLinkAppear(link->url_.c_str(),
                                        link->GetContent().c_str());
     }
   }
-  for (const auto& key : renderer_data_.exposure_links_) {
+  for (const auto& key : exposure_links_) {
     if (current_links.find(key) == current_links.end()) {
       exposure_listener_->OnLinkDisappear(key.url_.c_str(),
                                           key.link_->GetContent().c_str());
     }
   }
-  renderer_data_.exposure_links_ = std::move(current_links);
+  exposure_links_ = std::move(current_links);
 }
-std::set<MarkdownPlatformView*> MarkdownView::GetInlineViews() const {
-  if (layout_data_.document_ == nullptr) {
-    return {};
-  }
-  std::set<MarkdownPlatformView*> views;
-  for (auto& image : layout_data_.document_->GetImages()) {
-    if (image.image_ != nullptr) {
-      views.emplace(static_cast<MarkdownPlatformView*>(image.image_));
-    }
-  }
-  for (auto& inline_view : layout_data_.document_->GetInlineViews()) {
-    if (inline_view.view_ != nullptr) {
-      views.emplace(static_cast<MarkdownPlatformView*>(inline_view.view_));
-    }
-  }
-  return views;
-}
-
-void MarkdownView::RemoveUnusedViews(
-    const std::set<MarkdownPlatformView*>& before,
-    const std::set<MarkdownPlatformView*>& after) const {
-  if (handle_ == nullptr) {
-    return;
-  }
-  std::vector<MarkdownPlatformView*> diff;
-  std::set_difference(before.begin(), before.end(), after.begin(), after.end(),
-                      std::inserter(diff, diff.begin()));
-  for (const auto& view : diff) {
-    handle_->RemoveSubView(view);
-  }
-}
-
 int32_t MarkdownView::GetCharCount() const {
   if (layout_data_.document_ == nullptr) {
     return 0;
@@ -534,7 +515,7 @@ float MarkdownView::CalculateHeightByAnimationStep(
   auto page = layout_data_.document_->GetPage();
   if (page == nullptr) {
     if (update_cursor_position) {
-      layout_data_.custom_cursor_position_ = {0, 0};
+      custom_cursor_position_ = {0, 0};
     }
     return measurer_.GetMeasuredSize().height_;
   }
@@ -552,7 +533,7 @@ float MarkdownView::CalculateHeightByAnimationStep(
     typewriter_height = measurer_.GetMeasuredSize().height_;
   }
   if (update_cursor_position) {
-    layout_data_.custom_cursor_position_ = drawer.GetCursorPosition();
+    custom_cursor_position_ = drawer.GetCursorPosition();
   }
   return typewriter_height;
 }
@@ -580,8 +561,8 @@ bool MarkdownView::IsAnimationComplete() const {
 }
 
 void MarkdownView::SetTextSelection(const Range char_range) {
-  auto draw_count = renderer_data_.animation_step_;
-  if (renderer_data_.animation_type_ == MarkdownAnimationType::kNone) {
+  auto draw_count = renderer_.GetMarkdownAnimationStep();
+  if (renderer_.GetMarkdownAnimationType() == MarkdownAnimationType::kNone) {
     const auto page = renderer_data_.document_ == nullptr
                           ? nullptr
                           : renderer_data_.document_->GetPage();
@@ -782,6 +763,14 @@ void MarkdownView::SetPaddings(float left, float top, float right,
 
 void MarkdownView::SetNumberProp(MarkdownProps prop, double value) {
   switch (prop) {
+    case MarkdownProps::kEnableDrawableLazyLoad:
+      measurer_.EnableDrawableLazyLoad(value != 0);
+      NeedsMeasure();
+      break;
+    case MarkdownProps::kDrawablePreloadMargin:
+      measurer_.SetDrawablePreloadMargin(value);
+      NeedsMeasure();
+      break;
     case MarkdownProps::kAnimationType:
       SetAnimationType(
           static_cast<MarkdownAnimationType>(static_cast<int32_t>(value)));
@@ -882,5 +871,12 @@ void MarkdownView::OnFontLoaded(std::string_view family, int weight,
 }
 void MarkdownView::OnImageLoaded(std::string_view url) {
   measurer_.NeedsMeasure();
+}
+void MarkdownView::SetPresetVisibleRect(RectF rect) {
+  if (measurer_.SetPresetVisibleRect(rect))
+    measure_host_->RequestMeasure();
+}
+void MarkdownView::ClearPresetVisibleRect() {
+  measurer_.ClearPresetVisibleRect();
 }
 }  // namespace serval::markdown

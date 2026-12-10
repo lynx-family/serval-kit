@@ -84,8 +84,13 @@ void AndroidMarkdownView::OnSetBounds(RectF bounds) {
 
 MarkdownVerticalAlign AndroidMarkdownView::GetVerticalAlign() const {
   auto* env = MarkdownClassCache::GetEnv();
+  return ConvertVerticalAlign(
+      env->CallIntMethod(ref_.Get(), methods_.get_vertical_align_));
+}
+
+MarkdownVerticalAlign AndroidMarkdownView::ConvertVerticalAlign(jint align) {
   // com.lynx.markdown.Constants keeps its existing platform enum values.
-  switch (env->CallIntMethod(ref_.Get(), methods_.get_vertical_align_)) {
+  switch (align) {
     case 0:  // VERTICAL_ALIGN_TOP
       return MarkdownVerticalAlign::kTop;
     case 1:  // VERTICAL_ALIGN_CENTER / VERTICAL_ALIGN_MIDDLE

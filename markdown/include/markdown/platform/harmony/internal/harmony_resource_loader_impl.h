@@ -25,17 +25,26 @@ class HarmonyResourceLoaderImpl final : public IHarmonyResourceLoader {
   HarmonyReplacementView LoadReplacementView(void* ud, int id, float max_width,
                                              float max_height) override;
 
-  void SetFontLoader(napi_value loader);
-  void SetImageLoader(napi_value loader);
-  void SetInlineViewLoader(napi_value loader);
-  void SetReplacementViewLoader(napi_value loader);
+  ImagePlaceholderSpec MeasureImage(const char* src, float desire_width,
+                                    float desire_height, float max_width,
+                                    float max_height) override;
+  InlineViewPlaceholderSpec MeasureInlineView(const char* id, float max_width,
+                                              float max_height) override;
+  DrawablePlaceholderSpec MeasureFormula(const char* formula, float font_size,
+                                         float max_width,
+                                         bool display_mode) override;
+
+  // Registered by the ArkTS bindings.
+  HarmonyValueRef image_measurer_;
+  HarmonyValueRef inline_view_measurer_;
+  HarmonyValueRef formula_measurer_;
+  HarmonyValueRef font_loader_;
+  HarmonyValueRef inline_view_loader_;
+  HarmonyValueRef image_loader_;
+  HarmonyValueRef replacement_view_loader_;
 
  private:
-  napi_env env_{nullptr};
-  HarmonyValueRef font_loader_{};
-  HarmonyValueRef inline_view_loader_{};
-  HarmonyValueRef image_loader_{};
-  HarmonyValueRef replacement_view_loader_{};
+  napi_env env_;
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_PLATFORM_HARMONY_INTERNAL_HARMONY_RESOURCE_LOADER_IMPL_H_

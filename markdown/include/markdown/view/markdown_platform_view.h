@@ -15,6 +15,7 @@ namespace serval::markdown {
 
 class MarkdownPlatformView;
 enum class SelectionHandleType : uint8_t;
+inline constexpr float kViewVisibilityTolerant = 5.f;
 class MarkdownViewContainerHandle {
  public:
   virtual ~MarkdownViewContainerHandle() = default;
@@ -53,6 +54,7 @@ class MarkdownPlatformView : public MarkdownDrawable {
  public:
   ~MarkdownPlatformView() override = default;
 
+  MarkdownPlatformView* AsPlatformView() override { return this; }
   virtual void RequestDraw() = 0;
 
   void Align(float left, float top) override = 0;

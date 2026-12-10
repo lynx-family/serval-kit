@@ -461,9 +461,7 @@ void MarkdownDocument::UpdateInlineViewBoundsInRegion(uint32_t region_index) {
     }
     auto pos =
         GetElementOrigin(inline_view.char_index_, inline_view.is_block_view_);
-    inline_view.view_->SetBounds(RectF::MakeLTWH(
-        pos.x_, pos.y_, inline_view.view_->GetAdvance(),
-        inline_view.view_->GetDescent() - inline_view.view_->GetAscent()));
+    inline_view.view_->SetBoundsAt(pos);
   }
 }
 

@@ -127,6 +127,8 @@ void NativeMarkdownMeasurer::SetConfig(const ValueMap& config) const {
        MarkdownProps::kTypewriterHeightTransitionDuration},
       {"typewriterHeightTransitionPrefetch",
        MarkdownProps::kTypewriterHeightTransitionPrefetch},
+      {"enableDrawableLazyLoad", MarkdownProps::kEnableDrawableLazyLoad},
+      {"drawablePreloadMargin", MarkdownProps::kDrawablePreloadMargin},
       {"enableSyntaxCompletion", MarkdownProps::kEnableSyntaxCompletion},
       {"allowBreakAroundPunctuation",
        MarkdownProps::kAllowBreakAroundPunctuation},
@@ -217,11 +219,36 @@ void NativeMarkdownMeasurer::SetExposureListener(
     MarkdownExposureListener* listener) const {
   view_->SetExposureListener(listener);
 }
+ImagePlaceholderSpec NativeMarkdownMeasurer::MeasureImage(const char* src,
+                                                          float desire_width,
+                                                          float desire_height,
+                                                          float max_width,
+                                                          float max_height) {
+  return loader_ ? loader_->MeasureImage(src, desire_width, desire_height,
+                                         max_width, max_height)
+                 : ImagePlaceholderSpec{};
+}
+InlineViewPlaceholderSpec NativeMarkdownMeasurer::MeasureInlineView(
+    const char* id, float max_width, float max_height) {
+  return loader_ ? loader_->MeasureInlineView(id, max_width, max_height)
+                 : InlineViewPlaceholderSpec{};
+}
+DrawablePlaceholderSpec NativeMarkdownMeasurer::MeasureFormula(
+    const char* formula, float font_size, float max_width, bool display_mode) {
+  return loader_ ? loader_->MeasureFormula(formula, font_size, max_width,
+                                           display_mode)
+                 : DrawablePlaceholderSpec{};
+}
+DrawablePlaceholderSpec NativeMarkdownMeasurer::MeasureReplacementView(
+    void* ud, int32_t id, float max_width, float max_height) {
+  return loader_
+             ? loader_->MeasureReplacementView(ud, id, max_width, max_height)
+             : DrawablePlaceholderSpec{};
+}
 void NativeMarkdownMeasurer::OnLayoutFrame(int64_t frame_time_nanos) {
   animation_clock_.OnFrame(frame_time_nanos);
-  if (!animation_clock_.IsPaused()) {
-    view_->OnLayoutFrame(animation_clock_.GetAnimationTimeMs());
-  }
+  view_->OnLayoutFrame(animation_clock_.GetAnimationTimeMs(),
+                       animation_clock_.IsPaused());
 }
 void NativeMarkdownMeasurer::PauseAnimation() {
   animation_clock_.Pause();

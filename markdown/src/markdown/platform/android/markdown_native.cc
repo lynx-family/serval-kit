@@ -494,12 +494,10 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeSetStyle(JNIEnv* env,
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_lynx_markdown_MarkdownMeasurer_nativeOnLayoutFrame(JNIEnv* env,
-                                                            jobject thiz,
-                                                            jlong instance,
-                                                            jlong time) {
+Java_com_lynx_markdown_MarkdownMeasurer_nativeOnLayoutFrame(
+    JNIEnv* env, jobject thiz, jlong instance, jlong time, jboolean paused) {
   if (instance != 0) {
-    ConvertMeasurer(instance)->OnLayoutFrame(time);
+    ConvertMeasurer(instance)->OnLayoutFrame(time, paused);
   }
 }
 
@@ -561,6 +559,19 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeOnFontLoaded(
                               static_cast<int32_t>(weight),
                               static_cast<int32_t>(style));
   env->ReleaseStringUTFChars(family, chars);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lynx_markdown_MarkdownMeasurer_nativeSetPresetRenderRegion(
+    JNIEnv*, jobject, jlong instance, jfloat left, jfloat top, jfloat right,
+    jfloat bottom) {
+  GetMeasurerMarkdownView(instance)->SetPresetVisibleRect(
+      serval::markdown::RectF::MakeLTRB(left, top, right, bottom));
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_lynx_markdown_MarkdownMeasurer_nativeClearPresetRenderRegion(
+    JNIEnv*, jobject, jlong instance) {
+  GetMeasurerMarkdownView(instance)->ClearPresetVisibleRect();
 }
 
 extern "C" JNIEXPORT void JNICALL

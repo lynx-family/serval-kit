@@ -154,6 +154,9 @@ class MarkdownTextDelegate : public MarkdownDrawable {
                        std::unique_ptr<tttext::Paragraph> text, float width,
                        float height);
   MarkdownTextDelegate(MarkdownContext* context,
+                       std::shared_ptr<MarkdownParagraphElement> alt_paragraph,
+                       float width, float height);
+  MarkdownTextDelegate(MarkdownContext* context,
                        std::unique_ptr<tttext::Paragraph> text,
                        MarkdownBlockStylePart block, float width, float height);
 
@@ -170,6 +173,7 @@ class MarkdownTextDelegate : public MarkdownDrawable {
   float descent_{0};
   float advance_{0};
   std::unique_ptr<tttext::Paragraph> text_;
+  std::shared_ptr<MarkdownParagraphElement> alt_paragraph_;
   std::unique_ptr<tttext::LayoutRegion> page_;
   float width_;
   float height_;

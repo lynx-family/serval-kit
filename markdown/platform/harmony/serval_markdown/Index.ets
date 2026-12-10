@@ -4,6 +4,7 @@ export {
   ServalMarkdownStyleSheet,
   ServalMarkdownConfig,
   MarkdownMeasurer,
+  DrawablePlaceholder,
   MarkdownMeasureMode,
   MarkdownMeasureSpec,
   MarkdownMeasureResult,

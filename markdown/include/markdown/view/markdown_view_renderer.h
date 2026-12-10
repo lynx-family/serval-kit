@@ -31,6 +31,10 @@ class MarkdownViewRenderer {
   void SetViewContainerHandle(MarkdownViewContainerHandle* handle);
   void SetMarkdownAnimationType(MarkdownAnimationType type);
   void SetMarkdownAnimationStep(int32_t step);
+  MarkdownAnimationType GetMarkdownAnimationType() const {
+    return animation_type_;
+  }
+  int32_t GetMarkdownAnimationStep() const { return animation_step_; }
   void SetContentComplete(bool complete);
   void SetEnableRegionView(bool enable);
   void OnNextFrame();

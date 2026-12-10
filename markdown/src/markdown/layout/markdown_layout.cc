@@ -6,11 +6,12 @@
 
 #include <algorithm>
 #include <memory>
+#include <vector>
 
 #include "markdown/element/markdown_context.h"
+#include "markdown/element/markdown_pending_drawable.h"
 #include "markdown/element/markdown_run_delegates.h"
 #include "markdown/element/markdown_table.h"
-#include "markdown/layout/markdown_selection.h"
 #include "markdown/parser/embed/markdown_parser_embed.h"
 #include "markdown/utils/markdown_platform.h"
 namespace serval::markdown {
@@ -144,9 +145,16 @@ void MarkdownLayout::Layout(
   if (paragraph.GetBlockStyle().max_width_ > 0) {
     region_width = std::min(region_width, paragraph.GetBlockStyle().max_width_);
   }
-  auto page_region =
-      LayoutElement(paragraph, max_lines, region_width, region_max_height,
-                    region_left, region_top, last);
+  const float border_top =
+      region_top - paragraph.GetBlockStyle().padding_top_ - border_top_width;
+  const float top = border == MarkdownBorder::kNone ? region_top : border_top;
+  const float bottom_inset =
+      paragraph.GetBlockStyle().padding_bottom_ + border_bottom_width;
+  const RectF available(region_left, region_top, region_width,
+                        region_max_height);
+  auto page_region = LayoutRegionWithDrawables(
+      paragraph, available, top,
+      border == MarkdownBorder::kNone ? 0 : bottom_inset, max_lines, last);
   if (page_region == nullptr) {
     if (page_->full_filled_ && !page_->regions_.empty()) {
       auto& region = page_->regions_.back();
@@ -178,11 +186,7 @@ void MarkdownLayout::Layout(
                               border_right_width;
         border_right = std::max(content_right, view_right);
       }
-      float border_top = region_top - paragraph.GetBlockStyle().padding_top_ -
-                         border_top_width;
-      float border_bottom = region_bottom +
-                            paragraph.GetBlockStyle().padding_bottom_ +
-                            border_bottom_width;
+      float border_bottom = region_bottom + bottom_inset;
       page_region->border_ = std::make_unique<MarkdownPageRegionBorder>();
       page_region->border_->rect_ =
           RectF::MakeLTRB(border_left, border_top, border_right, border_bottom);
@@ -194,8 +198,7 @@ void MarkdownLayout::Layout(
     current_layout_bottom_ = region_bottom;
     if (!page_->full_filled_ ||
         paragraph.GetTextOverflow() != MarkdownTextOverflow::kClip) {
-      current_layout_bottom_ +=
-          paragraph.GetBlockStyle().padding_bottom_ + border_bottom_width;
+      current_layout_bottom_ += bottom_inset;
     }
     current_margin_bottom_ = paragraph.GetBlockStyle().margin_bottom_;
     page_->layout_height_ = std::min(
@@ -219,9 +222,55 @@ void MarkdownLayout::Layout(
   }
 }
 
+std::unique_ptr<MarkdownPageRegion> MarkdownLayout::LayoutRegionWithDrawables(
+    MarkdownElement& element, RectF available, float top, float bottom_inset,
+    int max_lines, bool last) {
+  if (!drawable_window_ || drawable_window_->Intersects(top, top))
+    return LayoutElement(element, available, max_lines, last);
+
+  const auto first_image = document_->images_.size();
+  const auto first_view = document_->inline_views_.size();
+  const auto lines_before = page_->line_count_;
+  std::vector<MarkdownRunPlaceholder*> deferred_runs;
+  document_->deferred_runs_ = &deferred_runs;
+  auto region = LayoutElement(element, available, max_lines, last);
+  document_->deferred_runs_ = nullptr;
+  if (deferred_runs.empty())
+    return region;
+
+  if (!region || !drawable_window_->Intersects(
+                     top, region->rect_.GetBottom() + bottom_inset)) {
+    for (auto* run : deferred_runs)
+      run->KeepPlaceholder();
+    if (region)
+      page_->deferred_drawable_regions_.push_back(page_->GetRegionCount());
+    return region;
+  }
+
+  // The region extends into the viewport. Remeasure with actual resource sizes.
+  page_->line_count_ = lines_before;
+  page_->full_filled_ = false;
+  region = LayoutElement(element, available, max_lines, last);
+  // Eager and deferred runs were registered in separate passes.
+  auto restore_order = [](auto& items, size_t start) {
+    auto first = items.begin() + start;
+    auto by_position = [](const auto& a, const auto& b) {
+      return a.char_index_ < b.char_index_;
+    };
+    if (!std::is_sorted(first, items.end(), by_position))
+      std::stable_sort(first, items.end(), by_position);
+  };
+  restore_order(document_->images_, first_image);
+  restore_order(document_->inline_views_, first_view);
+  return region;
+}
+
 std::unique_ptr<MarkdownPageRegion> MarkdownLayout::LayoutElement(
-    MarkdownElement& paragraph, int max_lines, float region_width,
-    float region_max_height, float region_left, float region_top, bool last) {
+    MarkdownElement& paragraph, RectF available, int max_lines, bool last) {
+  float region_width = available.GetWidth();
+  const float region_max_height = available.GetHeight();
+  const float region_left = available.GetLeft();
+  const float region_top = available.GetTop();
   if (region_max_height <= 0 || max_lines == 0) {
     page_->full_filled_ = true;
     return nullptr;

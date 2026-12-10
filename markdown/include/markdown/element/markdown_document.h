@@ -44,6 +44,8 @@ struct MarkdownLink {
   uint32_t char_start_in_paragraph_;
   L_EXPORT std::string GetContent() const;
 };
+class MarkdownRunPlaceholder;
+
 struct MarkdownImage {
   std::string url_;
   int32_t char_index_;
@@ -151,6 +153,20 @@ class L_EXPORT MarkdownDocument {
   bool TouchPointCanScroll(PointF point, float safe_offset);
   bool GetScrollXRegionOffset(uint32_t region_index, float* scroll_offset);
   bool SetScrollXRegionOffset(uint32_t region_index, float scroll_offset);
+  template <typename Callback>
+  void ForEachPositionedDrawable(Callback visit) {
+    for (const auto& view : inline_views_) {
+      if (view.view_)
+        visit(view.view_,
+              GetElementOrigin(view.char_index_, view.is_block_view_));
+    }
+    for (const auto& image : images_) {
+      if (image.image_)
+        visit(image.image_, GetElementOrigin(image.char_index_));
+    }
+    if (truncation_delegate_)
+      visit(truncation_delegate_.get(), GetTruncationOrigin());
+  }
   void UpdateInlineViewBoundsInRegion(uint32_t region_index);
   void AddInlineBorder(std::unique_ptr<MarkdownTextAttachment> inline_border) {
     border_attachments_.emplace_back(std::move(inline_border));
@@ -224,6 +240,9 @@ class L_EXPORT MarkdownDocument {
   MarkdownResourceLoader* loader_{nullptr};
   MarkdownEventListener* event_{nullptr};
 
+  // Collect placeholders while measuring a region whose visibility is unknown.
+  std::vector<MarkdownRunPlaceholder*>* deferred_runs_{nullptr};
+
   bool truncation_pending_{false};
   std::shared_ptr<MarkdownDrawable> truncation_placeholder_;
   std::u16string truncation_text_;
@@ -243,6 +262,7 @@ class L_EXPORT MarkdownDocument {
 
   std::vector<ScrollState> inherited_scroll_state_;
 
+  friend class MarkdownRunPlaceholder;
   friend class MarkdownLayout;
   friend class MarkdownConverter;
   friend class MarkdownParserEmbed;

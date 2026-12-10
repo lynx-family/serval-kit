@@ -8,7 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <set>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -77,7 +77,7 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
   void SetAnimationStep(int32_t animation_step);
   int32_t GetAnimationStep() const { return animator_.GetAnimationStep(); }
   int32_t GetRenderedAnimationStep() const {
-    return renderer_data_.animation_step_;
+    return renderer_.GetMarkdownAnimationStep();
   }
   void PauseRenderUpdate();
   void ResumeRenderUpdate();
@@ -137,7 +137,7 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
   float GetMeasureWidth() const { return measurer_.GetMeasuredSize().width_; }
   float GetMeasureHeight() const { return measurer_.GetMeasuredSize().height_; }
 
-  void OnLayoutFrame(int64_t timestamp);
+  void OnLayoutFrame(int64_t timestamp, bool animation_paused = false);
   void OnRendererFrame(int64_t timestamp);
 
   void MarkDirty();
@@ -159,6 +159,8 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
   bool DoPan(PointF position, PointF motion, GestureEventType event);
 
   void OnFontLoaded(std::string_view family, int weight, int style);
+  void SetPresetVisibleRect(RectF rect);
+  void ClearPresetVisibleRect();
   void OnImageLoaded(std::string_view url);
 
  protected:
@@ -169,17 +171,11 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
   float CalculateHeightByAnimationStep();
   float CalculateHeightByAnimationStep(int32_t animation_step,
                                        bool update_cursor_position);
-  void UpdateAnimationStep();
-  void UpdateTransitionHeight() const;
   void UpdateDrawEventsByAnimation();
   void UpdateExposure();
   void UpdateTextAttachments();
   void PublishRendererBundle();
   void ConsumeRendererBundleIfNeeded();
-
-  std::set<MarkdownPlatformView*> GetInlineViews() const;
-  void RemoveUnusedViews(const std::set<MarkdownPlatformView*>& before,
-                         const std::set<MarkdownPlatformView*>& after) const;
   std::vector<int32_t> GetLineExpandAnimationSteps() const;
   bool IsStepAnimatedHeightEnabled() const;
   bool IsAnimationComplete() const;
@@ -195,21 +191,19 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
   std::unique_ptr<Value> attachments_;
   std::unique_ptr<Value> effect_;
 
-  struct LayoutData {
-    std::shared_ptr<MarkdownDocument> document_{nullptr};
-    PointF custom_cursor_position_{0, 0};
+  // Published together so renderer reports always target the measured content.
+  struct RenderContent {
+    std::shared_ptr<MarkdownDocument> document_;
+    std::shared_ptr<DrawableViewportBuffer> viewport_buffer_;
     bool content_complete_{true};
     bool expose_links_{false};
     bool expose_images_{false};
   };
 
   struct RendererBundle {
-    std::shared_ptr<MarkdownDocument> document_{nullptr};
-    MarkdownAnimationType animation_type_{MarkdownAnimationType::kNone};
-    int32_t animation_step_{0};
-    bool content_complete_{true};
-    bool expose_links_{false};
-    bool expose_images_{false};
+    RenderContent content;
+    MarkdownAnimationType animation_type;
+    int32_t animation_step;
   };
 
   struct ExposureKey {
@@ -230,20 +224,13 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
     };
   };
 
-  struct RendererData {
-    bool expose_links_{false};
-    bool expose_images_{false};
-    std::shared_ptr<MarkdownDocument> document_{nullptr};
-    MarkdownAnimationType animation_type_{MarkdownAnimationType::kNone};
-    int32_t animation_step_{0};
-    std::unordered_set<ExposureKey, ExposureKey::Hash> exposure_links_;
-    std::unordered_set<ExposureKey, ExposureKey::Hash> exposure_images_;
-  };
-
-  LayoutData layout_data_{};
-  RendererData renderer_data_{};
-  std::mutex renderer_bundle_mutex_{};
-  std::unique_ptr<RendererBundle> renderer_bundle_{nullptr};
+  RenderContent layout_data_;
+  PointF custom_cursor_position_{0, 0};
+  RenderContent renderer_data_;
+  std::unordered_set<ExposureKey, ExposureKey::Hash> exposure_links_;
+  std::unordered_set<ExposureKey, ExposureKey::Hash> exposure_images_;
+  std::mutex renderer_bundle_mutex_;
+  std::optional<RendererBundle> renderer_bundle_;
 
   std::shared_ptr<MarkdownContext> context_{nullptr};
   MarkdownViewMeasurer measurer_;

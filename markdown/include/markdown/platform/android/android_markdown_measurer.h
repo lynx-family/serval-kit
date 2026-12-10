@@ -33,7 +33,9 @@ class AndroidMarkdownMeasurer : public MarkdownResourceLoader,
   MarkdownView* GetMarkdownView() const { return view_.get(); }
   MeasureResult Measure(MeasureSpec spec) { return view_->Measure(spec); }
   void Align(float left, float top) { view_->Align(left, top); }
-  void OnLayoutFrame(int64_t time) { view_->OnLayoutFrame(time); }
+  void OnLayoutFrame(int64_t time, bool animation_paused = false) {
+    view_->OnLayoutFrame(time, animation_paused);
+  }
 
   void BindView(AndroidServalMarkdownView* view);
   void SetExposureListenerEnabled(bool enabled);
@@ -47,6 +49,14 @@ class AndroidMarkdownMeasurer : public MarkdownResourceLoader,
   std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id_selector,
                                                    float max_width,
                                                    float max_height) override;
+  ImagePlaceholderSpec MeasureImage(const char* src, float desire_width,
+                                    float desire_height, float max_width,
+                                    float max_height) override;
+  InlineViewPlaceholderSpec MeasureInlineView(const char* id, float max_width,
+                                              float max_height) override;
+  DrawablePlaceholderSpec MeasureFormula(const char* formula, float font_size,
+                                         float max_width,
+                                         bool display_mode) override;
   void* LoadFont(const char* family, MarkdownFontWeight weight) override;
   std::shared_ptr<MarkdownDrawable> LoadFormula(const char* formula,
                                                 float font_size, uint32_t color,
@@ -84,6 +94,9 @@ class AndroidMarkdownMeasurer : public MarkdownResourceLoader,
   android::ScopedWeakGlobalJavaRef<jobject> measurer_ref_;
 
   static struct Methods {
+    jmethodID measure_image_{};
+    jmethodID measure_inline_view_{};
+    jmethodID measure_formula_{};
     jmethodID load_image_{};
     jmethodID get_image_size_{};
     jmethodID load_formula_{};

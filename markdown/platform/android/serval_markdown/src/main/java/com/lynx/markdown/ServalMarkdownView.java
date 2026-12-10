@@ -369,6 +369,15 @@ public class ServalMarkdownView extends MarkdownGestureView {
       mMeasurer.onFontLoaded(family, weight, style);
   }
 
+  public void setPresetRenderRegion(float left, float top, float right,
+                                    float bottom) {
+    if (mMeasurer != null)
+      mMeasurer.setPresetRenderRegion(left, top, right, bottom);
+  }
+  public void clearPresetRenderRegion() {
+    if (mMeasurer != null)
+      mMeasurer.clearPresetRenderRegion();
+  }
   public void onImageLoaded(String url) {
     if (mMeasurer != null)
       mMeasurer.onImageLoaded(url);

@@ -19,6 +19,20 @@ export const setMarkdownConfig: (measurer: object, config: object) => void;
 
 export const measureMarkdown: (measurer: object, spec: object) => object;
 
+export const registerImageMeasurer: (measurer: object, fn: Function) => void;
+export const registerInlineViewMeasurer: (
+  measurer: object,
+  fn: Function
+) => void;
+export const registerFormulaMeasurer: (measurer: object, fn: Function) => void;
+export const setPresetRenderRegion: (
+  measurer: object,
+  left: number,
+  top: number,
+  right: number,
+  bottom: number
+) => void;
+export const clearPresetRenderRegion: (measurer: object) => void;
 export const registerImageLoader: (measurer: object, fn: Function) => void;
 
 export const registerFontLoader: (measurer: object, fn: Function) => void;

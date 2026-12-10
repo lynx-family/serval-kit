@@ -25,7 +25,6 @@ public class Constants {
   public static final int CHAR_RANGE_TYPE_WORD = 1;
   public static final int CHAR_RANGE_TYPE_SENTENCE = 2;
   public static final int CHAR_RANGE_TYPE_PARAGRAPH = 3;
-
   public static final int MARKDOWN_PROPS_ANIMATION_TYPE = 0;
   public static final int MARKDOWN_PROPS_ANIMATION_VELOCITY = 1;
   public static final int MARKDOWN_PROPS_TEXT_MAXLINE = 2;
@@ -50,6 +49,8 @@ public class Constants {
   public static final int MARKDOWN_PROPS_TYPEWRITER_HEIGHT_TRANSITION_PREFETCH =
       20;
   public static final int MARKDOWN_PROPS_ENABLE_SYNTAX_COMPLETION = 21;
+  public static final int MARKDOWN_PROPS_ENABLE_DRAWABLE_LAZY_LOAD = 22;
+  public static final int MARKDOWN_PROPS_DRAWABLE_PRELOAD_MARGIN = 23;
 
   public static final int ANIMATION_TYPE_NONE = 0;
   public static final int ANIMATION_TYPE_TYPEWRITER = 1;

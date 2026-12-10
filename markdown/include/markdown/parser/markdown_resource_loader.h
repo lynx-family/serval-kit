@@ -18,7 +18,53 @@ struct MarkdownReplacementView {
   // Text emitted when this replacement view is selected or copied.
   std::string alt_text_;
 };
-class MarkdownResourceLoader {
+// Host measurements run on the layout thread. Only lazyable resources use an
+// offscreen placeholder. The default result requests the usual immediate load.
+// A positive image size, or nonnegative view/formula size, overrides the
+// built-in placeholder. Sizes and baseline are in platform layout units.
+struct ImagePlaceholderSpec {
+  SizeF size_{-1, -1};
+  bool lazyable_{false};
+};
+struct InlineViewPlaceholderSpec {
+  MeasureResult size_{-1, -1, 0};
+  MarkdownVerticalAlign vertical_align_{MarkdownVerticalAlign::kBaseline};
+  float vertical_align_length_{0};
+  bool lazyable_{false};
+};
+struct DrawablePlaceholderSpec {
+  MeasureResult size_{-1, -1, 0};
+  bool lazyable_{false};
+};
+class MarkdownPlaceholderMeasurer {
+ public:
+  virtual ImagePlaceholderSpec MeasureImage(const char* src, float desire_width,
+                                            float desire_height,
+                                            float max_width, float max_height) {
+    return {};
+  }
+  virtual InlineViewPlaceholderSpec MeasureInlineView(const char* id,
+                                                      float max_width,
+                                                      float max_height) {
+    return {};
+  }
+  virtual DrawablePlaceholderSpec MeasureFormula(const char* formula,
+                                                 float font_size,
+                                                 float max_width,
+                                                 bool display_mode) {
+    return {};
+  }
+  virtual DrawablePlaceholderSpec MeasureReplacementView(void* ud, int32_t id,
+                                                         float max_width,
+                                                         float max_height) {
+    return {};
+  }
+
+ protected:
+  ~MarkdownPlaceholderMeasurer() = default;
+};
+
+class MarkdownResourceLoader : public MarkdownPlaceholderMeasurer {
  public:
   virtual ~MarkdownResourceLoader() = default;
   virtual std::shared_ptr<MarkdownDrawable> LoadImage(

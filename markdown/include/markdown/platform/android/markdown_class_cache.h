@@ -61,6 +61,7 @@ class MarkdownJNIUtils {
 class AndroidMarkdownView : public MarkdownPlatformView {
  public:
   static void Initialize(JNIEnv* env);
+  static MarkdownVerticalAlign ConvertVerticalAlign(jint align);
   AndroidMarkdownView();
   AndroidMarkdownView(JNIEnv* env, jobject ref);
   ~AndroidMarkdownView() override = default;

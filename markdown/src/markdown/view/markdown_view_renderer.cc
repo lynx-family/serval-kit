@@ -18,7 +18,6 @@
 
 namespace serval::markdown {
 namespace {
-constexpr float kViewVisibilityTolerant = 5.f;
 constexpr size_t kRegionViewPoolCapacity = 16;
 
 class MarkdownRegionPlaceholderDrawable final : public MarkdownDrawable {
@@ -149,26 +148,10 @@ void MarkdownViewRenderer::SetDocument(
   }
   if (document_ != nullptr) {
     // Publish child geometry on the render thread, independently of Align().
-    const auto update_bounds = [](MarkdownDrawable* drawable, PointF origin) {
-      drawable->SetBounds(
-          RectF::MakeLTWH(origin.x_, origin.y_, drawable->GetAdvance(),
-                          drawable->GetDescent() - drawable->GetAscent()));
-    };
-    for (const auto& view : document_->GetInlineViews()) {
-      if (view.view_ != nullptr) {
-        update_bounds(view.view_, document_->GetElementOrigin(
-                                      view.char_index_, view.is_block_view_));
-      }
-    }
-    for (const auto& image : document_->GetImages()) {
-      if (image.image_ != nullptr) {
-        update_bounds(image.image_,
-                      document_->GetElementOrigin(image.char_index_));
-      }
-    }
-    if (const auto truncation = document_->GetTruncationDelegate()) {
-      update_bounds(truncation.get(), document_->GetTruncationOrigin());
-    }
+    document_->ForEachPositionedDrawable(
+        [](MarkdownDrawable* drawable, PointF origin) {
+          drawable->SetBoundsAt(origin);
+        });
   }
   region_views_dirty_ = true;
   full_redraw_required_ = true;

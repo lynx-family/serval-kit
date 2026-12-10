@@ -25,6 +25,14 @@ class MarkdownResourceLoaderIOS final : public MarkdownResourceLoader {
     delegate_ = delegate;
   }
 
+  ImagePlaceholderSpec MeasureImage(const char* src, float desire_width,
+                                    float desire_height, float max_width,
+                                    float max_height) override;
+  InlineViewPlaceholderSpec MeasureInlineView(const char* id, float max_width,
+                                              float max_height) override;
+  DrawablePlaceholderSpec MeasureFormula(const char* formula, float font_size,
+                                         float max_width,
+                                         bool display_mode) override;
   std::shared_ptr<MarkdownDrawable> LoadImage(const char* src,
                                               float desire_width,
                                               float desire_height,

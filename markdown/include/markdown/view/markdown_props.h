@@ -29,6 +29,8 @@ enum class MarkdownProps {
   kTextMarkAttachments,
   kTypewriterHeightTransitionPrefetch,
   kEnableSyntaxCompletion,
+  kEnableDrawableLazyLoad,
+  kDrawablePreloadMargin,
 };
 }
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_VIEW_MARKDOWN_PROPS_H_
