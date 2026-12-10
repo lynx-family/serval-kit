@@ -51,8 +51,8 @@ void MarkdownRefDelegate::Layout() {
   }
   textra_paragraph_style_set_horizontal_alignment(
       paragraph_->style(), TEXTRA_HORIZONTAL_ALIGNMENT_LEFT);
-  page_ = LayoutMarkdownText(paragraph_.get(), 1e6f, 1e6f,
-                             TEXTRA_LAYOUT_MODE_AT_MOST,
+  page_ = LayoutMarkdownText(context_->GetTextLayout(), paragraph_.get(), 1e6f,
+                             1e6f, TEXTRA_LAYOUT_MODE_AT_MOST,
                              TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
   if (!page_ || page_->Empty())
     return;
@@ -135,16 +135,18 @@ void MarkdownTextDelegate::Layout() {
   if (context_ == nullptr) {
     return;
   }
-  page_ = LayoutMarkdownText(
-      text_.get(), width_ > 0 ? width_ : 1e6f, height_ > 0 ? height_ : 1e6f,
-      TEXTRA_LAYOUT_MODE_AT_MOST, TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
+  const auto engine = context_->GetTextLayout();
+  page_ = LayoutMarkdownText(engine, text_.get(), width_ > 0 ? width_ : 1e6f,
+                             height_ > 0 ? height_ : 1e6f,
+                             TEXTRA_LAYOUT_MODE_AT_MOST,
+                             TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
   if (!page_)
     return;
   if (width_ <= 0 || height_ <= 0) {
     const float layout_width = width_ > 0 ? width_ : std::ceil(page_->Width());
     const float layout_height =
         height_ > 0 ? height_ : std::ceil(page_->Height());
-    page_ = LayoutMarkdownText(text_.get(), layout_width, layout_height,
+    page_ = LayoutMarkdownText(engine, text_.get(), layout_width, layout_height,
                                TEXTRA_LAYOUT_MODE_DEFINITE,
                                TEXTRA_LAYOUT_MODE_DEFINITE, true, true);
     if (!page_)
@@ -279,13 +281,14 @@ void RoundRectImageWrapper::Draw(MarkdownCanvas* canvas, float x, float y) {
 void ImageWithCaption::Layout() {
   image_->Measure(MeasureSpec{});
   if (!layout_ && context_ != nullptr) {
-    region_ = LayoutMarkdownText(caption_.get(), max_width_, 1e6f,
+    const auto engine = context_->GetTextLayout();
+    region_ = LayoutMarkdownText(engine, caption_.get(), max_width_, 1e6f,
                                  TEXTRA_LAYOUT_MODE_AT_MOST,
                                  TEXTRA_LAYOUT_MODE_AT_MOST, false);
     if (region_) {
       const auto width = region_->Width();
       const auto height = region_->Height();
-      region_ = LayoutMarkdownText(caption_.get(), width, height,
+      region_ = LayoutMarkdownText(engine, caption_.get(), width, height,
                                    TEXTRA_LAYOUT_MODE_DEFINITE,
                                    TEXTRA_LAYOUT_MODE_DEFINITE);
     }

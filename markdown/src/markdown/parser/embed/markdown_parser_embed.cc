@@ -102,8 +102,7 @@ void MarkdownParserEmbed::OnParagraphStart(int type) {
         context_.current_table_ = std::make_unique<MarkdownTable>();
         context_.current_paragraph_ = nullptr;
       } else {
-        context_.current_paragraph_ =
-            CreateMarkdownParagraph(document_->GetContextPtr());
+        context_.current_paragraph_ = std::make_unique<MarkdownTextParagraph>();
         context_.current_table_ = nullptr;
       }
       context_.text_size_ = style_.normal_text_.base_.font_size_;
@@ -667,7 +666,7 @@ void MarkdownParserEmbed::OnParagraphText(line* text_line) {
             }
             auto para = std::move(context_.current_paragraph_);
             context_.current_paragraph_ =
-                CreateMarkdownParagraph(document_->GetContextPtr());
+                std::make_unique<MarkdownTextParagraph>();
             float indent = 0;
             textra_paragraph_style_get_hanging_indent(para->style(), &indent);
             context_.current_paragraph_->SetStyle(para->style());
@@ -860,7 +859,7 @@ float MarkdownParserEmbed::AppendOrderedListNumber() {
   auto number_str = MarkdownNumberTypeToString(
                         number_type, context_.list_index_stack_.back()) +
                     ".";
-  auto tmp_para = CreateMarkdownParagraph(document_->GetContextPtr());
+  auto tmp_para = std::make_unique<MarkdownTextParagraph>();
   if (style_.ordered_list_number_.block_.margin_left_ > 0) {
     context_.current_paragraph_->AppendObject(
         nullptr,
@@ -942,7 +941,7 @@ void MarkdownParserEmbed::HandleTableLines(line* text_line) {
         .char_count_ = 0,
     };
     if (!str.empty()) {
-      auto para = CreateMarkdownParagraph(document_->GetContextPtr());
+      auto para = std::make_unique<MarkdownTextParagraph>();
       auto header_style = CopyMarkdownTextStyle(run_style.get());
       auto header_base = style_.table_header_.base_;
       header_base.background_color_ = 0;
@@ -979,7 +978,7 @@ void MarkdownParserEmbed::HandleTableLines(line* text_line) {
           .char_count_ = 0,
       };
       if (!str.empty()) {
-        auto para = CreateMarkdownParagraph(document_->GetContextPtr());
+        auto para = std::make_unique<MarkdownTextParagraph>();
         para->SetStyle(paragraph_style.get());
         textra_paragraph_style_set_horizontal_alignment(para->style(),
                                                         align[col]);
@@ -1269,7 +1268,7 @@ void MarkdownParserEmbed::AppendImgToParagraph(MarkdownImageNode* node,
             .image_ = delegate.get(),
         });
         if (!node->GetCaption().empty()) {
-          auto caption = CreateMarkdownParagraph(document_->GetContextPtr());
+          auto caption = std::make_unique<MarkdownTextParagraph>();
           auto style = CopyMarkdownTextStyle(base_style);
           SetTTStyleByMarkdownBaseStyle(style_.image_caption_.base_,
                                         style.get());
@@ -1310,7 +1309,7 @@ void MarkdownParserEmbed::AppendImgToParagraph(MarkdownImageNode* node,
         width *= max_height / height;
         height = max_height;
       }
-      auto alt_text = CreateMarkdownParagraph(document_->GetContextPtr());
+      auto alt_text = std::make_unique<MarkdownTextParagraph>();
       textra_paragraph_style_set_horizontal_alignment(
           alt_text->style(), TEXTRA_HORIZONTAL_ALIGNMENT_CENTER);
       alt_text->AppendText(base_style, "\ufffd");
@@ -1615,7 +1614,7 @@ void MarkdownParserEmbed::AppendDoubleSquareBracket(
   const auto& ref_style = style_.ref_;
   SetTTStyleByMarkdownBaseStyle(ref_style.base_, new_style.get());
   textra_style_set_background_color(new_style.get(), 0);
-  auto new_para = CreateMarkdownParagraph(document_->GetContextPtr());
+  auto new_para = std::make_unique<MarkdownTextParagraph>();
   AppendChildrenToParagraph(node, new_para.get(), new_style.get(), char_offset,
                             markdown_offset);
   auto delegate = std::make_unique<MarkdownRefDelegate>(
@@ -1738,7 +1737,7 @@ void MarkdownParserEmbed::ParsePlainText(const char* src, int size) {
   auto lines = SplitLines(content);
   uint32_t char_count = 0;
   for (auto line : lines) {
-    auto para = CreateMarkdownParagraph(document_->GetContextPtr());
+    auto para = std::make_unique<MarkdownTextParagraph>();
     auto& style = document_->GetStyle().normal_text_;
     serval::text::ParagraphStyle paragraph_style;
     serval::text::CreateHandle(paragraph_style, textra_paragraph_style_create);

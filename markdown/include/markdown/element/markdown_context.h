@@ -41,9 +41,6 @@ class MarkdownContext {
     return platform_ == nullptr ? nullptr : platform_->GetTextLayout();
   }
 
-  std::unique_ptr<MarkdownTextParagraph> CreateParagraph() const {
-    return std::make_unique<MarkdownTextParagraph>(GetTextLayout());
-  }
   MarkdownCanvasExtend* GetMarkdownCanvasExtend(MarkdownCanvas* canvas) const {
     return platform_ == nullptr ? nullptr
                                 : platform_->GetMarkdownCanvasExtend(canvas);
@@ -54,12 +51,6 @@ class MarkdownContext {
   bool harmony_shaper_force_low_api_{true};
   std::unique_ptr<MarkdownPlatform> platform_;
 };
-
-inline std::unique_ptr<MarkdownTextParagraph> CreateMarkdownParagraph(
-    const MarkdownContext* context) {
-  return std::make_unique<MarkdownTextParagraph>(
-      context ? context->GetTextLayout() : MarkdownTextEngine{});
-}
 
 }  // namespace serval::markdown
 

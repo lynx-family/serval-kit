@@ -249,7 +249,7 @@ std::unique_ptr<MarkdownElement> MarkdownConverter::ReplaceBlockNode(
     auto delegate = std::make_shared<MarkdownInlineViewWrapper>(
         std::move(view), max_width, document_->GetMaxHeight(), font_size);
     auto element = std::make_unique<MarkdownParagraphElement>();
-    auto para = CreateMarkdownParagraph(document_->GetContextPtr());
+    auto para = std::make_unique<MarkdownTextParagraph>();
     auto style = NewMarkdownTextStyle();
     textra_style_set_vertical_alignment(style.get(),
                                         TEXTRA_CHARACTER_ALIGNMENT_TOP);
@@ -271,7 +271,7 @@ std::unique_ptr<MarkdownElement> MarkdownConverter::ReplaceBlockNode(
 
 void MarkdownConverter::ConvertParagraph(MarkdownDomNode* node) {
   auto* para_element = context_.GetParagraphElement();
-  auto para = CreateMarkdownParagraph(document_->GetContextPtr());
+  auto para = std::make_unique<MarkdownTextParagraph>();
   auto& state = context_.GetCurrentState();
   para->SetStyle(state.paragraph_style_.get());
   auto* item = context_.pending_list_item_;
@@ -399,7 +399,7 @@ void MarkdownConverter::ConvertTableCell(MarkdownDomNode* node) {
   const auto type = node->GetType();
   context_.table_cell_is_header_ = is_header;
   PushInlineState(type);
-  auto para = CreateMarkdownParagraph(document_->GetContextPtr());
+  auto para = std::make_unique<MarkdownTextParagraph>();
   para->SetStyle(context_.GetCurrentState().paragraph_style_.get());
   textra_paragraph_style_set_horizontal_alignment(
       para->style(), ConvertHorizontalAlignment(alignment));
@@ -837,7 +837,7 @@ void MarkdownConverter::UpdateListItemMarker(MarkdownDomListItem* item) {
     auto number_str = MarkdownParserEmbed::MarkdownNumberTypeToString(
                           number_type, context_.list_index_stack_.back()) +
                       ".";
-    auto para = CreateMarkdownParagraph(document_->GetContextPtr());
+    auto para = std::make_unique<MarkdownTextParagraph>();
     auto new_style =
         CopyMarkdownTextStyle(context_.GetCurrentState().run_style_.get());
     MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(

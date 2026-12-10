@@ -49,7 +49,7 @@ PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
 
 std::unique_ptr<MarkdownInlineObject>
 MarkdownCharTypewriterDrawer::CreateEllipsis(float text_size, uint32_t color) {
-  auto paragraph = CreateMarkdownParagraph(context_);
+  auto paragraph = std::make_unique<MarkdownTextParagraph>();
   auto style = NewMarkdownTextStyle();
   textra_style_set_text_size(style.get(), text_size);
   textra_style_set_foreground_color(style.get(), color);
