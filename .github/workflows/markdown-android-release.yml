@@ -54,35 +54,58 @@ jobs:
         with:
           ref: ${{ needs.get-version.outputs.source_sha }}
           persist-credentials: false
+      - name: Check out Android release tooling
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
+
+      - name: Restore signed Android artifacts from GitHub Release
+        id: restore
+        if: needs.get-version.outputs.channel == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SOURCE_SHA: ${{ needs.get-version.outputs.source_sha }}
+          PACKAGE_VERSION: ${{ needs.get-version.outputs.version }}
+        run: python3 .release-workflow/.github/actions/resolve-release/android_release_assets.py restore
+          --artifact serval_markdown --version "$PACKAGE_VERSION" --directory github-release-assets/android
+
       - name: Python Setup
+        if: steps.restore.outputs.restored != 'true'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.13"
       - name: Setup Java SDK
+        if: steps.restore.outputs.restored != 'true'
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           java-version: 11
           distribution: "zulu"
       - name: Setup Android SDK
+        if: steps.restore.outputs.restored != 'true'
         uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4
         with:
           cmdline-tools-version: 9862592
           packages: "platform-tools"
 
       - name: Install CMake
+        if: steps.restore.outputs.restored != 'true'
         run: echo "y" | sdkmanager --install "cmake;3.18.1"
 
       - name: Sync Common Dependencies
+        if: steps.restore.outputs.restored != 'true'
         uses: ./.github/actions/sync-deps
 
       - name: Build AAR
+        if: steps.restore.outputs.restored != 'true'
         working-directory: markdown/example/android
         run: |
           chmod +x gradlew
           ./gradlew :serval_markdown:assembleRelease
 
       - name: Prepare signed Maven publication bundle
-        if: needs.get-version.outputs.channel == 'stable'
+        if: needs.get-version.outputs.channel == 'stable' && steps.restore.outputs.restored != 'true'
         working-directory: markdown/example/android
         env:
           PACKAGE_VERSION: ${{ needs.get-version.outputs.version }}
@@ -96,6 +119,7 @@ jobs:
           ./gradlew :serval_markdown:zipArtifacts "-Pversion=$PACKAGE_VERSION"
 
       - name: Prepare Android artifacts for GitHub Release
+        if: steps.restore.outputs.restored != 'true'
         id: assets
         env:
           RELEASE_TAG: ${{ needs.get-version.outputs.tag }}
@@ -116,28 +140,24 @@ jobs:
           if [ "$RELEASE_CHANNEL" = stable ]; then
             bundle="$asset_dir/serval_markdown-${PACKAGE_VERSION}.zip"
             cp "markdown/platform/android/serval_markdown/build/serval_markdown-${PACKAGE_VERSION}.zip" "$bundle"
+            python3 .release-workflow/.github/actions/resolve-release/android_release_assets.py verify \
+              --artifact serval_markdown --version "$PACKAGE_VERSION" --directory "$asset_dir"
             echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload Android artifacts to GitHub Release
+        if: steps.restore.outputs.complete != 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           tag_name: ${{ needs.get-version.outputs.tag }}
           files: |
-            ${{ steps.assets.outputs.aar }}
-            ${{ steps.assets.outputs.bundle }}
+            ${{ steps.restore.outputs.bundle || steps.assets.outputs.bundle }}
+            ${{ steps.restore.outputs.aar || steps.assets.outputs.aar }}
           fail_on_unmatched_files: true
-          overwrite_files: true
+          preserve_order: true
+          overwrite_files: ${{ needs.get-version.outputs.channel == 'prerelease' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-
-      - name: Check out Snapshot publishing tooling
-        if: needs.get-version.outputs.channel == 'prerelease'
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: .release-workflow
-          persist-credentials: false
 
       - name: Publish AAR to Sonatype Snapshots
         if: needs.get-version.outputs.channel == 'prerelease'
@@ -152,9 +172,18 @@ jobs:
             publishSnapshotPublicationToSonatypeSnapshotsRepository "-Pversion=$PACKAGE_VERSION" \
             "-PsnapshotArtifactId=serval_markdown" "-PsnapshotAar=$SNAPSHOT_AAR"
 
+      - name: Verify signed artifacts on GitHub before publishing
+        if: needs.get-version.outputs.channel == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SOURCE_SHA: ${{ needs.get-version.outputs.source_sha }}
+          PACKAGE_VERSION: ${{ needs.get-version.outputs.version }}
+        run: python3 .release-workflow/.github/actions/resolve-release/android_release_assets.py verify-upload
+          --artifact serval_markdown --version "$PACKAGE_VERSION" --directory github-release-assets/android
+
       - name: Publish artifact to Maven Central
         if: needs.get-version.outputs.channel == 'stable'
         uses: ./.github/actions/publish-maven
         with:
           portal_api_token: ${{ secrets.PORTAL_API_TOKEN }}
-          artifact_path_list: ${{ format('["{0}"]', steps.assets.outputs.bundle) }}
+          artifact_path_list: ${{ format('["{0}"]', steps.restore.outputs.bundle || steps.assets.outputs.bundle) }}

@@ -4,7 +4,7 @@
 apply plugin: 'maven-publish'
 
 def snapshotVersion = findProperty('version')
-if (!(snapshotVersion ==~ /[0-9]+\.[0-9]+\.[0-9]+(?:-(?:rc|alpha)\.[0-9]+)?-SNAPSHOT/)) {
+if (!(snapshotVersion ==~ /(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:rc|alpha)\.(?:0|[1-9][0-9]*))?-SNAPSHOT/)) {
     throw new GradleException('Expected a ServalKit -SNAPSHOT version')
 }
 def sdkArtifactId = findProperty('snapshotArtifactId')
@@ -29,6 +29,15 @@ publishing {
                 name = sdkArtifactId
                 description = 'ServalKit Android SDK'
                 url = 'https://github.com/lynx-family/serval-kit'
+                if (sdkArtifactId == 'servalsvg') {
+                    withXml {
+                        def dependency = asNode().appendNode('dependencies').appendNode('dependency')
+                        dependency.appendNode('groupId', 'androidx.core')
+                        dependency.appendNode('artifactId', 'core')
+                        dependency.appendNode('version', '1.6.0')
+                        dependency.appendNode('scope', 'runtime')
+                    }
+                }
             }
         }
     }

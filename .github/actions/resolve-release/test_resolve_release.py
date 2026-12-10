@@ -55,6 +55,14 @@ class ResolveReleaseTest(unittest.TestCase):
             with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "Expected an"):
                 resolve_release(tag, "prerelease", self.fail)
 
+    def test_version_segments_reject_leading_zeros(self):
+        for tag in ("01.2.3", "1.02.3", "1.2.03", "01.2.3-rc.1", "1.2.3-alpha.01"):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, "Expected an"):
+                resolve_release(tag, "prerelease", self.fail)
+        for tag in ("0.0.0", "0.1.0-rc.0"):
+            with self.subTest(tag=tag):
+                self.assertEqual(self.resolve(tag, True, "prerelease")["version"], tag + "-SNAPSHOT")
+
     def test_mismatched_or_unpublished_release_fails(self):
         for prerelease, expected in ((True, "stable"), (False, "prerelease")):
             with self.subTest(prerelease=prerelease), self.assertRaisesRegex(ValueError, "channel"):

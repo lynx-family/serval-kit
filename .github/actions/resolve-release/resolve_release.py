@@ -7,8 +7,9 @@ import re
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-STABLE_VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
-TAG = re.compile(rf"{STABLE_VERSION}(?:-(?:rc|alpha)\.[0-9]+)?")
+VERSION_NUMBER = r"(?:0|[1-9][0-9]*)"
+STABLE_VERSION = rf"{VERSION_NUMBER}\.{VERSION_NUMBER}\.{VERSION_NUMBER}"
+TAG = re.compile(rf"{STABLE_VERSION}(?:-(?:rc|alpha)\.{VERSION_NUMBER})?")
 
 
 def resolve_release(tag, expected_channel, get):
