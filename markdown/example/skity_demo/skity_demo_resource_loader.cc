@@ -24,7 +24,7 @@ class DemoImageDrawable final : public MarkdownDrawable {
         max_height_(max_height),
         border_radius_(border_radius) {}
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {
     const auto right = x + measure_result_.width_;
     const auto bottom = y + measure_result_.height_;
     const auto radius = std::clamp(
@@ -35,7 +35,9 @@ class DemoImageDrawable final : public MarkdownDrawable {
       fill_painter->SetFillColor(0xffe5e7eb);
       canvas->DrawRoundRect(x, y, right, bottom, radius, fill_painter.get());
     } else {
-      canvas->FillRect(x, y, right, bottom, 0xffe5e7eb);
+      auto fill_painter = canvas->CreatePainter();
+      fill_painter->SetFillColor(0xffe5e7eb);
+      canvas->DrawRect(x, y, right, bottom, fill_painter.get());
     }
     auto painter = canvas->CreatePainter();
     painter->SetStrokeColor(0xffcbd5e1);
@@ -60,11 +62,10 @@ class DemoImageDrawable final : public MarkdownDrawable {
     if (max_height_ > 0) {
       height = std::min(height, max_height_);
     }
-    if (spec.width_mode_ != tttext::LayoutMode::kIndefinite &&
-        spec.width_ > 0) {
+    if (spec.width_mode_ != TEXTRA_LAYOUT_MODE_INDEFINITE && spec.width_ > 0) {
       width = std::min(width, spec.width_);
     }
-    if (spec.height_mode_ != tttext::LayoutMode::kIndefinite &&
+    if (spec.height_mode_ != TEXTRA_LAYOUT_MODE_INDEFINITE &&
         spec.height_ > 0) {
       height = std::min(height, spec.height_);
     }
@@ -90,13 +91,15 @@ class DemoInlineViewDrawable final : public MarkdownDrawable {
         max_width_(max_width),
         max_height_(max_height) {}
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {
     const uint32_t fill_color =
         id_selector_ == "block" ? 0xffdbeafe : 0xffccfbf1;
     const uint32_t stroke_color =
         id_selector_ == "block" ? 0xff60a5fa : 0xff14b8a6;
-    canvas->FillRect(x, y, x + measure_result_.width_,
-                     y + measure_result_.height_, fill_color);
+    auto fill_painter = canvas->CreatePainter();
+    fill_painter->SetFillColor(fill_color);
+    canvas->DrawRect(x, y, x + measure_result_.width_,
+                     y + measure_result_.height_, fill_painter.get());
     auto painter = canvas->CreatePainter();
     painter->SetStrokeColor(stroke_color);
     painter->SetStrokeWidth(1);
@@ -118,11 +121,10 @@ class DemoInlineViewDrawable final : public MarkdownDrawable {
     if (max_height_ > 0) {
       height = std::min(height, max_height_);
     }
-    if (spec.width_mode_ != tttext::LayoutMode::kIndefinite &&
-        spec.width_ > 0) {
+    if (spec.width_mode_ != TEXTRA_LAYOUT_MODE_INDEFINITE && spec.width_ > 0) {
       width = std::min(width, spec.width_);
     }
-    if (spec.height_mode_ != tttext::LayoutMode::kIndefinite &&
+    if (spec.height_mode_ != TEXTRA_LAYOUT_MODE_INDEFINITE &&
         spec.height_ > 0) {
       height = std::min(height, spec.height_);
     }
@@ -160,13 +162,13 @@ std::shared_ptr<MarkdownDrawable> SkityDemoResourceLoader::LoadInlineView(
       id_selector == nullptr ? "" : id_selector, max_width, max_height);
 }
 
-void* SkityDemoResourceLoader::LoadFont(const char* family,
-                                        MarkdownFontWeight weight) {
+serval::text::FontDescriptor SkityDemoResourceLoader::LoadFont(
+    const char* family, MarkdownFontWeight weight) {
   (void)weight;
   if (font_manager_ == nullptr) {
     return nullptr;
   }
-  return font_manager_->GetPlatformFont(
+  return font_manager_->GetFont(
       family == nullptr || family[0] == '\0' ? "sans-serif" : family);
 }
 

@@ -11,8 +11,7 @@
 
 namespace serval::markdown {
 
-void MarkdownRunPlaceholder::Draw(tttext::ICanvasHelper* canvas, float x,
-                                  float y) {
+void MarkdownRunPlaceholder::Draw(MarkdownCanvas* canvas, float x, float y) {
   if (drawable_ && (list_marker_width_ == 0 || GetAdvance() > 0)) {
     drawable_->Draw(canvas, x, y);
   }
@@ -56,22 +55,23 @@ std::shared_ptr<MarkdownDrawable> MarkdownLayout::LoadDrawable(
                                view->is_block, drawable.get()});
     }
     if (view->is_block) {
-      return std::make_shared<BlockViewWrapper>(
-          std::move(drawable),
-          element.GetParagraph()->GetParagraphStyle().GetHangingIndentInPx());
+      float indent = 0;
+      textra_paragraph_style_get_hanging_indent(element.GetParagraph()->style(),
+                                                &indent);
+      return std::make_shared<BlockViewWrapper>(std::move(drawable), indent);
     }
     return std::make_shared<MarkdownInlineViewWrapper>(std::move(drawable),
                                                        view->font_size, true);
   }
   if (const auto* formula = std::get_if<MarkdownFormulaRequest>(&request)) {
     const auto& source = element.shape_run_alt_texts_[formula->alt_index].text;
-    const auto& style = formula->text_style;
+    const auto* style = formula->text_style.get();
     if (loader) {
       const auto delimiter = formula->delimiter_size;
       const auto body = source.substr(delimiter, source.size() - 2 * delimiter);
-      if (auto drawable = loader->LoadFormula(body.c_str(), style.GetTextSize(),
-                                              style.GetForegroundColor(), width,
-                                              formula->display)) {
+      if (auto drawable = loader->LoadFormula(
+              body.c_str(), MarkdownTextSize(style), MarkdownTextColor(style),
+              width, formula->display)) {
         return drawable;
       }
     }
@@ -130,17 +130,15 @@ std::shared_ptr<MarkdownDrawable> MarkdownLayout::LoadImage(
     }
     const auto& caption = request.embed->caption;
     const auto& caption_style = style.image_caption_;
-    auto text_style = request.text_style;
-    auto paragraph = tttext::Paragraph::Create();
+    auto text_style = CopyMarkdownTextStyle(request.text_style.get());
+    auto paragraph = std::make_unique<MarkdownTextParagraph>();
     MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(
-        document, caption_style.base_, &text_style);
-    MarkdownParserEmbed::SetParagraphStyle(
-        document, caption_style.base_, &paragraph->GetParagraphStyle(), nullptr,
-        request.embed->line_height_rule);
-    document->ResolveParagraphTruncation(paragraph->GetParagraphStyle(),
-                                         max_width);
-    paragraph->AddTextRun(&text_style, caption.c_str(),
-                          static_cast<uint32_t>(caption.size()));
+        document, caption_style.base_, text_style.get());
+    MarkdownParserEmbed::SetParagraphStyle(document, caption_style.base_,
+                                           paragraph->style(), nullptr,
+                                           request.embed->line_height_rule);
+    document->ResolveParagraphTruncation(paragraph->style(), max_width);
+    paragraph->AppendText(text_style.get(), caption);
     return std::make_shared<ImageWithCaption>(
         document->GetContextPtr(), std::move(image), std::move(paragraph),
         caption_style.image_caption_.caption_position_,
@@ -151,7 +149,7 @@ std::shared_ptr<MarkdownDrawable> MarkdownLayout::LoadImage(
   }
   if (!request.embed) {
     return MarkdownTextDelegate::FromText(document->GetContextPtr(), alt,
-                                          request.text_style);
+                                          request.text_style.get());
   }
   const auto& alt_paragraph = request.embed->alt_paragraph;
   if (!alt_paragraph) {
@@ -164,7 +162,7 @@ std::shared_ptr<MarkdownDrawable> MarkdownLayout::LoadImage(
     width = max_width;
   }
   alt_paragraph->MeasureDelegates({.width_ = width > 0 ? width : max_width,
-                                   .width_mode_ = tttext::LayoutMode::kAtMost});
+                                   .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST});
   return std::make_shared<MarkdownTextDelegate>(
       document->GetContextPtr(), alt_paragraph->TakeParagraph(), width, height);
 }

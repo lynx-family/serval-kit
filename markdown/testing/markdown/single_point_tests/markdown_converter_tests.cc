@@ -25,6 +25,32 @@
 
 namespace serval::markdown::testing {
 namespace {
+textra_horizontal_alignment_t TestAlignment(
+    const MarkdownTextParagraph* paragraph) {
+  textra_horizontal_alignment_t value = TEXTRA_HORIZONTAL_ALIGNMENT_START;
+  EXPECT_EQ(textra_paragraph_style_get_horizontal_alignment(paragraph->style(),
+                                                            &value),
+            TEXTRA_STATUS_OK);
+  return value;
+}
+float TestDefaultTextSize(const MarkdownTextParagraph* paragraph) {
+  serval::text::Style style;
+  EXPECT_EQ(
+      serval::text::CreateHandle(
+          style, textra_paragraph_style_get_default_style, paragraph->style()),
+      TEXTRA_STATUS_OK);
+  return MarkdownTextSize(style.get());
+}
+float TestHangingIndent(const MarkdownTextParagraph* paragraph) {
+  float value = 0;
+  EXPECT_EQ(
+      textra_paragraph_style_get_hanging_indent(paragraph->style(), &value),
+      TEXTRA_STATUS_OK);
+  return value;
+}
+}  // namespace
+
+namespace {
 
 class TestMarkdownParserImpl final : public MarkdownParserImpl {
  public:
@@ -72,7 +98,7 @@ class RecordingMeasureDrawable final : public MarkdownDrawable {
  public:
   explicit RecordingMeasureDrawable(SizeF size) : size_(size) {}
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {}
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {}
 
   MeasureSpec last_spec_{};
 
@@ -128,15 +154,12 @@ TEST(MarkdownConverterTest, ConvertsLogicalTextAlignments) {
 
     auto* paragraph_element = static_cast<MarkdownParagraphElement*>(
         document->GetParagraphs().front().get());
-    return paragraph_element->GetParagraph()
-        ->GetParagraphStyle()
-        .GetHorizontalAlign();
+    return TestAlignment(paragraph_element->GetParagraph());
   };
 
   EXPECT_EQ(convert(MarkdownTextAlign::kStart),
-            tttext::ParagraphHorizontalAlignment::kStart);
-  EXPECT_EQ(convert(MarkdownTextAlign::kEnd),
-            tttext::ParagraphHorizontalAlignment::kEnd);
+            TEXTRA_HORIZONTAL_ALIGNMENT_START);
+  EXPECT_EQ(convert(MarkdownTextAlign::kEnd), TEXTRA_HORIZONTAL_ALIGNMENT_END);
 }
 
 TEST(MarkdownInlineViewWrapperTest, ReplacementUsesCenterAlignment) {
@@ -156,7 +179,7 @@ TEST(MarkdownParagraphElementTest,
      MeasuresShapeAndGhostRunsWithTheLayoutWidth) {
   auto document = MakeDocument(nullptr);
   auto element = std::make_shared<MarkdownParagraphElement>();
-  element->SetParagraph(tttext::Paragraph::Create());
+  element->SetParagraph(std::make_unique<MarkdownTextParagraph>());
   auto block = element->GetBlockStyle();
   block.padding_left_ = 10;
   block.margin_right_ = 20;
@@ -165,7 +188,7 @@ TEST(MarkdownParagraphElementTest,
   auto ghost = std::make_shared<RecordingMeasureDrawable>(SizeF{10, 15});
   element->AddShapeRun(nullptr, shape);
   element->AddGhostShapeRun(nullptr, ghost);
-  element->SetCharCount(element->GetParagraph()->GetCharCount());
+  element->SetCharCount(element->GetParagraph()->CharCount());
   document->AddParagraph(element);
   EXPECT_FLOAT_EQ(shape->GetAdvance(), 0);
   EXPECT_FLOAT_EQ(ghost->GetAdvance(), 0);
@@ -215,7 +238,7 @@ TEST(MarkdownParagraphElementTest,
 TEST(MarkdownRefDelegateTest, MeasuresItsChildUsingTheRetainedContext) {
   auto document = MakeDocument(nullptr);
   auto paragraph = std::make_shared<MarkdownParagraphElement>();
-  paragraph->SetParagraph(tttext::Paragraph::Create());
+  paragraph->SetParagraph(std::make_unique<MarkdownTextParagraph>());
   auto child = std::make_shared<RecordingMeasureDrawable>(SizeF{15, 20});
   paragraph->AddShapeRun(nullptr, child);
   auto style = document->GetStyle().ref_;
@@ -227,7 +250,7 @@ TEST(MarkdownRefDelegateTest, MeasuresItsChildUsingTheRetainedContext) {
 
   for (float width : {120.f, 5.f, 80.f}) {
     const auto size = ref.Measure(
-        {.width_ = width, .width_mode_ = tttext::LayoutMode::kAtMost});
+        {.width_ = width, .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST});
     EXPECT_FLOAT_EQ(child->last_spec_.width_, width - 5);
     if (width == 5) {
       EXPECT_FLOAT_EQ(size.width_, 0);
@@ -301,38 +324,28 @@ TEST(MarkdownConverterTest, UsesPerCellHeaderAndAlignmentMetadata) {
   ASSERT_EQ(converted_table->GetColumnCount(), 3);
 
   const auto& body_cell = converted_table->GetCell(0, 0);
-  EXPECT_EQ(body_cell.alignment_, tttext::ParagraphHorizontalAlignment::kRight);
+  EXPECT_EQ(body_cell.alignment_, TEXTRA_HORIZONTAL_ALIGNMENT_RIGHT);
   EXPECT_EQ(body_cell.vertical_alignment_, MarkdownVerticalAlign::kBottom);
-  EXPECT_FLOAT_EQ(body_cell.GetParagraph()
-                      ->GetParagraphStyle()
-                      .GetDefaultStyle()
-                      .GetTextSize(),
-                  17);
+  EXPECT_FLOAT_EQ(TestDefaultTextSize(body_cell.GetParagraph()), 17);
 
   const auto& header_cell = converted_table->GetCell(1, 0);
-  EXPECT_EQ(header_cell.alignment_,
-            tttext::ParagraphHorizontalAlignment::kCenter);
+  EXPECT_EQ(header_cell.alignment_, TEXTRA_HORIZONTAL_ALIGNMENT_CENTER);
   EXPECT_EQ(header_cell.vertical_alignment_, MarkdownVerticalAlign::kTop);
-  EXPECT_FLOAT_EQ(header_cell.GetParagraph()
-                      ->GetParagraphStyle()
-                      .GetDefaultStyle()
-                      .GetTextSize(),
-                  31);
+  EXPECT_FLOAT_EQ(TestDefaultTextSize(header_cell.GetParagraph()), 31);
 
   EXPECT_EQ(converted_table->GetCell(0, 1).alignment_,
-            tttext::ParagraphHorizontalAlignment::kEnd);
+            TEXTRA_HORIZONTAL_ALIGNMENT_END);
   EXPECT_EQ(converted_table->GetCell(1, 1).alignment_,
-            tttext::ParagraphHorizontalAlignment::kStart);
+            TEXTRA_HORIZONTAL_ALIGNMENT_START);
   EXPECT_EQ(converted_table->GetCell(0, 2).alignment_,
-            tttext::ParagraphHorizontalAlignment::kJustify);
+            TEXTRA_HORIZONTAL_ALIGNMENT_JUSTIFY);
 
   for (const auto& position :
        {std::pair{0, 0}, std::pair{0, 1}, std::pair{0, 2}, std::pair{1, 0},
         std::pair{1, 1}}) {
     const auto& cell =
         converted_table->GetCell(position.first, position.second);
-    EXPECT_EQ(cell.GetParagraph()->GetParagraphStyle().GetHorizontalAlign(),
-              cell.alignment_);
+    EXPECT_EQ(TestAlignment(cell.GetParagraph()), cell.alignment_);
   }
 }
 
@@ -384,13 +397,13 @@ TEST(MarkdownConverterTest, AlignsTableHeaderAndBodyText) {
       for (int row = 0; row < 2; ++row) {
         const auto& cell = table_region->table_->GetCell(row, 0);
         ASSERT_NE(cell.region_, nullptr);
-        EXPECT_EQ(cell.region_->GetLineCount() > 1, row == 0 && width == 60);
-        for (uint32_t line_index = 0; line_index < cell.region_->GetLineCount();
+        EXPECT_EQ(cell.region_->LineCount() > 1, row == 0 && width == 60);
+        for (uint32_t line_index = 0; line_index < cell.region_->LineCount();
              ++line_index) {
-          const auto* line = cell.region_->GetLine(line_index);
+          const auto line = cell.region_->Line(line_index);
           const float available_space =
-              cell.region_->GetPageWidth() - line->GetLineWidth();
-          EXPECT_FLOAT_EQ(line->GetLineLeft(), available_space * offset_ratio);
+              cell.region_->Width() - (line.right - line.left);
+          EXPECT_FLOAT_EQ(line.left, available_space * offset_ratio);
         }
       }
     }
@@ -436,10 +449,7 @@ TEST(MarkdownConverterTest, AppliesListBlockStyleToEveryListItem) {
   EXPECT_FLOAT_EQ(elements[1]->GetSpaceAfter(), 29);
   auto* second_paragraph_element =
       static_cast<MarkdownParagraphElement*>(elements[1].get());
-  EXPECT_FLOAT_EQ(second_paragraph_element->GetParagraph()
-                      ->GetParagraphStyle()
-                      .GetDefaultStyle()
-                      .GetTextSize(),
+  EXPECT_FLOAT_EQ(TestDefaultTextSize(second_paragraph_element->GetParagraph()),
                   23);
 }
 
@@ -472,9 +482,8 @@ TEST(MarkdownConverterTest, TaskItemUsesConfiguredMarkerSizeAndColors) {
   ASSERT_EQ(document->GetParagraphs().size(), 1u);
   auto* element = static_cast<MarkdownParagraphElement*>(
       document->GetParagraphs().front().get());
-  EXPECT_FLOAT_EQ(
-      element->GetParagraph()->GetParagraphStyle().GetHangingIndentInPx(),
-      MarkdownStyleInitializer::Dp(36 + 3));
+  EXPECT_FLOAT_EQ(TestHangingIndent(element->GetParagraph()),
+                  MarkdownStyleInitializer::Dp(36 + 3));
   EXPECT_EQ(document->GetLineTexts(), std::vector<std::string>{"[x] task"});
 }
 
@@ -532,10 +541,13 @@ TEST(MarkdownConverterTest, CentersTaskMarkerOnQuoteText) {
   auto* region = static_cast<MarkdownPageParagraphRegion*>(
       document->GetPage()->GetRegion(0));
   ASSERT_NE(region, nullptr);
-  float bounds[4];
-  auto* line = region->region_->GetLine(0);
-  line->GetCharBoundingRect(bounds, 0);
-  EXPECT_FLOAT_EQ(line->GetLineBaseLine() - bounds[1],
+  textra_rect_t bounds{};
+  const auto line = region->region_->Line(0);
+  const textra_text_range_t char_range{0, 1};
+  ASSERT_EQ(textra_text_line_get_bounds(region->region_->get(), 0, &char_range,
+                                        TEXTRA_FALSE, &bounds),
+            TEXTRA_STATUS_OK);
+  EXPECT_FLOAT_EQ(line.baseline - bounds.top,
                   CenteredInlineBaseline(style.task_list_marker_.width_, 40));
 }
 
@@ -694,11 +706,11 @@ TEST(MarkdownConverterTest, UsesUndefinedImageSizeAndFallsBackToAltText) {
   ASSERT_EQ(elements.size(), 1u);
   const auto* output =
       static_cast<MarkdownParagraphElement*>(elements[0].get())->GetParagraph();
-  ASSERT_EQ(output->GetCharCount(), 1u);
+  ASSERT_EQ(output->CharCount(), 1u);
   MarkdownLayout(document.get()).Layout(400, 400, -1);
   EXPECT_FLOAT_EQ(loader.desire_width_, -1);
   EXPECT_FLOAT_EQ(loader.desire_height_, -1);
-  EXPECT_EQ(output->GetCharCount(), 1u);
+  EXPECT_EQ(output->CharCount(), 1u);
   EXPECT_EQ(document->GetContentByCharPos(0, 1), "fallback\n");
   EXPECT_GT(document->GetPage()->GetLayoutWidth(), 0);
 }

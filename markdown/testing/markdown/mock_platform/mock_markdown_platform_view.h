@@ -35,7 +35,7 @@ class MockMarkdownPlatformView : public MarkdownPlatformView {
   void RequestDraw() override;
 
   void Align(float left, float top) override;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
   // Recorded layout results for test assertions.
   PointF GetAlignedPosition();
@@ -79,7 +79,7 @@ class MockMarkdownCustomView : public MockMarkdownPlatformView,
 
   void AttachDrawable(std::shared_ptr<MarkdownDrawable> drawable) override;
   void Align(float left, float top) override;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
   MarkdownCustomViewHandle* GetCustomViewHandle() override { return this; }
 
@@ -99,7 +99,7 @@ class MockInlineView : public MockMarkdownPlatformView {
   }
   ~MockInlineView() override = default;
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
   std::string id_;
   float width_;
@@ -162,7 +162,7 @@ class MockMarkdownMainView : public MockMarkdownCustomView,
   MeasureResult OnMeasure(MeasureSpec spec) override;
 
  public:
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
   size_t GetSubviewCount() const { return subviews_.size(); }
   MockMarkdownPlatformView* FindSubviewByTop(float top) const;

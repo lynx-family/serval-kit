@@ -313,9 +313,9 @@ void MarkdownCaseBuilder::UpdateSteps(Value* steps) {
       .value =
           MeasureSpec{
               .width_ = attributes_.width,
-              .width_mode_ = tttext::LayoutMode::kAtMost,
+              .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
               .height_ = attributes_.height,
-              .height_mode_ = tttext::LayoutMode::kAtMost,
+              .height_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
           },
   });
   actions.emplace_back(MarkdownAction{
@@ -360,9 +360,9 @@ MarkdownAction MarkdownCaseBuilder::ReadAction(ValueMap& action) const {
     float width = action["width"]->GetDouble();
     float height = action["height"]->GetDouble();
     result.value = MeasureSpec{.width_ = width,
-                               .width_mode_ = tttext::LayoutMode::kAtMost,
+                               .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
                                .height_ = height,
-                               .height_mode_ = tttext::LayoutMode::kAtMost};
+                               .height_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST};
   } else if (type == "modify_visible_rect") {
     result.type = MarkdownActionType::kModifyVisibleRect;
     float left = action["left"]->GetDouble();

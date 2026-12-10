@@ -21,7 +21,7 @@ class AlignedInlineView final : public MarkdownDrawable {
     return vertical_align_;
   }
   float GetVerticalAlignLength() const override { return length_; }
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {}
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {}
   void Align(float x, float y) override {
     ++align_count_;
     position_ = {x, y};
@@ -78,13 +78,12 @@ TEST(MarkdownInlineViewRenderTest, MeasuresCustomCursorOncePerPageLayout) {
   for (float width : {200.f, 300.f}) {
     const int expected_count = loader.view_->measure_count_ + 1;
     measurer.Measure(
-        {.width_ = width, .width_mode_ = tttext::LayoutMode::kDefinite});
+        {.width_ = width, .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
     ASSERT_EQ(loader.view_->measure_count_, expected_count);
     EXPECT_FLOAT_EQ(loader.view_->last_spec_.width_, width);
-    EXPECT_EQ(loader.view_->last_spec_.width_mode_,
-              tttext::LayoutMode::kAtMost);
+    EXPECT_EQ(loader.view_->last_spec_.width_mode_, TEXTRA_LAYOUT_MODE_AT_MOST);
     EXPECT_EQ(loader.view_->last_spec_.height_mode_,
-              tttext::LayoutMode::kIndefinite);
+              TEXTRA_LAYOUT_MODE_INDEFINITE);
     renderer.SetDocument(measurer.GetDocument());
     for (int step : {1, 2}) {
       renderer.SetMarkdownAnimationStep(step);
@@ -109,8 +108,7 @@ TEST(MarkdownInlineViewRenderTest, TableScrollUpdatesBoundsWithoutLayout) {
   measurer.SetContent(
       "| first | second | third |\n| --- | --- | --- |\n"
       "| ![](inlineview://view) | content | content |\n");
-  measurer.Measure(
-      {.width_ = 200, .width_mode_ = tttext::LayoutMode::kDefinite});
+  measurer.Measure({.width_ = 200, .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
   measurer.Align();
   auto document = measurer.GetDocument();
   ASSERT_EQ(document->GetInlineViews().size(), 1u);
@@ -159,7 +157,7 @@ TEST_P(MarkdownInlineViewTest, AlignsUsingSurroundingFontSizeAfterRelayout) {
       SCOPED_TRACE(width);
       MeasureSpec spec;
       spec.width_ = width;
-      spec.width_mode_ = tttext::LayoutMode::kDefinite;
+      spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
       measurer.Measure(spec);
       measurer.Align();
 
@@ -170,10 +168,10 @@ TEST_P(MarkdownInlineViewTest, AlignsUsingSurroundingFontSizeAfterRelayout) {
       ASSERT_EQ(document->GetInlineViews().size(), 1u);
       auto* region = static_cast<MarkdownPageParagraphRegion*>(
           document->GetPage()->GetRegion(0));
-      ASSERT_EQ(region->region_->GetLineCount(), 1u);
-      auto* line = region->region_->GetLine(0);
+      ASSERT_EQ(region->region_->LineCount(), 1u);
+      const auto line = region->region_->Line(0);
       const auto expected_top =
-          region->rect_.GetTop() + line->GetLineBaseLine() -
+          region->rect_.GetTop() + line.baseline -
           (heading ? GetParam().heading_baseline : GetParam().normal_baseline);
       const auto origin = document->GetInlineViewOrigin("view");
       EXPECT_NEAR(origin.second, expected_top, 0.001f);
@@ -198,7 +196,7 @@ TEST_P(MarkdownInlineViewTest, BlockViewsKeepMeasuredBaseline) {
   measurer.SetContent("![](blockview://view)");
   MeasureSpec spec;
   spec.width_ = 400;
-  spec.width_mode_ = tttext::LayoutMode::kDefinite;
+  spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
   measurer.Measure(spec);
 
   auto document = measurer.GetDocument();
@@ -206,9 +204,9 @@ TEST_P(MarkdownInlineViewTest, BlockViewsKeepMeasuredBaseline) {
   EXPECT_TRUE(document->GetInlineViews().front().is_block_view_);
   auto* region = static_cast<MarkdownPageParagraphRegion*>(
       document->GetPage()->GetRegion(0));
-  auto* line = region->region_->GetLine(0);
+  const auto line = region->region_->Line(0);
   EXPECT_NEAR(document->GetInlineViewOrigin("view").second,
-              region->rect_.GetTop() + line->GetLineBaseLine() - 11, 0.001f);
+              region->rect_.GetTop() + line.baseline - 11, 0.001f);
 }
 
 INSTANTIATE_TEST_SUITE_P(

@@ -17,7 +17,7 @@ class MarkdownTableRegion;
 class MarkdownTextAttachment;
 class MarkdownDrawer {
  public:
-  MarkdownDrawer(tttext::ICanvasHelper* canvas, MarkdownContext* context)
+  MarkdownDrawer(MarkdownCanvas* canvas, MarkdownContext* context)
       : canvas_(canvas), context_(context), painter_(nullptr) {}
   virtual ~MarkdownDrawer() = default;
 
@@ -28,8 +28,7 @@ class MarkdownDrawer {
  protected:
   void DrawQuoteLine(const MarkdownQuoteBorder& border);
   void DrawBorder(const MarkdownPageRegionBorder& border);
-  void DrawRegion(const MarkdownPageRegion& region,
-                  tttext::LayoutDrawer* drawer);
+  void DrawRegion(const MarkdownPageRegion& region);
   void DrawTableBorder(const MarkdownTableRegion& table,
                        const MarkdownElement& element, int32_t row_count);
   void DrawTableBackground(const MarkdownTableRegion& table,
@@ -37,10 +36,8 @@ class MarkdownDrawer {
   void DrawCellBackground(const MarkdownTableRegion& table,
                           const MarkdownElement& element, int32_t row_count);
   virtual void DrawTable(const MarkdownTableRegion& table,
-                         const MarkdownElement& element,
-                         tttext::LayoutDrawer* drawer, int32_t row_count);
-  virtual void DrawTextRegion(tttext::LayoutRegion* page,
-                              tttext::LayoutDrawer* drawer);
+                         const MarkdownElement& element, int32_t row_count);
+  virtual void DrawTextRegion(MarkdownTextRegion* page);
   virtual void DrawAttachment(const MarkdownPage& page,
                               MarkdownTextAttachment* attachment);
   virtual void DrawAttachmentOnRegion(const MarkdownPage& page,
@@ -49,9 +46,9 @@ class MarkdownDrawer {
                                       int32_t region_char_end);
   virtual int32_t GetAttachmentMaxCharCount(const MarkdownPage& page) const;
 
-  tttext::ICanvasHelper* canvas_;
+  MarkdownCanvas* canvas_;
   MarkdownContext* context_;
-  std::unique_ptr<tttext::Painter> painter_;
+  std::unique_ptr<MarkdownPaint> painter_;
   bool terminated_{false};
 };
 }  // namespace serval::markdown

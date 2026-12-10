@@ -125,9 +125,9 @@ PointF MarkdownDocument::GetElementOrigin(int32_t char_index, bool is_block) {
 
 PointF MarkdownDocument::GetTruncationOrigin() {
   auto page = GetPage();
-  if (!truncation_delegate_ || page == nullptr || page->regions_.empty()) {
+  if (page == nullptr || page->regions_.empty() || para_vec_.empty() ||
+      !truncation_handle_)
     return PointF{0.f, 0.f};
-  }
   auto char_count = MarkdownSelection::GetPageCharCount(page.get());
   if (static_cast<uint32_t>(char_count) >=
       para_vec_.back()->GetCharStart() + para_vec_.back()->GetCharCount()) {
@@ -138,8 +138,16 @@ PointF MarkdownDocument::GetTruncationOrigin() {
   if (last_element->GetType() == MarkdownElementType::kParagraph) {
     auto left_offset = last_region->rect_.GetLeft();
     auto top_offset = last_region->rect_.GetTop();
-    return {truncation_delegate_->GetXOffset() + left_offset,
-            top_offset + truncation_delegate_->GetYOffset()};
+    auto* paragraph_region =
+        static_cast<MarkdownPageParagraphRegion*>(last_region);
+    textra_point_t position{};
+    if (paragraph_region->region_ &&
+        textra_layout_region_get_delegate_position(
+            paragraph_region->region_->get(), truncation_handle_.get(),
+            &position) == TEXTRA_STATUS_OK)
+      return {position.x + left_offset +
+                  (last_region->scroll_x_ ? last_region->scroll_x_offset_ : 0),
+              position.y + top_offset};
   }
   return {0.f, 0.f};
 }
@@ -269,6 +277,7 @@ void MarkdownDocument::ClearForParse() {
   images_.clear();
 
   truncation_text_.clear();
+  truncation_handle_.reset();
   truncation_delegate_.reset();
   truncation_placeholder_.reset();
   truncation_pending_ = false;
@@ -276,7 +285,8 @@ void MarkdownDocument::ClearForParse() {
       MarkdownTruncationType::kView) {
     // Paragraph styles are copied during parsing. Mark the styles that use the
     // custom ellipsis, then give TTText the platform view itself during layout.
-    truncation_placeholder_ = std::make_shared<MarkdownEmptySpaceDelegate>(0);
+    truncation_placeholder_ =
+        BindInlineObject(std::make_shared<MarkdownEmptySpaceDelegate>(0));
     truncation_pending_ = true;
   } else {
     UpdateTruncation(0);
@@ -286,31 +296,40 @@ void MarkdownDocument::ClearForParse() {
 void MarkdownDocument::MeasureParagraphDelegates(
     MarkdownParagraphElement& paragraph, float width, float height) {
   paragraph.MeasureDelegates({.width_ = width,
-                              .width_mode_ = tttext::LayoutMode::kAtMost,
+                              .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
                               .height_ = height});
-  ResolveParagraphTruncation(paragraph.GetParagraph()->GetParagraphStyle(),
-                             width);
+  if (auto* text = paragraph.GetParagraph()) {
+    ResolveParagraphTruncation(text->style(), width);
+  }
 }
 
-void MarkdownDocument::ResolveParagraphTruncation(tttext::ParagraphStyle& style,
-                                                  float width) {
-  if (truncation_placeholder_ &&
-      style.GetEllipsisDelegate() == truncation_placeholder_) {
+void MarkdownDocument::ResolveParagraphTruncation(
+    textra_paragraph_style_t* style, float width) {
+  serval::text::RunDelegate ellipsis;
+  if (serval::text::CreateHandle(ellipsis,
+                                 textra_paragraph_style_get_ellipsis_delegate,
+                                 style) != TEXTRA_STATUS_OK) {
+    return;
+  }
+  if (ellipsis.get() == truncation_placeholder_.get()) {
     if (truncation_pending_) {
       UpdateTruncation(width);
     }
-    style.SetEllipsis(truncation_delegate_);
+    textra_paragraph_style_set_ellipsis_delegate(style,
+                                                 truncation_handle_.get());
+  } else if (ellipsis.get() != truncation_handle_.get()) {
+    return;
   }
-  if (truncation_delegate_ &&
-      style.GetEllipsisDelegate() == truncation_delegate_) {
+  if (truncation_delegate_) {
     truncation_delegate_->Measure(
-        {.width_ = width, .width_mode_ = tttext::LayoutMode::kAtMost});
+        {.width_ = width, .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST});
   }
 }
 
 void MarkdownDocument::UpdateTruncation(float width) {
   truncation_pending_ = false;
   const auto& truncation = style_.truncation_.truncation_;
+  truncation_handle_.reset();
   truncation_delegate_.reset();
   truncation_text_.clear();
   if (truncation.truncation_type_ == MarkdownTruncationType::kText) {
@@ -319,6 +338,9 @@ void MarkdownDocument::UpdateTruncation(float width) {
              loader_) {
     truncation_delegate_ = loader_->LoadInlineView(
         truncation.content_.c_str(), width, MeasureSpec::LAYOUT_MAX_SIZE);
+    if (truncation_delegate_) {
+      truncation_handle_ = BindInlineObject(truncation_delegate_);
+    }
   }
 }
 
@@ -543,9 +565,10 @@ void MarkdownDocument::ApplyStyleInRange(const MarkdownBaseStylePart& style,
     start -= para->GetCharStart();
     auto paragraph =
         static_cast<MarkdownParagraphElement*>(para.get())->GetParagraph();
-    tttext::Style run_style;
-    MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(this, style, &run_style);
-    paragraph->ApplyStyleInRange(run_style, start, count);
+    auto run_style = NewMarkdownTextStyle();
+    MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(this, style,
+                                                       run_style.get());
+    paragraph->ApplyPaint(run_style.get(), start, count);
   }
 }
 

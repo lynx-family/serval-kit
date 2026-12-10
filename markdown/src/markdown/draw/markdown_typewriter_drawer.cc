@@ -9,8 +9,9 @@
 namespace serval::markdown {
 
 PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
-    tttext::TextLine* cursor_line, serval::markdown::PointF cursor_position,
-    PointF region_offset, const MarkdownDrawable* cursor, float page_width,
+    const MarkdownLineMetrics* cursor_line,
+    serval::markdown::PointF cursor_position, PointF region_offset,
+    const MarkdownDrawable* cursor, float page_width,
     MarkdownVerticalAlign align) {
   auto cursor_width = cursor->GetAdvance();
   auto cursor_ascent = -cursor->GetAscent();
@@ -19,25 +20,24 @@ PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
     if (cursor_width + cursor_position.x_ + region_offset.x_ > page_width) {
       // cursor need move to next line
       cursor_position.x_ = 0;
-      cursor_position.y_ = cursor_line->GetLineBottom() + cursor_ascent;
+      cursor_position.y_ = cursor_line->bottom + cursor_ascent;
     } else {
       // apply vertical align
       switch (align) {
         case MarkdownVerticalAlign::kTop:
-          cursor_position.y_ = cursor_line->GetLineTop() + cursor_ascent;
+          cursor_position.y_ = cursor_line->top + cursor_ascent;
           break;
         case MarkdownVerticalAlign::kBottom:
-          cursor_position.y_ = cursor_line->GetLineBottom() - cursor_descent;
+          cursor_position.y_ = cursor_line->bottom - cursor_descent;
           break;
         case MarkdownVerticalAlign::kCenter:
-          cursor_position.y_ =
-              (cursor_line->GetLineTop() + cursor_line->GetLineBottom() -
-               cursor_descent + cursor_ascent) /
-              2;
+          cursor_position.y_ = (cursor_line->top + cursor_line->bottom -
+                                cursor_descent + cursor_ascent) /
+                               2;
           break;
         case MarkdownVerticalAlign::kBaseline:
         default:
-          cursor_position.y_ = cursor_line->GetLineBaseLine();
+          cursor_position.y_ = cursor_line->baseline;
           break;
       }
     }
@@ -48,22 +48,19 @@ PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
 
 std::unique_ptr<MarkdownDrawable> MarkdownCharTypewriterDrawer::CreateEllipsis(
     float text_size, uint32_t color) {
-  auto paragraph = tttext::Paragraph::Create();
-  tttext::Style style;
-  style.SetFontDescriptor(
-      tttext::FontDescriptor{{}, tttext::FontStyle::Normal(), 0});
-  style.SetTextSize(text_size);
-  style.SetForegroundColor(tttext::TTColor(color));
-  paragraph->AddTextRun(&style, "…");
+  auto paragraph = std::make_unique<MarkdownTextParagraph>();
+  auto style = NewMarkdownTextStyle();
+  textra_style_set_text_size(style.get(), text_size);
+  textra_style_set_foreground_color(style.get(), color);
+  paragraph->AppendText(style.get(), "…");
   return std::make_unique<MarkdownTextDelegate>(context_, std::move(paragraph),
                                                 -1, -1);
 }
 
 MarkdownCharTypewriterDrawer::MarkdownCharTypewriterDrawer(
-    MarkdownContext* context, tttext::ICanvasHelper* canvas,
-    int32_t max_char_count, MarkdownResourceLoader* loader,
-    const MarkdownTypewriterCursorStyle& style, bool draw_cursor_if_complete,
-    MarkdownDrawable* custom_typewriter_cursor)
+    MarkdownContext* context, MarkdownCanvas* canvas, int32_t max_char_count,
+    MarkdownResourceLoader* loader, const MarkdownTypewriterCursorStyle& style,
+    bool draw_cursor_if_complete, MarkdownDrawable* custom_typewriter_cursor)
     : MarkdownDrawer(canvas, context),
       style_(&style),
       max_char_count_(max_char_count),
@@ -88,16 +85,16 @@ void MarkdownCharTypewriterDrawer::DrawTypewriterCursor() {
   }
 }
 
-void MarkdownCharTypewriterDrawer::DrawTextRegion(
-    tttext::LayoutRegion* page, tttext::LayoutDrawer* drawer) {
+void MarkdownCharTypewriterDrawer::DrawTextRegion(MarkdownTextRegion* page) {
   if (page == nullptr || terminated_)
     return;
-  for (uint32_t i = 0; i < page->GetLineCount(); i++) {
-    auto* line = page->GetLine(i);
+  for (uint32_t i = 0; i < page->LineCount(); i++) {
+    const auto line = page->Line(i);
     const auto char_count =
         std::min(max_char_count_ - draw_char_count_,
-                 static_cast<int32_t>(line->GetCharCount()));
-    drawer->DrawTextLine(line, 0, char_count);
+                 static_cast<int32_t>(line.end_char - line.start_char));
+    const textra_text_range_t range{0, static_cast<uint32_t>(char_count)};
+    canvas_->DrawLine(page->get(), i, &range);
     draw_char_count_ += char_count;
     if (draw_char_count_ == max_char_count_) {
       terminated_ = true;
@@ -108,10 +105,9 @@ void MarkdownCharTypewriterDrawer::DrawTextRegion(
 
 void MarkdownCharTypewriterDrawer::DrawTable(const MarkdownTableRegion& table,
                                              const MarkdownElement& element,
-                                             tttext::LayoutDrawer* drawer,
                                              int32_t row_count) {
   row_count = GetVisibleTableRowCount(element);
-  MarkdownDrawer::DrawTable(table, element, drawer, row_count);
+  MarkdownDrawer::DrawTable(table, element, row_count);
 }
 
 void MarkdownCharTypewriterDrawer::DrawRegion(const MarkdownPage& page,
@@ -154,32 +150,39 @@ PointF MarkdownCharTypewriterDrawer::CalculateCursorPosition(
   }
   auto& region_info = region_infos.back();
   auto* region = region_info.region_;
-  if (region->GetLineCount() == 0) {
+  if (region->LineCount() == 0) {
     max_draw_height_ = region_info.row_bottom_ >= 0 ? region_info.row_bottom_
                                                     : region_info.offset_.y_;
     return region_info.offset_;
   }
   auto char_index_in_region = max_char_count - region_info.char_pos_offset_;
-  tttext::TextLine* line = nullptr;
-  for (uint32_t i = 0; i < region->GetLineCount(); i++) {
-    line = region->GetLine(i);
-    if (static_cast<int32_t>(line->GetEndCharPos()) > char_index_in_region) {
+  MarkdownLineMetrics line{};
+  uint32_t line_index = 0;
+  for (uint32_t i = 0; i < region->LineCount(); i++) {
+    line = region->Line(i);
+    line_index = i;
+    if (static_cast<int32_t>(line.end_char) > char_index_in_region) {
       break;
     }
   }
   max_draw_height_ = region_info.row_bottom_ >= 0
                          ? region_info.row_bottom_
-                         : region_info.offset_.y_ + line->GetLineBottom();
-  float bounding_rect[4];
-  line->GetCharBoundingRect(bounding_rect, char_index_in_region);
-  auto [left, top, width, height] = bounding_rect;
-  typewriter_cursor_ =
-      LoadTypewriterCursor((height > 0 ? height : line->GetLineHeight()) / 1.2,
-                           tttext::TTColor::BLACK);
+                         : region_info.offset_.y_ + line.bottom;
+  textra_rect_t bounds{};
+  const textra_text_range_t range{
+      static_cast<uint32_t>(char_index_in_region),
+      static_cast<uint32_t>(char_index_in_region + 1)};
+  textra_text_line_get_bounds(region->get(), line_index, &range, TEXTRA_FALSE,
+                              &bounds);
+  const auto width = bounds.right - bounds.left;
+  const auto height = bounds.bottom - bounds.top;
+  const auto left = bounds.left;
+  typewriter_cursor_ = LoadTypewriterCursor(
+      (height > 0 ? height : (line.bottom - line.top)) / 1.2, 0xff000000u);
   auto cursor_x = left + width;
-  auto cursor_y = line->GetLineBaseLine();
+  auto cursor_y = line.baseline;
   auto cursor_position = CalculateCursorPosition(
-      line, {cursor_x, cursor_y}, region_info.offset_, typewriter_cursor_,
+      &line, {cursor_x, cursor_y}, region_info.offset_, typewriter_cursor_,
       page_->GetMaxWidth(),
       style_ != nullptr ? style_->typewriter_cursor_.vertical_align_
                         : MarkdownVerticalAlign::kBaseline);
@@ -230,7 +233,7 @@ MarkdownDrawable* MarkdownCharTypewriterDrawer::LoadTypewriterCursor(
   default_typewriter_cursor_ = CreateEllipsis(size, color);
   default_typewriter_cursor_->Measure(
       {.width_ = page_->GetMaxWidth(),
-       .width_mode_ = tttext::LayoutMode::kAtMost});
+       .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST});
   return default_typewriter_cursor_.get();
 }
 

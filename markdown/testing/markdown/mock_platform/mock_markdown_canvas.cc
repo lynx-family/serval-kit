@@ -6,11 +6,72 @@
 #include "markdown/draw/markdown_path.h"
 #include "markdown/element/markdown_document.h"
 #include "markdown/utils/markdown_string_utils.h"
+#include "mock_markdown_font.h"
 #include "rapidjson/prettywriter.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
 namespace serval::markdown::testing {
+textra_canvas_options_t MockMarkdownCanvas::NativeOptions() {
+  static const auto api = [] {
+    textra_backend_canvas_api_t api{};
+    api.struct_size = sizeof(api);
+    api.version = TEXTRA_ABI_VERSION;
+    api.save = [](void* owner) {
+      static_cast<MockMarkdownCanvas*>(owner)->Save();
+      return TEXTRA_STATUS_OK;
+    };
+    api.restore = [](void* owner) {
+      static_cast<MockMarkdownCanvas*>(owner)->Restore();
+      return TEXTRA_STATUS_OK;
+    };
+    api.translate = [](void* owner, float x, float y) {
+      static_cast<MockMarkdownCanvas*>(owner)->Translate(x, y);
+      return TEXTRA_STATUS_OK;
+    };
+    api.clip_rect = [](void* owner, float l, float t, float r, float b,
+                       textra_bool_t antialias) {
+      static_cast<MockMarkdownCanvas*>(owner)->ClipRect(l, t, r, b, antialias);
+      return TEXTRA_STATUS_OK;
+    };
+    api.draw_line = [](void* owner, float x1, float y1, float x2, float y2,
+                       const textra_paint_t* paint) {
+      static_cast<MockMarkdownCanvas*>(owner)->DrawLine(x1, y1, x2, y2, paint);
+      return TEXTRA_STATUS_OK;
+    };
+    api.draw_rect = [](void* owner, float l, float t, float r, float b,
+                       const textra_paint_t* paint) {
+      static_cast<MockMarkdownCanvas*>(owner)->DrawRect(l, t, r, b, paint);
+      return TEXTRA_STATUS_OK;
+    };
+    api.draw_circle = [](void* owner, float x, float y, float radius,
+                         const textra_paint_t* paint) {
+      static_cast<MockMarkdownCanvas*>(owner)->DrawCircle(x, y, radius, paint);
+      return TEXTRA_STATUS_OK;
+    };
+    api.draw_round_rect = [](void* owner, float l, float t, float r, float b,
+                             float radius, const textra_paint_t* paint) {
+      static_cast<MockMarkdownCanvas*>(owner)->DrawRoundRect(l, t, r, b, radius,
+                                                             paint);
+      return TEXTRA_STATUS_OK;
+    };
+    api.draw_glyphs = [](void* owner, const textra_font_t* font, uint32_t count,
+                         const uint16_t* glyphs, textra_write_direction_t,
+                         float ox, float oy, const float* x, const float* y,
+                         const textra_paint_t* paint) {
+      static_cast<MockMarkdownCanvas*>(owner)->DrawGlyphs(font, count, glyphs,
+                                                          ox, oy, x, y, paint);
+      return TEXTRA_STATUS_OK;
+    };
+    return api;
+  }();
+  textra_canvas_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = MockMarkdownBackend();
+  options.native_canvas = this;
+  options.callbacks = &api;
+  return options;
+}
 
 rapidjson::Value MockMarkdownCanvas::MakeRect(float left, float top,
                                               float right, float bottom) {
@@ -32,30 +93,41 @@ rapidjson::Value MockMarkdownCanvas::MakePoint(float x, float y) {
   value.AddMember("y", y + context_.translate_.y_, allocator);
   return value;
 }
-std::string FillStyleToString(tttext::FillStyle fill_style) {
-  switch (fill_style) {
-    case tttext::FillStyle::kFill:
-      return "fill";
-    case tttext::FillStyle::kStroke:
-      return "stroke";
-    case tttext::FillStyle::kStrokeAndFill:
-      return "both";
-  }
-  return "";
-}
-rapidjson::Value MockMarkdownCanvas::MakePainter(tttext::Painter* painter) {
+rapidjson::Value MockMarkdownCanvas::MakePainter(
+    const textra_paint_t* painter) {
   auto& allocator = result_.GetAllocator();
   rapidjson::Value value;
   value.SetObject();
   if (painter == nullptr)
     return value;
-  value.AddMember("stroke_width", painter->GetStrokeWidth(), allocator);
-  value.AddMember("fill_color", painter->GetFillColor(), allocator);
-  value.AddMember("stroke_color", painter->GetStrokeColor(), allocator);
-  value.AddMember("text_size", painter->GetTextSize(), allocator);
-  value.AddMember("bold", painter->IsBold(), allocator);
-  value.AddMember("italic", painter->IsItalic(), allocator);
+  float stroke_width = 0, text_size = 14;
+  uint32_t fill_color = 0, stroke_color = 0;
+  textra_bool_t bold = TEXTRA_FALSE, italic = TEXTRA_FALSE;
+  textra_paint_get_stroke_width(painter, &stroke_width);
+  textra_paint_get_text_size(painter, &text_size);
+  textra_paint_get_fill_color(painter, &fill_color);
+  textra_paint_get_stroke_color(painter, &stroke_color);
+  textra_paint_get_fake_bold(painter, &bold);
+  textra_paint_get_fake_italic(painter, &italic);
+  value.AddMember("stroke_width", stroke_width, allocator);
+  value.AddMember("fill_color", fill_color, allocator);
+  value.AddMember("stroke_color", stroke_color, allocator);
+  value.AddMember("text_size", text_size, allocator);
+  value.AddMember("bold", bold != 0, allocator);
+  value.AddMember("italic", italic != 0, allocator);
   return value;
+}
+rapidjson::Value MockMarkdownCanvas::MakePainter(const MarkdownPaint* painter) {
+  if (!painter)
+    return MakePainter(static_cast<const textra_paint_t*>(nullptr));
+  serval::text::Paint view;
+  if (serval::text::CreateHandle(view, textra_paint_create) != TEXTRA_STATUS_OK)
+    return MakePainter(static_cast<const textra_paint_t*>(nullptr));
+  textra_paint_set_stroke_width(view.get(), painter->GetStrokeWidth());
+  textra_paint_set_fill_color(view.get(), painter->GetFillColor());
+  textra_paint_set_stroke_color(view.get(), painter->GetStrokeColor());
+  textra_paint_set_text_size(view.get(), 14);
+  return MakePainter(view.get());
 }
 rapidjson::Value MockMarkdownCanvas::MakePoints(float* x, float* y,
                                                 uint32_t count) {
@@ -109,9 +181,6 @@ std::string MockMarkdownCanvas::GetResult() const {
   return s.GetString();
 }
 
-std::unique_ptr<tttext::Painter> MockMarkdownCanvas::CreatePainter() {
-  return std::make_unique<tttext::Painter>();
-}
 void MockMarkdownCanvas::StartPaint() {
   result_.SetArray();
   current_.SetArray();
@@ -131,9 +200,7 @@ void MockMarkdownCanvas::Restore() {
 void MockMarkdownCanvas::Translate(const float dx, const float dy) {
   context_.translate_ += PointF{dx, dy};
 }
-void MockMarkdownCanvas::Scale(float sx, float sy) {}
-void MockMarkdownCanvas::Rotate(float degrees) {}
-void MockMarkdownCanvas::Skew(float sx, float sy) {}
+
 void MockMarkdownCanvas::ClipRect(float left, float top, float right,
                                   float bottom, bool doAntiAlias) {
   rapidjson::Value op;
@@ -143,14 +210,9 @@ void MockMarkdownCanvas::ClipRect(float left, float top, float right,
                result_.GetAllocator());
   current_.PushBack(op, result_.GetAllocator());
 }
-void MockMarkdownCanvas::Clear() {}
-void MockMarkdownCanvas::ClearRect(float left, float top, float right,
-                                   float bottom) {}
-void MockMarkdownCanvas::FillRect(float left, float top, float right,
-                                  float bottom, uint32_t color) {}
-void MockMarkdownCanvas::DrawColor(uint32_t color) {}
+
 void MockMarkdownCanvas::DrawLine(float x1, float y1, float x2, float y2,
-                                  tttext::Painter* painter) {
+                                  const textra_paint_t* painter) {
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "line", result_.GetAllocator());
@@ -160,7 +222,7 @@ void MockMarkdownCanvas::DrawLine(float x1, float y1, float x2, float y2,
   current_.PushBack(op, result_.GetAllocator());
 }
 void MockMarkdownCanvas::DrawRect(float left, float top, float right,
-                                  float bottom, tttext::Painter* painter) {
+                                  float bottom, const textra_paint_t* painter) {
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "rect", result_.GetAllocator());
@@ -169,10 +231,9 @@ void MockMarkdownCanvas::DrawRect(float left, float top, float right,
   op.AddMember("painter", MakePainter(painter), result_.GetAllocator());
   current_.PushBack(op, result_.GetAllocator());
 }
-void MockMarkdownCanvas::DrawOval(float left, float top, float right,
-                                  float bottom, tttext::Painter* painter) {}
+
 void MockMarkdownCanvas::DrawCircle(float x, float y, float radius,
-                                    tttext::Painter* painter) {
+                                    const textra_paint_t* painter) {
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "circle", result_.GetAllocator());
@@ -181,44 +242,29 @@ void MockMarkdownCanvas::DrawCircle(float x, float y, float radius,
   op.AddMember("painter", MakePainter(painter), result_.GetAllocator());
   current_.PushBack(op, result_.GetAllocator());
 }
-void MockMarkdownCanvas::DrawArc(float left, float top, float right,
-                                 float bottom, float startAngle,
-                                 float sweepAngle, bool useCenter,
-                                 tttext::Painter* painter) {}
-void MockMarkdownCanvas::DrawPath(tttext::Path* path,
-                                  tttext::Painter* painter) {}
-void MockMarkdownCanvas::DrawArcTo(float start_x, float start_y, float mid_x,
-                                   float mid_y, float end_x, float end_y,
-                                   float radius, tttext::Painter* painter) {}
-void MockMarkdownCanvas::DrawText(const tttext::ITypefaceHelper* font,
-                                  const char* text, uint32_t text_bytes,
-                                  float x, float y, tttext::Painter* painter) {}
-void MockMarkdownCanvas::DrawGlyphs(const tttext::ITypefaceHelper* font,
+
+void MockMarkdownCanvas::DrawGlyphs(const textra_font_t* font,
                                     uint32_t glyph_count,
-                                    const uint16_t* glyphs, const char* text,
-                                    uint32_t text_bytes, float origin_x,
-                                    float origin_y, float* x, float* y,
-                                    tttext::Painter* painter) {
+                                    const uint16_t* glyphs, float origin_x,
+                                    float origin_y, const float* x,
+                                    const float* y,
+                                    const textra_paint_t* painter) {
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "glyphs", result_.GetAllocator());
   const auto t = U16StringToU8(std::u16string_view(
       reinterpret_cast<const char16_t*>(glyphs), glyph_count));
   op.AddMember("text", t, result_.GetAllocator());
-  op.AddMember("font", MakeFont(font->GetUniqueId()), result_.GetAllocator());
+  op.AddMember("font", MakeFont(0), result_.GetAllocator());
   op.AddMember("origin", MakePoint(origin_x, origin_y), result_.GetAllocator());
   op.AddMember("painter", MakePainter(painter), result_.GetAllocator());
+  op["painter"]["text_size"].SetFloat(textra_font_get_size(font));
   current_.PushBack(op, result_.GetAllocator());
 }
-void MockMarkdownCanvas::DrawRunDelegate(const tttext::RunDelegate* delegate,
-                                         float left, float top, float right,
-                                         float bottom,
-                                         tttext::Painter* painter) {}
-void MockMarkdownCanvas::DrawBackgroundDelegate(
-    const tttext::RunDelegate* delegate, tttext::Painter* painter) {}
+
 void MockMarkdownCanvas::DrawImage(const char* src, float left, float top,
                                    float right, float bottom,
-                                   tttext::Painter* painter) {
+                                   const textra_paint_t* painter) {
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "image", result_.GetAllocator());
@@ -237,13 +283,10 @@ void MockMarkdownCanvas::DrawView(const char* src, float left, float top,
                result_.GetAllocator());
   current_.PushBack(op, result_.GetAllocator());
 }
-void MockMarkdownCanvas::DrawImageRect(
-    const char* src, float src_left, float src_top, float src_right,
-    float src_bottom, float dst_left, float dst_top, float dst_right,
-    float dst_bottom, tttext::Painter* painter, bool srcRectPercent) {}
+
 void MockMarkdownCanvas::DrawRoundRect(float left, float top, float right,
                                        float bottom, float radius,
-                                       tttext::Painter* painter) {
+                                       const textra_paint_t* painter) {
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "round rect", result_.GetAllocator());
@@ -261,9 +304,9 @@ void MockMarkdownCanvas::ClipPath(MarkdownPath* path) {
   current_.PushBack(op, result_.GetAllocator());
 }
 
-void MockMarkdownCanvas::DrawDelegateOnPath(tttext::RunDelegate* run_delegate,
+void MockMarkdownCanvas::DrawDelegateOnPath(MarkdownInlineObject* run_delegate,
                                             MarkdownPath* path,
-                                            tttext::Painter* painter) {
+                                            MarkdownPaint* painter) {
   ClipPath(path);
   const auto* delegate = static_cast<const MockDelegate*>(run_delegate);
   if (delegate != nullptr && delegate->type_ == MockDelegateType::kGradient) {
@@ -280,7 +323,7 @@ void MockMarkdownCanvas::DrawDelegateOnPath(tttext::RunDelegate* run_delegate,
 }
 
 void MockMarkdownCanvas::DrawMarkdownPath(MarkdownPath* path,
-                                          tttext::Painter* painter) {
+                                          MarkdownPaint* painter) {
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "draw path", result_.GetAllocator());
@@ -290,7 +333,7 @@ void MockMarkdownCanvas::DrawMarkdownPath(MarkdownPath* path,
 }
 
 void MockMarkdownCanvas::DrawLinearGradientOnRect(
-    MarkdownLinearGradient* gradient, RectF rect, tttext::Painter* painter) {
+    MarkdownLinearGradient* gradient, RectF rect, MarkdownPaint* painter) {
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "gradient rect", result_.GetAllocator());
@@ -305,7 +348,7 @@ void MockMarkdownCanvas::DrawLinearGradientOnRect(
 
 void MockMarkdownCanvas::DrawLinearGradientOnPath(
     MarkdownLinearGradient* gradient, MarkdownPath* path, RectF bounds,
-    tttext::Painter* painter) {
+    MarkdownPaint* painter) {
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "gradient path", result_.GetAllocator());

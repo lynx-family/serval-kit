@@ -97,8 +97,8 @@ void AndroidMarkdownMeasurer::Initialize(JNIEnv* env) {
   methods_.load_inline_view_ = env->GetMethodID(
       clazz, "loadInlineView",
       "(Ljava/lang/String;)Lcom/lynx/markdown/IMarkdownViewHandle;");
-  methods_.load_font_ =
-      env->GetMethodID(clazz, "loadFont", "(Ljava/lang/String;II)J");
+  methods_.load_font_ = env->GetMethodID(
+      clazz, "loadFont", "(Ljava/lang/String;II)Landroid/graphics/Typeface;");
   methods_.on_parse_end_ = env->GetMethodID(clazz, "onParseEnd", "()V");
   methods_.on_text_overflow_ =
       env->GetMethodID(clazz, "onTextOverflow", "(I)V");
@@ -208,16 +208,16 @@ std::shared_ptr<AndroidMarkdownView> AndroidMarkdownMeasurer::LoadInlineView(
   return result;
 }
 
-int64_t AndroidMarkdownMeasurer::LoadFont(const char* family, int32_t weight,
+jobject AndroidMarkdownMeasurer::LoadFont(const char* family, int32_t weight,
                                           int32_t style) {
   auto* env = MarkdownClassCache::GetEnv();
   if (env == nullptr || measurer_ref_.Get() == nullptr || family == nullptr) {
-    return 0;
+    return nullptr;
   }
   auto jstr = android::NewJavaString(env, family);
-  return env->CallLongMethod(measurer_ref_.Get(), methods_.load_font_,
-                             jstr.Get(), static_cast<jint>(weight),
-                             static_cast<jint>(style));
+  return env->CallObjectMethod(measurer_ref_.Get(), methods_.load_font_,
+                               jstr.Get(), static_cast<jint>(weight),
+                               static_cast<jint>(style));
 }
 
 std::shared_ptr<MarkdownDrawable> AndroidMarkdownMeasurer::LoadImage(
@@ -267,10 +267,14 @@ std::shared_ptr<MarkdownDrawable> AndroidMarkdownMeasurer::LoadFormula(
       bounds[2]);
 }
 
-void* AndroidMarkdownMeasurer::LoadFont(const char* family,
-                                        MarkdownFontWeight weight) {
-  const auto index = LoadFont(family, ConvertToAndroidFontWeight(weight), 0);
-  return reinterpret_cast<void*>(static_cast<uintptr_t>(index));
+serval::text::FontDescriptor AndroidMarkdownMeasurer::LoadFont(
+    const char* family, MarkdownFontWeight weight) {
+  auto* env = MarkdownClassCache::GetEnv();
+  auto typeface = LoadFont(family, ConvertToAndroidFontWeight(weight), 0);
+  auto descriptor = NativeMarkdownFont(typeface);
+  if (typeface && env)
+    env->DeleteLocalRef(typeface);
+  return descriptor;
 }
 
 MarkdownReplacementView AndroidMarkdownMeasurer::LoadReplacementView(

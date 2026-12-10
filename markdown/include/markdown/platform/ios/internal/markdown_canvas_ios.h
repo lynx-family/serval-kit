@@ -25,29 +25,28 @@ class MarkdownCanvasIOS : public NativeCanvasHelper,
   void Restore() override;
   void Translate(float dx, float dy) override;
 
-  void DrawRunDelegate(const tttext::RunDelegate* run_delegate, float left,
-                       float top, float right, float bottom,
-                       tttext::Painter* _Nullable painter) override;
+  void DrawInlineObject(const MarkdownInlineObject* run_delegate, float left,
+                        float top, float right, float bottom,
+                        const MarkdownPaint* _Nullable painter) override;
 
   void ClipPath(MarkdownPath* path) override;
-  void DrawDelegateOnPath(tttext::RunDelegate* run_delegate, MarkdownPath* path,
-                          tttext::Painter* painter) override;
+  void DrawDelegateOnPath(MarkdownInlineObject* run_delegate,
+                          MarkdownPath* path, MarkdownPaint* painter) override;
   void DrawMarkdownPath(serval::markdown::MarkdownPath* path,
-                        tttext::Painter* _Nullable painter) override;
+                        MarkdownPaint* _Nullable painter) override;
   void DrawLinearGradientOnRect(
       serval::markdown::MarkdownLinearGradient* gradient,
-      serval::markdown::RectF rect,
-      tttext::Painter* _Nullable painter) override;
+      serval::markdown::RectF rect, MarkdownPaint* _Nullable painter) override;
   void DrawLinearGradientOnPath(
       serval::markdown::MarkdownLinearGradient* gradient,
       serval::markdown::MarkdownPath* path, serval::markdown::RectF bounds,
-      tttext::Painter* _Nullable painter) override;
+      MarkdownPaint* _Nullable painter) override;
 
  protected:
   void AddPath(MarkdownPath* path, CGMutablePathRef result);
   CGPathRef CreatePath(MarkdownPath* path);
 
-  CGPathDrawingMode ApplyPainterStyle(tttext::Painter* painter);
+  CGPathDrawingMode ApplyPainterStyle(MarkdownPaint* painter);
 
  private:
   CGContextRef _Nullable context_;

@@ -23,7 +23,7 @@ Pod::Spec.new do |s|
   s.public_header_files = "markdown/include/markdown/platform/ios/*.h"
   s.private_header_files = "markdown/include/markdown/platform/ios/internal/**/*.h"
 
-  s.dependency 'LynxTextra', '0.3.0-rc.1'
+  s.dependency 'LynxTextra', '0.3.0-rc.8'
 
   s.source_files =  "markdown/include/markdown/*.h",
                     "markdown/include/markdown/draw/**/*.h",
@@ -57,11 +57,11 @@ Pod::Spec.new do |s|
     'CLANG_ENABLE_MODULES' => 'YES',
     'CLANG_ENABLE_OBJC_ARC' => 'YES',
     'GCC_C_LANGUAGE_STANDARD' => 'c11',
-    'HEADER_SEARCH_PATHS' => '$(inherited) "$(PODS_TARGET_SRCROOT)" "$(PODS_TARGET_SRCROOT)/markdown/include" "$(PODS_TARGET_SRCROOT)/markdown/third_party" "$(PODS_ROOT)/Headers/Public" "$(PODS_ROOT)/Headers/Public/LynxTextra" "$(PODS_XCFRAMEWORKS_BUILD_DIR)/LynxTextra/LynxTextra.framework/Headers" "$(PODS_ROOT)/LynxTextra/public"'
+    'HEADER_SEARCH_PATHS' => '$(inherited) "$(PODS_TARGET_SRCROOT)" "$(PODS_TARGET_SRCROOT)/markdown/include" "$(PODS_TARGET_SRCROOT)/markdown/third_party" "$(PODS_ROOT)/Headers/Public" "$(PODS_ROOT)/Headers/Public/LynxTextra" "$(PODS_XCFRAMEWORKS_BUILD_DIR)/LynxTextra/LynxTextra.framework/Headers" "$(PODS_XCFRAMEWORKS_BUILD_DIR)/LynxTextra/LynxTextra.framework/PrivateHeaders" "$(PODS_ROOT)/Headers/Private/LynxTextra" "$(PODS_ROOT)/LynxTextra/public"'
   }
 
   s.xcconfig = {
-    "USER_HEADER_SEARCH_PATHS" => '$(inherited) "$(PODS_TARGET_SRCROOT)/markdown/include" "$(PODS_ROOT)/Headers/Public" "$(PODS_ROOT)/Headers/Public/LynxTextra" "$(PODS_XCFRAMEWORKS_BUILD_DIR)/LynxTextra/LynxTextra.framework/Headers" "$(PODS_ROOT)/LynxTextra/public"',
+    "USER_HEADER_SEARCH_PATHS" => '$(inherited) "$(PODS_TARGET_SRCROOT)/markdown/include" "$(PODS_ROOT)/Headers/Public" "$(PODS_ROOT)/Headers/Public/LynxTextra" "$(PODS_XCFRAMEWORKS_BUILD_DIR)/LynxTextra/LynxTextra.framework/Headers" "$(PODS_XCFRAMEWORKS_BUILD_DIR)/LynxTextra/LynxTextra.framework/PrivateHeaders" "$(PODS_ROOT)/Headers/Private/LynxTextra" "$(PODS_ROOT)/LynxTextra/public"',
     "OTHER_CPLUSPLUSFLAGS" => "$(inherited) -std=c++17 -stdlib=libc++"
   }
   s.libraries = 'stdc++', 'c++'

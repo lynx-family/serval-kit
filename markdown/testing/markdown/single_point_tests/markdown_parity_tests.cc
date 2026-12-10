@@ -12,9 +12,9 @@ namespace serval::markdown {
 namespace {
 MeasureSpec ParityMeasureSpec() {
   return {.width_ = 500,
-          .width_mode_ = tttext::LayoutMode::kAtMost,
+          .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
           .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
-          .height_mode_ = tttext::LayoutMode::kIndefinite};
+          .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE};
 }
 class ParityViewTest : public ::testing::Test {
  protected:
@@ -119,7 +119,7 @@ TEST_F(ParityViewTest, MaxHeightPropConstrainsLayoutAndCanBeRemoved) {
   EXPECT_FLOAT_EQ(restored.height_, full.height_);
   auto spec = ParityMeasureSpec();
   spec.height_ = 40;
-  spec.height_mode_ = tttext::LayoutMode::kAtMost;
+  spec.height_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST;
   view_->SetNumberProp(MarkdownProps::kMarkdownMaxHeight, 60);
   EXPECT_LE(main_view_.Measure(spec).height_, 40);
 }

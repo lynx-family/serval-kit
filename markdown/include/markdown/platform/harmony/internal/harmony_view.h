@@ -27,7 +27,7 @@ class HarmonyView : public MarkdownPlatformView {
   ~HarmonyView() override;
 
   void Align(float left, float top) override;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
   void SetVisibility(bool visible) final;
   void SetPadding(float padding);
   void SetPaddings(float left, float top, float right, float bottom);

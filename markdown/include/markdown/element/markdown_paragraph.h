@@ -22,23 +22,23 @@ class MarkdownParagraphElement : public MarkdownElement {
   ~MarkdownParagraphElement() override = default;
 
  public:
-  void SetParagraph(std::unique_ptr<tttext::Paragraph> paragraph) {
+  void SetParagraph(std::unique_ptr<MarkdownTextParagraph> paragraph) {
     paragraph_ = std::move(paragraph);
   }
-  std::unique_ptr<tttext::Paragraph> TakeParagraph() {
+  std::unique_ptr<MarkdownTextParagraph> TakeParagraph() {
     return std::move(paragraph_);
   }
-  tttext::Paragraph* GetParagraph() const { return paragraph_.get(); }
+  MarkdownTextParagraph* GetParagraph() const { return paragraph_.get(); }
 
-  void AddShapeRun(const tttext::Style* style,
+  void AddShapeRun(const textra_style_t* style,
                    std::shared_ptr<MarkdownDrawable> delegate) {
     delegates_.push_back(delegate);
-    paragraph_->AddShapeRun(style, std::move(delegate), false);
+    paragraph_->AppendObject(style, std::move(delegate));
   }
-  void AddGhostShapeRun(const tttext::Style* style,
+  void AddGhostShapeRun(const textra_style_t* style,
                         std::shared_ptr<MarkdownDrawable> delegate) {
     delegates_.push_back(delegate);
-    paragraph_->AddGhostShapeRun(style, std::move(delegate));
+    paragraph_->AppendObject(style, std::move(delegate), true);
   }
   void MeasureDelegates(MeasureSpec spec) {
     for (const auto& delegate : delegates_) {
@@ -49,7 +49,7 @@ class MarkdownParagraphElement : public MarkdownElement {
  private:
   std::vector<std::shared_ptr<MarkdownDrawable>> delegates_;
 
-  std::unique_ptr<tttext::Paragraph> paragraph_{nullptr};
+  std::unique_ptr<MarkdownTextParagraph> paragraph_{nullptr};
 };
 
 }  // namespace serval::markdown

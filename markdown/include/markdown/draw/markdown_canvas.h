@@ -23,17 +23,15 @@ class MarkdownCanvasExtend {
  public:
   virtual ~MarkdownCanvasExtend() = default;
   virtual void ClipPath(MarkdownPath* path) = 0;
-  virtual void DrawDelegateOnPath(tttext::RunDelegate* run_delegate,
+  virtual void DrawDelegateOnPath(MarkdownInlineObject* run_delegate,
                                   MarkdownPath* path,
-                                  tttext::Painter* painter) = 0;
-  virtual void DrawMarkdownPath(MarkdownPath* path,
-                                tttext::Painter* painter) = 0;
+                                  MarkdownPaint* painter) = 0;
+  virtual void DrawMarkdownPath(MarkdownPath* path, MarkdownPaint* painter) = 0;
   virtual void DrawLinearGradientOnRect(MarkdownLinearGradient* gradient,
-                                        RectF rect,
-                                        tttext::Painter* painter) = 0;
+                                        RectF rect, MarkdownPaint* painter) = 0;
   virtual void DrawLinearGradientOnPath(MarkdownLinearGradient* gradient,
                                         MarkdownPath* path, RectF bounds,
-                                        tttext::Painter* painter) = 0;
+                                        MarkdownPaint* painter) = 0;
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_DRAW_MARKDOWN_CANVAS_H_

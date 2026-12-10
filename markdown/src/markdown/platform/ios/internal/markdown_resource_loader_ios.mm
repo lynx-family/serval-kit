@@ -93,8 +93,8 @@ std::shared_ptr<MarkdownDrawable> MarkdownResourceLoaderIOS::LoadInlineView(
   return std::make_shared<MarkdownInlineViewRunDelegate>(handle);
 }
 
-void* MarkdownResourceLoaderIOS::LoadFont(const char* family,
-                                          MarkdownFontWeight weight) {
+serval::text::FontDescriptor MarkdownResourceLoaderIOS::LoadFont(
+    const char* family, MarkdownFontWeight weight) {
   if (delegate_ == nil || family == nullptr) {
     return nullptr;
   }
@@ -110,7 +110,7 @@ void* MarkdownResourceLoaderIOS::LoadFont(const char* family,
     font_cache_ = [[NSMutableSet alloc] init];
   }
   [font_cache_ addObject:font];
-  return (__bridge void*)font;
+  return NativeMarkdownFont((__bridge void*)font);
 }
 
 MarkdownReplacementView MarkdownResourceLoaderIOS::LoadReplacementView(

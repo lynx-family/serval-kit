@@ -358,9 +358,9 @@ TEST(MarkdownViewMeasurerTest, MeasurePlainTextBasic) {
   measurer.SetContent("hello\n");
   MeasureSpec spec;
   spec.width_ = 200;
-  spec.width_mode_ = tttext::LayoutMode::kDefinite;
+  spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
   spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
-  spec.height_mode_ = tttext::LayoutMode::kIndefinite;
+  spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
   auto size = measurer.Measure(spec);
   EXPECT_GT(size.width_, 0);
   EXPECT_GT(size.height_, 0);
@@ -372,7 +372,7 @@ TEST(MarkdownViewMeasurerTest, SettersPreservePreviouslyMeasuredDocument) {
   measurer.SetContent("original content");
   measurer.SetContentID("original-id");
   measurer.SetContentRange({0, 8});
-  MeasureSpec spec{.width_ = 200, .width_mode_ = tttext::LayoutMode::kDefinite};
+  MeasureSpec spec{.width_ = 200, .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE};
   measurer.Measure(spec);
   const auto original_document = measurer.GetDocument();
   ASSERT_NE(original_document, nullptr);
@@ -412,9 +412,9 @@ TEST(MarkdownViewMeasurerTest, ContentRangeAffectsHeight) {
   measurer.SetContent(content);
   MeasureSpec spec;
   spec.width_ = 200;
-  spec.width_mode_ = tttext::LayoutMode::kDefinite;
+  spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
   spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
-  spec.height_mode_ = tttext::LayoutMode::kIndefinite;
+  spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
   auto full = measurer.Measure(spec);
 
   measurer.SetContentRange({0, 5});
@@ -440,9 +440,9 @@ TEST(MarkdownViewMeasurerTest, AlignCustomTruncationViewAtLastLineEnd) {
   measurer.SetTextMaxLines(2);
   MeasureSpec spec;
   spec.width_ = 300;
-  spec.width_mode_ = tttext::LayoutMode::kDefinite;
+  spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
   spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
-  spec.height_mode_ = tttext::LayoutMode::kIndefinite;
+  spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
   measurer.Measure(spec);
 
   const auto document = measurer.GetDocument();
@@ -465,9 +465,9 @@ TEST(MarkdownViewMeasurerTest, ReportsLineEndIndicesAndContents) {
   measurer.SetContent("**hello**\n\nworld");
   MeasureSpec spec;
   spec.width_ = 200;
-  spec.width_mode_ = tttext::LayoutMode::kAtMost;
+  spec.width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST;
   spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
-  spec.height_mode_ = tttext::LayoutMode::kIndefinite;
+  spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
 
   measurer.Measure(spec);
   auto document = measurer.GetDocument();
@@ -491,9 +491,9 @@ TEST(MarkdownViewMeasurerTest, LineEndIndicesRespectMaxLines) {
   measurer.SetTextMaxLines(1);
   MeasureSpec spec;
   spec.width_ = 200;
-  spec.width_mode_ = tttext::LayoutMode::kAtMost;
+  spec.width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST;
   spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
-  spec.height_mode_ = tttext::LayoutMode::kIndefinite;
+  spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
 
   measurer.Measure(spec);
   auto document = measurer.GetDocument();
@@ -513,9 +513,9 @@ TEST(MarkdownViewMeasurerTest, CharHitPastWrappedLineEndStaysOnCurrentLine) {
   measurer.SetContent("abcdefghij");
   MeasureSpec spec;
   spec.width_ = 50;
-  spec.width_mode_ = tttext::LayoutMode::kDefinite;
+  spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
   spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
-  spec.height_mode_ = tttext::LayoutMode::kIndefinite;
+  spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
 
   measurer.Measure(spec);
   auto page = measurer.GetDocument()->GetPage();
@@ -524,19 +524,17 @@ TEST(MarkdownViewMeasurerTest, CharHitPastWrappedLineEndStaysOnCurrentLine) {
       static_cast<MarkdownPageParagraphRegion*>(page->GetRegion(0));
   ASSERT_NE(page_region, nullptr);
   ASSERT_NE(page_region->region_, nullptr);
-  ASSERT_GT(page_region->region_->GetLineCount(), 1);
-  auto* first_line = page_region->region_->GetLine(0);
-  ASSERT_NE(first_line, nullptr);
-  ASSERT_GT(first_line->GetCharCount(), 0u);
+  ASSERT_GT(page_region->region_->LineCount(), 1);
+  const auto first_line = page_region->region_->Line(0);
+  ASSERT_GT((first_line.end_char - first_line.start_char), 0u);
 
   PointF point{
-      page_region->rect_.GetLeft() + first_line->GetLineRight() + 1.f,
-      page_region->rect_.GetTop() +
-          (first_line->GetLineTop() + first_line->GetLineBottom()) / 2.f};
+      page_region->rect_.GetLeft() + first_line.right + 1.f,
+      page_region->rect_.GetTop() + (first_line.top + first_line.bottom) / 2.f};
   auto range = MarkdownSelection::GetCharRangeByPoint(
       page.get(), point, MarkdownSelection::CharRangeType::kChar);
   auto line_end = static_cast<int32_t>(page_region->element_->GetCharStart() +
-                                       first_line->GetEndCharPos());
+                                       first_line.end_char);
 
   EXPECT_EQ(range.start_, line_end - 1);
   EXPECT_EQ(range.end_, line_end);
@@ -549,9 +547,9 @@ TEST(MarkdownViewMeasurerTest, CodeBlockWithBlankLine) {
   MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
   measurer.SetContent(entry.attributes.markdown);
   measurer.Measure({.width_ = entry.attributes.width,
-                    .width_mode_ = tttext::LayoutMode::kAtMost,
+                    .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
                     .height_ = entry.attributes.height,
-                    .height_mode_ = tttext::LayoutMode::kAtMost});
+                    .height_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST});
 
   const std::vector<std::string> expected = {
       R"(\textbf{加粗文字} \textit{斜体文字} \underline{下划线文字})",
@@ -578,8 +576,7 @@ TEST(MarkdownViewMeasurerTest, CodeBlockWithBlankLine) {
     ASSERT_EQ(element->GetType(), MarkdownElementType::kParagraph);
     auto* paragraph =
         static_cast<MarkdownParagraphElement*>(element.get())->GetParagraph();
-    actual.emplace_back(
-        paragraph->GetContentString(0, paragraph->GetCharCount()));
+    actual.emplace_back(paragraph->Text(0, paragraph->CharCount()));
   }
   EXPECT_EQ(actual, expected);
   const auto& source = entry.attributes.markdown;
@@ -602,9 +599,9 @@ TEST(MarkdownViewMeasurerTest, CodeBlockPreservesBlankLines) {
       MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
       measurer.SetContent("```\n" + content + "\n" + suffix);
       measurer.Measure({.width_ = 320,
-                        .width_mode_ = tttext::LayoutMode::kAtMost,
+                        .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
                         .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
-                        .height_mode_ = tttext::LayoutMode::kIndefinite});
+                        .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE});
       const auto& elements = measurer.GetDocument()->GetParagraphs();
       ASSERT_EQ(elements.size(), 1u);
       EXPECT_EQ(elements[0]->GetMarkdownSourceType(),
@@ -612,8 +609,7 @@ TEST(MarkdownViewMeasurerTest, CodeBlockPreservesBlankLines) {
       auto* paragraph =
           static_cast<MarkdownParagraphElement*>(elements[0].get())
               ->GetParagraph();
-      EXPECT_EQ(paragraph->GetContentString(0, paragraph->GetCharCount()),
-                content);
+      EXPECT_EQ(paragraph->Text(0, paragraph->CharCount()), content);
     }
   }
 }
@@ -629,15 +625,14 @@ TEST(MarkdownViewMeasurerTest, CodeBlockBlankLinesRespectContentRange) {
     measurer.SetContentRange({static_cast<int32_t>(start),
                               static_cast<int32_t>(start + content.size())});
     measurer.Measure({.width_ = 320,
-                      .width_mode_ = tttext::LayoutMode::kAtMost,
+                      .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
                       .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
-                      .height_mode_ = tttext::LayoutMode::kIndefinite});
+                      .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE});
     const auto& elements = measurer.GetDocument()->GetParagraphs();
     ASSERT_EQ(elements.size(), 1u);
     auto* paragraph = static_cast<MarkdownParagraphElement*>(elements[0].get())
                           ->GetParagraph();
-    EXPECT_EQ(paragraph->GetContentString(0, paragraph->GetCharCount()),
-              content);
+    EXPECT_EQ(paragraph->Text(0, paragraph->CharCount()), content);
   }
 }
 

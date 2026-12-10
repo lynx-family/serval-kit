@@ -15,10 +15,9 @@ MarkdownRunDelegate::MarkdownRunDelegate(float desire_width,
       desire_width_(desire_width),
       desire_height_(desire_height) {}
 
-void MarkdownRunDelegate::Draw(tttext::ICanvasHelper* canvas, float x,
-                               float y) {
-  canvas->DrawRunDelegate(this, x, y, x + GetAdvance(),
-                          y + GetDescent() - GetAscent(), nullptr);
+void MarkdownRunDelegate::Draw(MarkdownCanvas* canvas, float x, float y) {
+  canvas->DrawInlineObject(this, x, y, x + GetAdvance(),
+                           y + GetDescent() - GetAscent(), nullptr);
 }
 
 MeasureResult MarkdownRunDelegate::OnMeasure(MeasureSpec spec) {

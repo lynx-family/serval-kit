@@ -40,7 +40,7 @@ struct MarkdownLink {
   std::shared_ptr<const MarkdownElement> element_;
   uint32_t char_start_;
   uint32_t char_count_;
-  const tttext::Paragraph* attached_paragraph_;
+  const MarkdownTextParagraph* attached_paragraph_;
   uint32_t char_start_in_paragraph_;
   L_EXPORT std::string GetContent() const;
 };
@@ -143,6 +143,9 @@ class L_EXPORT MarkdownDocument {
     return allow_break_around_punctuation;
   }
   std::u16string_view GetTruncationText() const { return truncation_text_; }
+  textra_run_delegate_t* GetTruncationHandle() const {
+    return truncation_handle_.get();
+  }
   std::shared_ptr<MarkdownDrawable> GetTruncationDelegate() const {
     return truncation_delegate_;
   }
@@ -196,7 +199,7 @@ class L_EXPORT MarkdownDocument {
  private:
   void MeasureParagraphDelegates(MarkdownParagraphElement& paragraph,
                                  float width, float height);
-  void ResolveParagraphTruncation(tttext::ParagraphStyle& style, float width);
+  void ResolveParagraphTruncation(textra_paragraph_style_t* style, float width);
   Range GetCharRangeByViewRect(RectF view_rect);
 
  private:
@@ -225,9 +228,10 @@ class L_EXPORT MarkdownDocument {
   MarkdownEventListener* event_{nullptr};
 
   bool truncation_pending_{false};
-  std::shared_ptr<MarkdownDrawable> truncation_placeholder_;
+  serval::text::RunDelegate truncation_placeholder_;
   std::u16string truncation_text_;
   std::shared_ptr<MarkdownDrawable> truncation_delegate_;
+  serval::text::RunDelegate truncation_handle_;
 
   bool allow_break_around_punctuation = false;
   bool enable_syntax_completion_{false};

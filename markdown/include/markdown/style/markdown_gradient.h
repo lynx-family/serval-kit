@@ -44,10 +44,10 @@ class MarkdownLinearGradientDrawable final : public MarkdownBackgroundDrawable {
                                  std::vector<float> stops);
   ~MarkdownLinearGradientDrawable() override = default;
 
-  void DrawOnRect(tttext::ICanvasHelper* canvas, RectF rect,
-                  tttext::Painter* painter = nullptr) override;
-  void DrawOnPath(tttext::ICanvasHelper* canvas, MarkdownPath* path,
-                  RectF bounds, tttext::Painter* painter) override;
+  void DrawOnRect(MarkdownCanvas* canvas, RectF rect,
+                  MarkdownPaint* painter = nullptr) override;
+  void DrawOnPath(MarkdownCanvas* canvas, MarkdownPath* path, RectF bounds,
+                  MarkdownPaint* painter) override;
 
   const MarkdownLinearGradient& GetGradient() const { return gradient_; }
   float GetAngle() const { return angle_; }
@@ -75,10 +75,10 @@ class MarkdownBackgroundImageDrawable final
                                   std::shared_ptr<MarkdownDrawable> image);
   ~MarkdownBackgroundImageDrawable() override = default;
 
-  void DrawOnRect(tttext::ICanvasHelper* canvas, RectF rect,
-                  tttext::Painter* painter = nullptr) override;
-  void DrawOnPath(tttext::ICanvasHelper* canvas, MarkdownPath* path,
-                  RectF bounds, tttext::Painter* painter) override;
+  void DrawOnRect(MarkdownCanvas* canvas, RectF rect,
+                  MarkdownPaint* painter = nullptr) override;
+  void DrawOnPath(MarkdownCanvas* canvas, MarkdownPath* path, RectF bounds,
+                  MarkdownPaint* painter) override;
 
   const std::string& GetUrl() const { return url_; }
 

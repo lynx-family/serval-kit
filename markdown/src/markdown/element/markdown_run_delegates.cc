@@ -14,8 +14,8 @@
 #include "markdown/utils/markdown_platform.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 namespace serval::markdown {
-void MarkdownTaskListMarkerDelegate::Draw(tttext::ICanvasHelper* canvas,
-                                          float x, float y) {
+void MarkdownTaskListMarkerDelegate::Draw(MarkdownCanvas* canvas, float x,
+                                          float y) {
   const float size = style_.width_;
   const float stroke = size / 8;
   const float radius = size / 6;
@@ -30,9 +30,9 @@ void MarkdownTaskListMarkerDelegate::Draw(tttext::ICanvasHelper* canvas,
   }
   painter->SetFillColor(style_.color_);
   canvas->DrawRoundRect(x, y, x + size, y + size, radius, painter.get());
-  painter->SetFillColor(tttext::TTColor::UNDEFINED);
+  painter->SetFillColor(0);
   painter->SetStrokeColor(style_.check_color_);
-  painter->SetCap(tttext::Cap::kRound_Cap);
+  painter->SetCap(1);
   const float joint_x = x + size * 0.43f;
   const float joint_y = y + size * 0.68f;
   canvas->DrawLine(x + size * 0.20f, y + size * 0.46f, joint_x, joint_y,
@@ -49,16 +49,13 @@ MeasureResult MarkdownRefDelegate::OnMeasure(MeasureSpec spec) {
     return {};
   }
   auto* paragraph = element_->GetParagraph();
-  paragraph->GetParagraphStyle().SetHorizontalAlign(
-      tttext::ParagraphHorizontalAlignment::kLeft);
-  auto* layout = context_->GetTextLayout();
-  page_ = std::make_unique<tttext::LayoutRegion>(
-      spec.width_, std::numeric_limits<float>::max(),
-      tttext::LayoutMode::kAtMost, tttext::LayoutMode::kAtMost);
-  tttext::TTTextContext context;
-  context.SetHarmonyShaperForceLowAPI(true);
-  layout->Layout(paragraph, page_.get(), context);
-  if (page_->IsEmpty()) {
+  textra_paragraph_style_set_horizontal_alignment(
+      paragraph->style(), TEXTRA_HORIZONTAL_ALIGNMENT_LEFT);
+  page_ = LayoutMarkdownText(context_->GetTextLayout(), paragraph, spec.width_,
+                             MeasureSpec::LAYOUT_MAX_SIZE,
+                             TEXTRA_LAYOUT_MODE_AT_MOST,
+                             TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
+  if (!page_ || page_->Empty()) {
     page_.reset();
     return {};
   }
@@ -81,7 +78,7 @@ MeasureResult MarkdownRefDelegate::OnMeasure(MeasureSpec spec) {
   };
 }
 
-void serval::markdown::MarkdownRefDelegate::Draw(tttext::ICanvasHelper* canvas,
+void serval::markdown::MarkdownRefDelegate::Draw(MarkdownCanvas* canvas,
                                                  float x, float y) {
   if (!page_) {
     return;
@@ -89,7 +86,6 @@ void serval::markdown::MarkdownRefDelegate::Draw(tttext::ICanvasHelper* canvas,
   canvas->Save();
   canvas->Translate(style_.block_.margin_left_ + x, y);
   auto drawer_painter = canvas->CreatePainter();
-  tttext::LayoutDrawer drawer(canvas);
   if (style_.ref_.background_type_ == MarkdownBackgroundType::kCapsule) {
     drawer_painter->SetFillColor(style_.base_.background_color_);
     float r = height_ * 0.5;
@@ -106,15 +102,15 @@ void serval::markdown::MarkdownRefDelegate::Draw(tttext::ICanvasHelper* canvas,
         (height_ - MarkdownPlatform::GetMdLayoutRegionHeight(page_.get())) *
         0.5;
     canvas->Translate(offset_x, offset_y);
-    drawer.DrawLayoutPage(page_.get());
+    canvas->DrawRegion(page_->get());
   } else {
-    drawer.DrawLayoutPage(page_.get());
+    canvas->DrawRegion(page_->get());
   }
   canvas->Restore();
 }
 
 MarkdownTextDelegate::MarkdownTextDelegate(
-    MarkdownContext* context, std::unique_ptr<tttext::Paragraph> text,
+    MarkdownContext* context, std::unique_ptr<MarkdownTextParagraph> text,
     float width, float height)
     : context_(context),
       text_(std::move(text)),
@@ -124,7 +120,7 @@ MarkdownTextDelegate::MarkdownTextDelegate(
 }
 
 MarkdownTextDelegate::MarkdownTextDelegate(
-    MarkdownContext* context, std::unique_ptr<tttext::Paragraph> text,
+    MarkdownContext* context, std::unique_ptr<MarkdownTextParagraph> text,
     MarkdownBlockStylePart block, float width, float height)
     : context_(context),
       text_(std::move(text)),
@@ -134,9 +130,9 @@ MarkdownTextDelegate::MarkdownTextDelegate(
 
 std::shared_ptr<MarkdownTextDelegate> MarkdownTextDelegate::FromText(
     MarkdownContext* context, std::string_view text,
-    const tttext::Style& style) {
-  auto para = tttext::Paragraph::Create();
-  para->AddTextRun(&style, text.data(), static_cast<uint32_t>(text.size()));
+    const textra_style_t* style) {
+  auto para = std::make_unique<MarkdownTextParagraph>();
+  para->AppendText(style, text);
   return std::make_shared<MarkdownTextDelegate>(context, std::move(para), -1,
                                                 -1);
 }
@@ -146,42 +142,35 @@ MeasureResult MarkdownTextDelegate::OnMeasure(MeasureSpec spec) {
   if (layout_width_ == width || context_ == nullptr) {
     return measure_result_;
   }
-  auto* layout = context_->GetTextLayout();
-  page_ = std::make_unique<tttext::LayoutRegion>(
-      width, height_ > 0 ? height_ : std::numeric_limits<float>::max(),
-      tttext::LayoutMode::kAtMost, tttext::LayoutMode::kAtMost);
-  tttext::TTTextContext context;
-  context.SetHarmonyShaperForceLowAPI(true);
-  context.SetLastLineCanOverflow(true);
-  layout->LayoutEx(text_.get(), page_.get(), context);
+  const auto engine = context_->GetTextLayout();
+  page_ = LayoutMarkdownText(engine, text_.get(), width,
+                             height_ > 0 ? height_ : TEXTRA_LAYOUT_MAX_EXTENT,
+                             TEXTRA_LAYOUT_MODE_AT_MOST,
+                             TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
+  if (!page_)
+    return {};
   if (width_ <= 0 || height_ <= 0) {
-    const float layout_width =
-        width_ > 0
-            ? width_
-            : std::ceil(MarkdownPlatform::GetMdLayoutRegionWidth(page_.get()));
+    const float layout_width = width_ > 0 ? width_ : std::ceil(page_->Width());
     const float layout_height =
-        height_ > 0
-            ? height_
-            : std::ceil(MarkdownPlatform::GetMdLayoutRegionHeight(page_.get()));
-    context.Reset();
-    page_ = std::make_unique<tttext::LayoutRegion>(
-        layout_width, layout_height, tttext::LayoutMode::kDefinite,
-        tttext::LayoutMode::kDefinite);
-    layout->LayoutEx(text_.get(), page_.get(), context);
+        height_ > 0 ? height_ : std::ceil(page_->Height());
+    page_ = LayoutMarkdownText(engine, text_.get(), layout_width, layout_height,
+                               TEXTRA_LAYOUT_MODE_DEFINITE,
+                               TEXTRA_LAYOUT_MODE_DEFINITE, true, true);
+    if (!page_)
+      return {};
   }
-  context.Reset();
   const float left = block_style_.margin_left_;
   const float top = block_style_.margin_top_;
   const float right = block_style_.margin_right_;
   const float bottom = block_style_.margin_bottom_;
-  if (page_->GetLineCount() == 0) {
+  if (page_->LineCount() == 0) {
     advance_ = left + right;
     ascent_ = -top;
     descent_ = bottom;
   } else {
     auto text_width = MarkdownPlatform::GetMdLayoutRegionWidth(page_.get());
     auto text_height = MarkdownPlatform::GetMdLayoutRegionHeight(page_.get());
-    const float text_base_line = page_->GetLine(0)->GetLineBaseLine();
+    const float text_base_line = page_->Line(0).baseline;
     advance_ = text_width + left + right;
     ascent_ = -(text_base_line + top);
     descent_ = (text_height - text_base_line) + bottom;
@@ -201,12 +190,12 @@ MeasureResult MarkdownTextDelegate::OnMeasure(MeasureSpec spec) {
   return measure_result_;
 }
 
-void MarkdownTextDelegate::Draw(tttext::ICanvasHelper* canvas, float x,
-                                float y) {
+void MarkdownTextDelegate::Draw(MarkdownCanvas* canvas, float x, float y) {
+  if (!page_)
+    return;
   auto painter = canvas->CreatePainter();
   canvas->Translate(x, y);
-  tttext::LayoutDrawer drawer(canvas);
-  drawer.DrawLayoutPage(page_.get());
+  canvas->DrawRegion(page_->get());
   canvas->Translate(-x, -y);
 }
 
@@ -227,7 +216,7 @@ void MarkdownInlineBorderDelegate::UpdateDrawRect(std::vector<RectF>&& rect) {
   draw_rect_ = std::move(rect);
 }
 
-void MarkdownInlineBorderDelegate::Draw(tttext::ICanvasHelper* canvas, float x,
+void MarkdownInlineBorderDelegate::Draw(MarkdownCanvas* canvas, float x,
                                         float y) {
   canvas->Save();
   if (enable_ && !draw_rect_.empty()) {
@@ -237,8 +226,7 @@ void MarkdownInlineBorderDelegate::Draw(tttext::ICanvasHelper* canvas, float x,
 }
 
 void MarkdownInlineBorderDelegate::DrawOnRects(
-    tttext::ICanvasHelper* canvas, float x, float y,
-    const std::vector<RectF>& rects) {
+    MarkdownCanvas* canvas, float x, float y, const std::vector<RectF>& rects) {
   auto painter_ = canvas->CreatePainter();
   canvas->Save();
   for (auto& rect : rects) {
@@ -255,9 +243,9 @@ void MarkdownInlineBorderDelegate::DrawOnRects(
       canvas->Save();
       background_drawable_->Measure(
           {.width_ = rect.GetWidth(),
-           .width_mode_ = tttext::LayoutMode::kDefinite,
+           .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
            .height_ = rect.GetHeight(),
-           .height_mode_ = tttext::LayoutMode::kDefinite});
+           .height_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
       background_drawable_->Draw(canvas, rect.GetLeft(), rect.GetTop());
       canvas->Restore();
     }
@@ -276,13 +264,12 @@ void MarkdownInlineBorderDelegate::DrawOnRects(
   canvas->Restore();
 }
 
-void CircleDelegate::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
+void CircleDelegate::Draw(MarkdownCanvas* canvas, float x, float y) {
   auto painter = canvas->CreatePainter();
   painter->SetFillColor(color_);
   canvas->DrawCircle(x + radius_, y + radius_, radius_, painter.get());
 }
-void RoundRectImageWrapper::Draw(tttext::ICanvasHelper* canvas, float x,
-                                 float y) {
+void RoundRectImageWrapper::Draw(MarkdownCanvas* canvas, float x, float y) {
   auto* markdown_canvas =
       context_ == nullptr ? nullptr : context_->GetMarkdownCanvasExtend(canvas);
   if (canvas == nullptr || markdown_canvas == nullptr) {
@@ -302,21 +289,17 @@ void RoundRectImageWrapper::Draw(tttext::ICanvasHelper* canvas, float x,
 MeasureResult ImageWithCaption::OnMeasure(MeasureSpec spec) {
   image_->Measure(spec);
   if (layout_width_ != spec.width_ && context_ != nullptr) {
-    auto* layout = context_->GetTextLayout();
-    region_ = std::make_unique<tttext::LayoutRegion>(
-        spec.width_, std::numeric_limits<float>::max(),
-        tttext::LayoutMode::kAtMost, tttext::LayoutMode::kAtMost);
-    tttext::TTTextContext context;
-    context.SetLastLineCanOverflow(false);
-    layout->LayoutEx(caption_.get(), region_.get(), context);
-    auto content_width =
-        MarkdownPlatform::GetMdLayoutRegionWidth(region_.get());
-    auto content_height =
-        MarkdownPlatform::GetMdLayoutRegionHeight(region_.get());
-    region_ =
-        std::make_unique<tttext::LayoutRegion>(content_width, content_height);
-    tttext::TTTextContext context2;
-    layout->LayoutEx(caption_.get(), region_.get(), context2);
+    const auto engine = context_->GetTextLayout();
+    region_ = LayoutMarkdownText(
+        engine, caption_.get(), spec.width_, MeasureSpec::LAYOUT_MAX_SIZE,
+        TEXTRA_LAYOUT_MODE_AT_MOST, TEXTRA_LAYOUT_MODE_AT_MOST, false);
+    if (region_) {
+      const auto width = region_->Width();
+      const auto height = region_->Height();
+      region_ = LayoutMarkdownText(engine, caption_.get(), width, height,
+                                   TEXTRA_LAYOUT_MODE_DEFINITE,
+                                   TEXTRA_LAYOUT_MODE_DEFINITE);
+    }
     layout_width_ = spec.width_;
   }
   if (region_ == nullptr) {
@@ -324,17 +307,22 @@ MeasureResult ImageWithCaption::OnMeasure(MeasureSpec spec) {
     height_ = image_->GetDescent() - image_->GetAscent();
     return {.width_ = width_, .height_ = height_, .baseline_ = height_};
   }
-  const auto content_width = region_->GetPageWidth();
-  const auto content_height = region_->GetPageHeight();
+  const auto content_width = region_->Width();
+  const auto content_height = region_->Height();
   width_ = std::max(image_->GetAdvance(), content_width);
   height_ = image_->GetDescent() - image_->GetAscent() + content_height;
   return {.width_ = width_, .height_ = height_, .baseline_ = height_};
 }
-void ImageWithCaption::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
+void ImageWithCaption::Draw(MarkdownCanvas* canvas, float x, float y) {
+  if (!region_) {
+    image_->Draw(canvas, x, y);
+    return;
+  }
   auto align = align_;
   if (align == MarkdownTextAlign::kStart || align == MarkdownTextAlign::kEnd) {
-    const bool is_rtl =
-        caption_->GetResolvedWriteDirection() == tttext::WriteDirection::kRTL;
+    textra_write_direction_t direction = TEXTRA_WRITE_DIRECTION_LTR;
+    textra_paragraph_get_resolved_direction(caption_->get(), &direction);
+    const bool is_rtl = direction == TEXTRA_WRITE_DIRECTION_RTL;
     align = (align == MarkdownTextAlign::kStart) == is_rtl
                 ? MarkdownTextAlign::kRight
                 : MarkdownTextAlign::kLeft;
@@ -349,22 +337,21 @@ void ImageWithCaption::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
   const float image_y_offset =
       y + (caption_position_ == MarkdownCaptionPosition::kBottom
                ? 0
-               : region_->GetPageHeight());
+               : region_->Height());
   image_->Draw(canvas, image_x_offset, image_y_offset);
   float text_x_offset = x;
   if (align == MarkdownTextAlign::kLeft) {
   } else if (align == MarkdownTextAlign::kRight) {
-    text_x_offset += std::max(0.f, (width_ - region_->GetPageWidth()));
+    text_x_offset += std::max(0.f, (width_ - region_->Width()));
   } else {
-    text_x_offset += std::max(0.f, (width_ - region_->GetPageWidth()) / 2);
+    text_x_offset += std::max(0.f, (width_ - region_->Width()) / 2);
   }
   const float text_y_offset =
       y + (caption_position_ == MarkdownCaptionPosition::kBottom
                ? image_->GetDescent() - image_->GetAscent()
                : 0);
   canvas->Translate(text_x_offset, text_y_offset);
-  tttext::LayoutDrawer drawer(canvas);
-  drawer.DrawLayoutPage(region_.get());
+  canvas->DrawRegion(region_->get());
   canvas->Translate(-text_x_offset, -text_y_offset);
 }
 }  // namespace serval::markdown

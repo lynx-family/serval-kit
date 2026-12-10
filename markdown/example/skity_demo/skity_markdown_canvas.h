@@ -10,69 +10,57 @@
 #include <memory>
 #include <vector>
 
+#include <textra/platform/textra_capi_skity.h>
+#include <skity/hpp/skity_bridge.hpp>
 #include "markdown/draw/markdown_canvas.h"
 #include "markdown/draw/markdown_path.h"
 #include "skity/skity.hpp"
-#include "textra/platform/skity/skity_canvas_helper.h"
 
 namespace serval::markdown::example {
 
-class SkityMarkdownCanvas final : public tttext::SkityCanvasHelper,
+class SkityMarkdownCanvas final : public MarkdownCanvas,
                                   public MarkdownCanvasExtend {
  public:
   explicit SkityMarkdownCanvas(skity::Canvas* canvas)
-      : tttext::SkityCanvasHelper(canvas), canvas_(canvas) {}
-  ~SkityMarkdownCanvas() override = default;
+      : canvas_(canvas), bridge_(skity_canvas_from_native(canvas)) {}
+  ~SkityMarkdownCanvas() override {
+    ResetAdapters();
+    skity_canvas_destroy(bridge_);
+  }
 
-  void Clear() override { canvas_->Clear(skity::Color_TRANSPARENT); }
-  void ClearRect(float left, float top, float right, float bottom) override {
-    auto paint = MakeFillPaint(skity::Color_TRANSPARENT);
-    paint.SetBlendMode(skity::BlendMode::kSrc);
-    canvas_->DrawRect(ToSkityRect(left, top, right, bottom), paint);
+  textra_canvas_options_t NativeOptions() override {
+    textra_canvas_options_t options{};
+    options.struct_size = sizeof(options);
+    options.backend =
+        textra_get_self_rendering_backend(TEXTRA_RENDERING_BACKEND_SKITY);
+    options.native_canvas = bridge_;
+    Record(textra_skity_canvas_callbacks_initialize(&options));
+    return options;
   }
-  void FillRect(float left, float top, float right, float bottom,
-                uint32_t color) override {
-    canvas_->DrawRect(ToSkityRect(left, top, right, bottom),
-                      MakeFillPaint(color));
-  }
-  void DrawOval(float left, float top, float right, float bottom,
-                tttext::Painter* painter) override {
-    canvas_->DrawOval(ToSkityRect(left, top, right, bottom),
-                      *ToSkityPaint(painter));
-  }
-  void DrawCircle(float x, float y, float radius,
-                  tttext::Painter* painter) override {
-    canvas_->DrawCircle(x, y, radius, *ToSkityPaint(painter));
-  }
-  void DrawArc(float left, float top, float right, float bottom,
-               float start_angle, float sweep_angle, bool use_center,
-               tttext::Painter* painter) override {
-    canvas_->DrawArc(ToSkityRect(left, top, right, bottom), start_angle,
-                     sweep_angle, use_center, *ToSkityPaint(painter));
-  }
-  void DrawRoundRect(float left, float top, float right, float bottom,
-                     float radius, tttext::Painter* painter) override {
-    canvas_->DrawRoundRect(ToSkityRect(left, top, right, bottom), radius,
-                           radius, *ToSkityPaint(painter));
-  }
-  void DrawRunDelegate(const tttext::RunDelegate* delegate, float left,
-                       float top, float right, float bottom,
-                       tttext::Painter* painter) override {
-    (void)right;
-    (void)bottom;
-    (void)painter;
-    if (delegate == nullptr) {
-      return;
-    }
-    const_cast<tttext::RunDelegate*>(delegate)->Draw(this, left, top);
+
+  skity::Paint* ToSkityPaint(const MarkdownPaint* painter) {
+    paint_.Reset();
+    if (!painter)
+      return &paint_;
+    paint_.SetAntiAlias(true);
+    paint_.SetFillColor(painter->GetFillColor());
+    paint_.SetStrokeColor(painter->GetStrokeColor());
+    paint_.SetStrokeWidth(painter->GetStrokeWidth());
+    paint_.SetStrokeCap(static_cast<skity::Paint::Cap>(painter->GetCap()));
+    paint_.SetStyle(painter->GetStrokeColor()
+                        ? (painter->GetFillColor()
+                               ? skity::Paint::kStrokeAndFill_Style
+                               : skity::Paint::kStroke_Style)
+                        : skity::Paint::kFill_Style);
+    return &paint_;
   }
 
   void ClipPath(MarkdownPath* path) override {
     canvas_->ClipPath(ToSkityPath(path));
   }
 
-  void DrawDelegateOnPath(tttext::RunDelegate* run_delegate, MarkdownPath* path,
-                          tttext::Painter* painter) override {
+  void DrawDelegateOnPath(MarkdownInlineObject* run_delegate,
+                          MarkdownPath* path, MarkdownPaint* painter) override {
     if (run_delegate == nullptr || path == nullptr) {
       return;
     }
@@ -80,12 +68,11 @@ class SkityMarkdownCanvas final : public tttext::SkityCanvasHelper,
     const auto skity_path = ToSkityPath(path);
     canvas_->ClipPath(skity_path);
     const auto bounds = PathBounds(path);
-    DrawRunDelegate(run_delegate, bounds.GetLeft(), bounds.GetTop(),
-                    bounds.GetRight(), bounds.GetBottom(), painter);
+    run_delegate->Draw(this, bounds.GetLeft(), bounds.GetTop());
     canvas_->Restore();
   }
 
-  void DrawMarkdownPath(MarkdownPath* path, tttext::Painter* painter) override {
+  void DrawMarkdownPath(MarkdownPath* path, MarkdownPaint* painter) override {
     if (path == nullptr) {
       return;
     }
@@ -93,14 +80,14 @@ class SkityMarkdownCanvas final : public tttext::SkityCanvasHelper,
   }
 
   void DrawLinearGradientOnRect(MarkdownLinearGradient* gradient, RectF rect,
-                                tttext::Painter* painter) override {
+                                MarkdownPaint* painter) override {
     auto paint = MakeGradientPaint(gradient, painter);
     canvas_->DrawRect(ToSkityRect(rect), paint);
   }
 
   void DrawLinearGradientOnPath(MarkdownLinearGradient* gradient,
                                 MarkdownPath* path, RectF bounds,
-                                tttext::Painter* painter) override {
+                                MarkdownPaint* painter) override {
     (void)bounds;
     if (path == nullptr) {
       return;
@@ -121,9 +108,9 @@ class SkityMarkdownCanvas final : public tttext::SkityCanvasHelper,
   }
 
   static skity::Color4f ToSkityColor4f(uint32_t color_value) {
-    const tttext::TTColor color(color_value);
-    return {color.GetRedRatio(), color.GetGreenRatio(), color.GetBlueRatio(),
-            color.GetAlphaRatio()};
+    return {((color_value >> 16) & 255) / 255.f,
+            ((color_value >> 8) & 255) / 255.f, (color_value & 255) / 255.f,
+            (color_value >> 24) / 255.f};
   }
 
   static skity::Paint MakeFillPaint(uint32_t color) {
@@ -232,7 +219,7 @@ class SkityMarkdownCanvas final : public tttext::SkityCanvasHelper,
   }
 
   skity::Paint MakeGradientPaint(MarkdownLinearGradient* gradient,
-                                 tttext::Painter* painter) {
+                                 MarkdownPaint* painter) {
     skity::Paint paint = *ToSkityPaint(painter);
     paint.SetAntiAlias(true);
     if (gradient == nullptr || gradient->colors.size() < 2) {
@@ -259,6 +246,8 @@ class SkityMarkdownCanvas final : public tttext::SkityCanvasHelper,
 
  private:
   skity::Canvas* canvas_{nullptr};
+  skity_canvas bridge_ = nullptr;
+  skity::Paint paint_;
 };
 
 }  // namespace serval::markdown::example

@@ -42,9 +42,9 @@ class ClockDrivenDocument {
  private:
   static MeasureSpec Spec() {
     return {.width_ = 200,
-            .width_mode_ = tttext::LayoutMode::kDefinite,
+            .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
             .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
-            .height_mode_ = tttext::LayoutMode::kIndefinite};
+            .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE};
   }
 
   testing::MockMarkdownMainView main_view_;

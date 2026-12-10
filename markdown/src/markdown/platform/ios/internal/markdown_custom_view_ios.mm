@@ -42,8 +42,7 @@ void MarkdownCustomViewIOS::Align(float left, float top) {
     drawable_->Align(left, top);
   }
 }
-void MarkdownCustomViewIOS::Draw(tttext::ICanvasHelper* canvas, float x,
-                                 float y) {
+void MarkdownCustomViewIOS::Draw(MarkdownCanvas* canvas, float x, float y) {
   if (drawable_ == nullptr) {
     return;
   }

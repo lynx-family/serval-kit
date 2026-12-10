@@ -246,9 +246,9 @@ TEST(MarkdownGradientTest, ParseLinearGradientDirection) {
 
   const auto measure =
       linear->Measure({.width_ = 100,
-                       .width_mode_ = tttext::LayoutMode::kDefinite,
+                       .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
                        .height_ = 50,
-                       .height_mode_ = tttext::LayoutMode::kDefinite});
+                       .height_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
   EXPECT_FLOAT_EQ(measure.width_, 100);
   EXPECT_FLOAT_EQ(measure.height_, 50);
 }
@@ -300,9 +300,9 @@ TEST(MarkdownGradientTest, DrawLinearGradientUsesDrawBounds) {
   ASSERT_NE(linear, nullptr);
 
   linear->Measure({.width_ = 100,
-                   .width_mode_ = tttext::LayoutMode::kDefinite,
+                   .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
                    .height_ = 100,
-                   .height_mode_ = tttext::LayoutMode::kDefinite});
+                   .height_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
 
   MockMarkdownCanvas canvas(nullptr);
   canvas.StartPaint();
@@ -513,9 +513,9 @@ TEST(MarkdownGradientTest, ParseBackgroundImageUrlAllowsDeferredLoad) {
 
   const MeasureSpec spec{
       .width_ = 120,
-      .width_mode_ = tttext::LayoutMode::kDefinite,
+      .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
       .height_ = 40,
-      .height_mode_ = tttext::LayoutMode::kDefinite,
+      .height_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
   };
   const auto first = image->Measure(spec);
   EXPECT_EQ(loader.load_image_count_, 1);
