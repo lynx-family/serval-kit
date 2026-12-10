@@ -107,40 +107,6 @@ jobs:
       - name: Sync Common Dependencies
         uses: ./.github/actions/sync-deps
 
-      - name: Prepare Textra release candidate
-        shell: bash
-        run: |
-          source tools/envsetup.sh
-          TEXTRA_TAG="0.3.0-rc.8"
-          TEXTRA_SHA="28a817b6e32a0e1d80fd4f6d0680820fd46ffa64"
-          ASSETS_URL="https://github.com/lynx-family/lynx-textra/releases/download/$TEXTRA_TAG"
-          HAR_PATH="$RUNNER_TEMP/lynxtextra-harmony-$TEXTRA_TAG.har"
-          MANIFEST_PATH="$RUNNER_TEMP/textra-harmony-$TEXTRA_TAG.manifest.json"
-          curl --fail --location --retry 3 "$ASSETS_URL/$(basename "$HAR_PATH")" --output "$HAR_PATH"
-          curl --fail --location --retry 3 "$ASSETS_URL/$(basename "$MANIFEST_PATH")" --output "$MANIFEST_PATH"
-          python3 - "$HAR_PATH" "$MANIFEST_PATH" "$TEXTRA_TAG" "$TEXTRA_SHA" <<'PY'
-          import hashlib
-          import json
-          import sys
-          from pathlib import Path
-          import json5
-
-          har = Path(sys.argv[1])
-          manifest = json.loads(Path(sys.argv[2]).read_text())
-          if (manifest["repository"], manifest["platform"], manifest["tag"], manifest["source_sha"]) != (
-              "lynx-family/lynx-textra", "harmony", sys.argv[3], sys.argv[4]
-          ):
-              raise SystemExit("Unexpected Textra release manifest identity")
-          asset = manifest["files"][har.name]
-          if har.stat().st_size != asset["size"] or hashlib.sha256(har.read_bytes()).hexdigest() != asset["sha256"]:
-              raise SystemExit("Textra HAR does not match the release manifest")
-
-          path = Path("markdown/example/harmony/oh-package.json5")
-          config = json5.loads(path.read_text())
-          config.setdefault("overrides", {})["@lynx/lynxtextra"] = "file:" + sys.argv[1]
-          path.write_text(json.dumps(config, indent=2) + "\n")
-          PY
-
       - name: Install dependencies and Build
         shell: bash
         run: |
