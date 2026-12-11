@@ -7,9 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "release tag"
-        required: false
+        description: Published GitHub Release tag
+        required: true
         type: string
+      release_channel:
+        description: Expected channel of the target GitHub Release
+        type: choice
+        default: prerelease
+        options:
+          - prerelease
+          - stable
 
 permissions:
   contents: read
@@ -20,29 +27,24 @@ concurrency:
 
 jobs:
   get-version:
-    runs-on: lynx-ubuntu-22.04-medium
-    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
-      version: ${{ steps.get_version.outputs.VERSION }}
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      channel: ${{ steps.release.outputs.channel }}
+      source_sha: ${{ steps.release.outputs.source_sha }}
     steps:
-      - name: Get Version
-        id: get_version
-        shell: bash
-        run: |-
-          if [ ${{ github.event_name }} == 'workflow_dispatch' ]; then
-            version=${{ github.event.inputs.tag }}
-          else
-            version=$(echo ${{ github.ref }} | awk -F "/" '{print $3}')
-          fi
-          if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || \
-                $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ || \
-                $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
-            echo "Version is valid"
-            echo "VERSION=$version" >> $GITHUB_OUTPUT;
-          else
-            echo "Version is invalid"
-            exit 1
-          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - id: release
+        uses: ./.github/actions/resolve-release
+        with:
+          tag: ${{ inputs.tag || github.event.release.tag_name }}
+          channel: ${{ inputs.release_channel || (github.event.release.prerelease && 'prerelease' || 'stable') }}
 
   release-ios:
     name: Release iOS
@@ -53,6 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ needs.get-version.outputs.source_sha }}
           persist-credentials: false
 
       - name: Sync Common Dependencies
@@ -68,7 +71,7 @@ jobs:
         with:
           podspec: ServalMarkdown.podspec
           version: ${{ needs.get-version.outputs.version }}
-          commit-id: ${{ github.sha }}
+          commit-id: ${{ needs.get-version.outputs.source_sha }}
           app-id: ${{ vars.SPECS_REPO_APP_ID }}
           private-key: ${{ secrets.SPECS_REPO_APP_PRIVATE_KEY }}
 
@@ -76,18 +79,20 @@ jobs:
         if: ${{ github.event_name != 'workflow_dispatch' }}
         shell: bash
         run: |
-          VERSION="${{ needs.get-version.outputs.version }}"
+          VERSION="${{ needs.get-version.outputs.tag }}"
           ASSET_DIR="github-release-assets/ios"
           mkdir -p "$ASSET_DIR"
           cp ServalMarkdown.podspec "$ASSET_DIR/ServalMarkdown-${VERSION}.podspec"
+          cp "$RUNNER_TEMP/ServalMarkdown.podspec.json" "$ASSET_DIR/ServalMarkdown-${VERSION}.podspec.json"
 
       - name: Upload iOS Artifact to GitHub Release
         if: ${{ github.event_name != 'workflow_dispatch' }}
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          tag_name: ${{ needs.get-version.outputs.version }}
+          tag_name: ${{ needs.get-version.outputs.tag }}
           files: |
-            github-release-assets/ios/ServalMarkdown-${{ needs.get-version.outputs.version }}.podspec
+            github-release-assets/ios/ServalMarkdown-${{ needs.get-version.outputs.tag }}.podspec
+            github-release-assets/ios/ServalMarkdown-${{ needs.get-version.outputs.tag }}.podspec.json
           overwrite_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

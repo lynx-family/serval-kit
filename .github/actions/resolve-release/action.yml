@@ -1,0 +1,32 @@
+name: Resolve ServalKit SDK release
+description: Resolve the GitHub Release channel, package version, and source commit.
+inputs:
+  tag:
+    description: Published GitHub Release tag
+    required: true
+  channel:
+    description: Expected release channel (prerelease or stable)
+    required: true
+outputs:
+  tag:
+    description: GitHub Release tag
+    value: ${{ steps.release.outputs.tag }}
+  version:
+    description: Version written to the package registry
+    value: ${{ steps.release.outputs.version }}
+  channel:
+    description: Verified GitHub Release channel
+    value: ${{ steps.release.outputs.channel }}
+  source_sha:
+    description: Commit addressed by the release tag
+    value: ${{ steps.release.outputs.source_sha }}
+runs:
+  using: composite
+  steps:
+    - id: release
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.tag }}
+        EXPECTED_CHANNEL: ${{ inputs.channel }}
+        GH_TOKEN: ${{ github.token }}
+      run: python3 "$GITHUB_ACTION_PATH/resolve_release.py"
