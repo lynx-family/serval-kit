@@ -1,0 +1,100 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+#ifndef MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_BLOCK_H_
+#define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_BLOCK_H_
+
+#include <cstdint>
+
+#include "markdown/layout/markdown_layout_box_style.h"
+#include "markdown/layout/markdown_layout_node.h"
+#include "markdown/utils/markdown_definition.h"
+
+namespace serval::markdown {
+
+class MarkdownContext;
+class MarkdownRenderTree;
+class RenderBlock;
+
+struct LayoutConstraints {
+  float width_;
+  float height_;
+  int32_t remaining_lines_{-1};  // Negative is unlimited, zero is exhausted.
+  // Required for text and inline content. Borrowed for this pass only.
+  MarkdownContext* context_{nullptr};
+};
+
+struct LayoutContent {
+  float width_{0};
+  float height_{0};
+  int32_t line_count_{0};
+  bool overflow_{false};
+  bool layout_children_{false};
+};
+
+struct LayoutBox {
+  RectF border_rect_;      // Relative to the parent's border box.
+  RectF content_rect_;     // Relative to this border box.
+  float scroll_width_{0};  // Includes padding and borders.
+  LayoutEdges margin_{};
+  float space_after_{0};
+  int32_t line_count_{0};
+  bool placed_{false};
+  bool overflow_{false};
+};
+
+class LayoutBlock : public LayoutNode {
+ public:
+  explicit LayoutBlock(
+      MarkdownSyntaxType syntax = MarkdownSyntaxType::kUndefined)
+      : LayoutBlock(LayoutNodeType::kBlock, syntax) {}
+
+  // Each block owns its box. Its parent sets the border box origin.
+  const LayoutBox& Layout(const LayoutConstraints& constraints);
+  const LayoutBox& GetLayoutBox() const { return box_; }
+  bool IsDirty() const { return dirty_; }
+  virtual void ApplyRenderStyle(RenderBlock& block) const;
+
+  LayoutBoxStyle box_style_{};
+  uint32_t background_color_{0};
+  float space_after_{0};
+  bool scroll_x_{false};
+
+  float HorizontalInsets() const {
+    const auto insets = ContentInsets();
+    return insets.left_ + insets.right_;
+  }
+
+ protected:
+  explicit LayoutBlock(LayoutNodeType type, MarkdownSyntaxType syntax =
+                                                MarkdownSyntaxType::kUndefined)
+      : LayoutNode(type, syntax) {}
+
+  virtual bool HasContent() const { return GetFirstChild() != nullptr; }
+  // Containers lay out their children, while leaves return their dimensions.
+  virtual LayoutContent MeasureContent(const LayoutConstraints& constraints);
+  virtual void LayoutChildren(LayoutContent& content,
+                              const LayoutConstraints& limits,
+                              const LayoutEdges& insets);
+  virtual bool NeedsRenderBlock() const;
+  // Offset is relative to the nearest retained render parent.
+  virtual RenderBlock* AppendRenderNode(MarkdownRenderTree& tree,
+                                        RenderBlock& parent,
+                                        PointF& offset) const;
+  virtual LayoutEdges ContentInsets() const;
+
+ private:
+  friend class LayoutListItem;
+  friend class LayoutTableRow;
+  friend class MarkdownLayoutTree;
+  void ClearLayout();
+  void LayoutSubtree(LayoutConstraints limits);
+  bool IsGroup() const;
+  // A dirty subtree has no layout results left to clear.
+  bool dirty_{true};
+  LayoutBox box_{};
+};
+
+}  // namespace serval::markdown
+#endif  // MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_BLOCK_H_

@@ -1,0 +1,166 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+#include "markdown/render/markdown_render_block.h"
+
+#include <algorithm>
+#include <memory>
+
+#include "markdown/draw/markdown_canvas.h"
+#include "markdown/draw/markdown_path.h"
+#include "markdown/element/markdown_context.h"
+#include "markdown/layout/markdown_layout_block.h"
+#include "markdown/style/markdown_style_value.h"
+
+namespace serval::markdown {
+namespace {
+
+float LineInset(const MarkdownLineStylePart& line) {
+  // Round caps extend half a stroke past each centerline endpoint.
+  return line.shrink_ + (line.radius_ > 0 ? line.width_ / 2 : 0);
+}
+
+void DrawBox(tttext::ICanvasHelper* canvas, const RectF& rect, float radius,
+             tttext::Painter* painter) {
+  if (radius > 0) {
+    canvas->DrawRoundRect(rect.GetLeft(), rect.GetTop(), rect.GetRight(),
+                          rect.GetBottom(), radius, painter);
+  } else {
+    canvas->DrawRect(rect.GetLeft(), rect.GetTop(), rect.GetRight(),
+                     rect.GetBottom(), painter);
+  }
+}
+
+}  // namespace
+
+RenderBlock::RenderBlock(const RectF& rect, const LayoutBlock& source)
+    : RenderBlock(rect) {
+  source.ApplyRenderStyle(*this);
+}
+
+bool RenderBlock::CanDrawLine(float length, const MarkdownLineStylePart& line) {
+  return line.line_type_ != MarkdownLineType::kNone && line.width_ > 0 &&
+         length > 2 * LineInset(line);
+}
+
+void RenderBlock::AddLineAttachment(PointF start, PointF end,
+                                    const MarkdownLineStylePart& line) {
+  const auto span = end - start;
+  const float length = span.LengthToZero();
+  if (!CanDrawLine(length, line)) {
+    return;
+  }
+  const auto offset = (span / length) * LineInset(line);
+  auto& attachment = line_attachments_.emplace_back();
+  attachment.start_ = start + offset;
+  attachment.end_ = end - offset;
+  attachment.style_.line_type_ = line.line_type_;
+  attachment.style_.color_ = line.color_;
+  attachment.style_.cap_ =
+      line.radius_ > 0 ? tttext::Cap::kRound_Cap : tttext::Cap::kButt_Cap;
+  attachment.style_.width_ = std::make_unique<MarkdownLengthValue>(
+      line.width_, StyleValuePattern::kRawPx);
+}
+
+void RenderBlock::Draw(tttext::ICanvasHelper* canvas,
+                       MarkdownContext* context) const {
+  SaveAndTranslate(canvas);
+  if (scroll_x_) {
+    const auto& viewport = viewport_rect_;
+    canvas->ClipRect(viewport.GetLeft(), viewport.GetTop(), viewport.GetRight(),
+                     viewport.GetBottom(), true);
+    canvas->Translate(scroll_x_offset_, 0);
+  }
+  const auto bounds = RectF::MakeWH(
+      scroll_x_ ? content_width_ : GetRect().GetWidth(), GetRect().GetHeight());
+  const float radius =
+      std::min({border_radius_, bounds.GetWidth() / 2, bounds.GetHeight() / 2});
+  if (radius > 0) {
+    if (auto* extension = context->GetMarkdownCanvasExtend(canvas)) {
+      MarkdownPath path;
+      path.AddRoundRect({bounds, radius, radius});
+      extension->ClipPath(&path);
+    }
+  }
+
+  if (background_color_) {
+    auto painter = canvas->CreatePainter();
+    painter->SetFillColor(background_color_);
+    DrawBox(canvas, bounds, radius, painter.get());
+  }
+  if (background_drawable_) {
+    background_drawable_->DrawOnRect(canvas, bounds, nullptr);
+  }
+  if (!border_overlay_) {
+    DrawBorder(canvas, bounds, radius);
+  }
+  DrawAttachments(canvas, context);
+  for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
+    child->Draw(canvas, context);
+  }
+  if (border_overlay_) {
+    DrawBorder(canvas, bounds, radius);
+  }
+  canvas->Restore();
+}
+
+void RenderBlock::DrawBorder(tttext::ICanvasHelper* canvas, const RectF& bounds,
+                             float radius) const {
+  const auto& edge = border_width_;
+  if (!border_color_ ||
+      !(edge.top_ || edge.right_ || edge.bottom_ || edge.left_)) {
+    return;
+  }
+  const float width = bounds.GetWidth();
+  const float height = bounds.GetHeight();
+  auto painter = canvas->CreatePainter();
+  if (edge.top_ == edge.right_ && edge.top_ == edge.bottom_ &&
+      edge.top_ == edge.left_) {
+    // Inset the stroke centerline so the outer edge follows the border box.
+    const float half = edge.top_ / 2;
+    painter->SetStrokeColor(border_color_);
+    painter->SetStrokeWidth(edge.top_);
+    DrawBox(canvas, RectF::MakeLTRB(half, half, width - half, height - half),
+            radius - half, painter.get());
+    return;
+  }
+
+  // Disjoint strips keep translucent corners from being painted twice.
+  painter->SetFillColor(border_color_);
+  const float top = std::min(edge.top_, height);
+  const float bottom = std::max(top, height - edge.bottom_);
+  if (top > 0) {
+    canvas->DrawRect(0, 0, width, top, painter.get());
+  }
+  if (bottom < height) {
+    canvas->DrawRect(0, bottom, width, height, painter.get());
+  }
+  if (top == bottom) {
+    return;
+  }
+  const float left = std::min(edge.left_, width);
+  const float right = std::max(left, width - edge.right_);
+  if (left > 0) {
+    canvas->DrawRect(0, top, left, bottom, painter.get());
+  }
+  if (right < width) {
+    canvas->DrawRect(right, top, width, bottom, painter.get());
+  }
+}
+
+void RenderBlock::DrawAttachments(tttext::ICanvasHelper* canvas,
+                                  MarkdownContext* context) const {
+  const MarkdownLengthContext lengths{};
+  for (const auto& line : line_attachments_) {
+    MarkdownTextAttachment::DrawLine(
+        canvas, line.start_, line.end_, lengths, line.style_,
+        line.style_.width_->CalculateLengthValue(lengths), context);
+  }
+  if (marker_) {
+    marker_->drawable_->Draw(canvas, marker_->rect_.GetLeft(),
+                             marker_->rect_.GetTop());
+  }
+}
+
+}  // namespace serval::markdown

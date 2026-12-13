@@ -365,6 +365,17 @@ public class MarkdownAndroidCanvasHelper extends JavaCanvasHelper {
     text_size_ = stream.readFloat();
     painter.setTextSize(text_size_);
     int flag = stream.readByte();
+    switch (flag & 0x3) {
+      case 1:
+        painter.setStrokeCap(Paint.Cap.ROUND);
+        break;
+      case 2:
+        painter.setStrokeCap(Paint.Cap.SQUARE);
+        break;
+      default:
+        painter.setStrokeCap(Paint.Cap.BUTT);
+        break;
+    }
     is_bold_ = (flag & (1 << 2)) > 0;
     is_italic_ = (flag & (1 << 3)) > 0;
     is_underline_ = (flag & (1 << 4)) > 0;
@@ -378,7 +389,14 @@ public class MarkdownAndroidCanvasHelper extends JavaCanvasHelper {
 
   public void drawRunDelegateOnPath(Canvas canvas, Drawable delegate, Path path,
                                     Paint paint) {
-    canvas.clipPath(path);
+    Path clip = path;
+    if (paint.getStyle() != Paint.Style.FILL) {
+      clip = new Path();
+      paint.getFillPath(path, clip);
+    }
+    int saveCount = canvas.save();
+    canvas.clipPath(clip);
     delegate.draw(canvas);
+    canvas.restoreToCount(saveCount);
   }
 }

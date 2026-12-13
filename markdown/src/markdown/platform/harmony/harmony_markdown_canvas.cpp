@@ -30,6 +30,21 @@ bool HasStroke(tttext::Painter* painter) {
          painter->GetStrokeWidth() > 0;
 }
 
+void SetPenStroke(OH_Drawing_Pen* pen, const tttext::Painter& painter) {
+  OH_Drawing_PenSetWidth(pen, painter.GetStrokeWidth());
+  switch (painter.GetCap()) {
+    case tttext::Cap::kRound_Cap:
+      OH_Drawing_PenSetCap(pen, LINE_ROUND_CAP);
+      break;
+    case tttext::Cap::kSquare_Cap:
+      OH_Drawing_PenSetCap(pen, LINE_SQUARE_CAP);
+      break;
+    default:
+      OH_Drawing_PenSetCap(pen, LINE_FLAT_CAP);
+      break;
+  }
+}
+
 void AttachPainter(OH_Drawing_Canvas* canvas, tttext::Painter* painter,
                    OH_Drawing_Brush* brush, OH_Drawing_Pen* pen) {
   if (canvas == nullptr) {
@@ -41,7 +56,7 @@ void AttachPainter(OH_Drawing_Canvas* canvas, tttext::Painter* painter,
   }
   if (HasStroke(painter) && pen != nullptr) {
     OH_Drawing_PenSetColor(pen, painter->GetStrokeColor());
-    OH_Drawing_PenSetWidth(pen, painter->GetStrokeWidth());
+    SetPenStroke(pen, *painter);
     OH_Drawing_CanvasAttachPen(canvas, pen);
   }
 }
@@ -57,7 +72,7 @@ void AttachGradientPainter(OH_Drawing_Canvas* canvas, tttext::Painter* painter,
     OH_Drawing_CanvasAttachBrush(canvas, brush);
   }
   if (HasStroke(painter) && pen != nullptr) {
-    OH_Drawing_PenSetWidth(pen, painter->GetStrokeWidth());
+    SetPenStroke(pen, *painter);
     OH_Drawing_PenSetShaderEffect(pen, shader);
     OH_Drawing_CanvasAttachPen(canvas, pen);
   }
@@ -160,7 +175,7 @@ OH_Drawing_Path* CreateClipPath(OH_Drawing_Path* path,
   }
 
   auto* pen = OH_Drawing_PenCreate();
-  OH_Drawing_PenSetWidth(pen, painter->GetStrokeWidth());
+  SetPenStroke(pen, *painter);
   OH_Drawing_PenSetColor(pen, painter->GetStrokeColor());
 
   auto* stroke_path = OH_Drawing_PathCreate();

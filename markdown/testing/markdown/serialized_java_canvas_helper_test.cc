@@ -7,7 +7,9 @@
 #include <cstring>
 #include <vector>
 
+#include "markdown/draw/markdown_path.h"
 #include "markdown/platform/android/internal/serialized_java_canvas_helper.h"
+#include "markdown/platform/android/markdown_java_canvas_helper.h"
 #include "mock_platform/mock_markdown_shaper.h"
 
 namespace serval {
@@ -109,6 +111,44 @@ TEST(SerializedJavaCanvasHelper, PreservesPaintAndLinearGradientEncoding) {
   EXPECT_EQ(std::vector<uint8_t>(buffer.GetBuffer(),
                                  buffer.GetBuffer() + buffer.GetSize()),
             expected);
+}
+
+TEST(SerializedJavaCanvasHelper, EncodesPathCapsAlongsideTextFlags) {
+  MarkdownJavaCanvasHelper canvas;
+  MarkdownPath path;
+  path.MoveTo({1, 2});
+  path.LineTo({3, 4});
+  tttext::Painter paint;
+  paint.SetStrokeWidth(2);
+  paint.SetStrokeColor(0xff123456u);
+  paint.SetBold(true);
+  paint.SetItalic(true);
+  paint.SetUnderLine(true);
+  for (auto cap : {tttext::Cap::kRound_Cap, tttext::Cap::kSquare_Cap,
+                   tttext::Cap::kButt_Cap}) {
+    paint.SetCap(cap);
+    canvas.DrawMarkdownPath(&path, &paint);
+  }
+
+  CommandReader reader(canvas.GetBuffer());
+  for (uint8_t flags : {0x1d, 0x1e, 0x1c}) {
+    EXPECT_EQ(reader.Read<int8_t>(), -1);
+    EXPECT_EQ(reader.Read<int8_t>(),
+              static_cast<int8_t>(MarkdownCanvasOpExtend::kDrawPath));
+    EXPECT_EQ(reader.Read<int32_t>(), 2);
+    EXPECT_EQ(reader.Read<uint8_t>(), MarkdownPath::kMoveTo);
+    EXPECT_FLOAT_EQ(reader.Read<float>(), 1);
+    EXPECT_FLOAT_EQ(reader.Read<float>(), 2);
+    EXPECT_EQ(reader.Read<uint8_t>(), MarkdownPath::kLineTo);
+    EXPECT_FLOAT_EQ(reader.Read<float>(), 3);
+    EXPECT_FLOAT_EQ(reader.Read<float>(), 4);
+    EXPECT_FLOAT_EQ(reader.Read<float>(), 2);
+    EXPECT_EQ(reader.Read<uint32_t>(), 0u);
+    EXPECT_EQ(reader.Read<uint32_t>(), 0xff123456u);
+    EXPECT_FLOAT_EQ(reader.Read<float>(), 14);
+    EXPECT_EQ(reader.Read<uint8_t>(), flags);
+  }
+  reader.ExpectEnd();
 }
 
 TEST(SerializedJavaCanvasHelper, PreservesClipAndShapeCommands) {

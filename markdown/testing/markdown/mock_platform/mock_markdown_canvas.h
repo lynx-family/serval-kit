@@ -89,6 +89,7 @@ class MockMarkdownCanvas final : public tttext::ICanvasHelper,
 
   std::string GetResult() const;
   const rapidjson::Document& GetJson() const { return result_; }
+  tttext::Cap GetLastLineCap() const { return last_line_cap_; }
   void ResetResult() { result_.SetArray(); }
 
   void BeginViewDraw(int32_t id, const char* name);
@@ -108,6 +109,7 @@ class MockMarkdownCanvas final : public tttext::ICanvasHelper,
   };
 
   MockMarkdownResourceLoader* resource_loader_;
+  tttext::Cap last_line_cap_{tttext::Cap::kDefault_Cap};
   Context context_;
   std::vector<Context> context_stack_;
 

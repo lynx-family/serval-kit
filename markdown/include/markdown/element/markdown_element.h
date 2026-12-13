@@ -18,25 +18,6 @@
 
 namespace serval::markdown {
 enum class MarkdownElementType { kNone, kParagraph, kTable, kBlock, kListItem };
-enum class MarkdownBorder {
-  kNone,
-  kLeft = 1,
-  kTop = 1 << 1,
-  kRight = 1 << 2,
-  kBottom = 1 << 3,
-  kRect = kLeft + kTop + kRight + kBottom
-};
-enum class MarkdownSyntaxType : uint8_t {
-  kUndefined = 0,
-  kSource,
-  kParagraph,
-  kUnorderedList,
-  kOrderedList,
-  kCodeBlock,
-  kQuote,
-  kTable,
-  kSplit,
-};
 
 struct MarkdownShapeRunAltText {
   uint32_t offset_in_element;

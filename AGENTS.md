@@ -1,3 +1,9 @@
+## Global coding conventions
+
+Validate all external inputs at the component boundary. Treat data created or already validated within the component as trusted. Avoid defensive checks on internal calls unless they are necessary to enforce an invariant that the boundary cannot guarantee.
+
+For the Markdown component, only the `view` and `utils` layers expose external interfaces. All other layers, including `layout`, are internal even when their C++ methods are declared `public` or their classes use `L_EXPORT`.
+
 ## Markdown
 
 ### env prepare

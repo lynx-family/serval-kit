@@ -22,6 +22,17 @@ bool HasStroke(tttext::Painter* painter) {
          painter->GetStrokeWidth() > 0;
 }
 
+CGLineCap ToCGLineCap(tttext::Cap cap) {
+  switch (cap) {
+    case tttext::Cap::kRound_Cap:
+      return kCGLineCapRound;
+    case tttext::Cap::kSquare_Cap:
+      return kCGLineCapSquare;
+    default:
+      return kCGLineCapButt;
+  }
+}
+
 std::vector<CGFloat> MakeGradientComponents(
     const serval::markdown::MarkdownLinearGradient* gradient) {
   std::vector<CGFloat> components;
@@ -225,6 +236,7 @@ void MarkdownCanvasIOS::DrawMarkdownPath(serval::markdown::MarkdownPath* path,
         context_, stroke_color.GetRedRatio(), stroke_color.GetGreenRatio(),
         stroke_color.GetBlueRatio(), stroke_color.GetAlphaRatio());
     CGContextSetLineWidth(context_, painter->GetStrokeWidth());
+    CGContextSetLineCap(context_, ToCGLineCap(painter->GetCap()));
     CGContextSetTextDrawingMode(context_, kCGTextStroke);
     CGContextAddPath(context_, p);
     CGContextDrawPath(context_, kCGPathStroke);
@@ -238,9 +250,9 @@ void MarkdownCanvasIOS::DrawDelegateOnPath(tttext::RunDelegate* run_delegate,
   CGContextSaveGState(context_);
   CGPathRef p = CreatePath(path);
   if (painter->GetStrokeColor() != tttext::TTColor::UNDEFINED) {
-    CGPathRef tmp =
-        CGPathCreateCopyByStrokingPath(p, NULL, painter->GetStrokeWidth(),
-                                       kCGLineCapButt, kCGLineJoinMiter, 0);
+    CGPathRef tmp = CGPathCreateCopyByStrokingPath(
+        p, nullptr, painter->GetStrokeWidth(), ToCGLineCap(painter->GetCap()),
+        kCGLineJoinMiter, 0);
     CGPathRelease(p);
     p = tmp;
   }
@@ -300,8 +312,8 @@ void MarkdownCanvasIOS::DrawLinearGradientOnPath(
   }
   if (has_stroke) {
     CGPathRef stroke_path = CGPathCreateCopyByStrokingPath(
-        cg_path, nullptr, painter->GetStrokeWidth(), kCGLineCapButt,
-        kCGLineJoinMiter, 0);
+        cg_path, nullptr, painter->GetStrokeWidth(),
+        ToCGLineCap(painter->GetCap()), kCGLineJoinMiter, 0);
     DrawLinearGradientInPath(context_, cg_gradient, gradient, stroke_path);
     if (stroke_path != nullptr) {
       CGPathRelease(stroke_path);

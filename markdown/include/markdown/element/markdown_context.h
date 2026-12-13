@@ -13,7 +13,9 @@
 
 namespace serval::markdown {
 
-class MarkdownContext {
+class MarkdownResourceLoader;
+
+class MarkdownContext : public std::enable_shared_from_this<MarkdownContext> {
  public:
   enum class HexColorFormat : uint8_t {
     kRGBA,
@@ -22,6 +24,11 @@ class MarkdownContext {
 
   explicit MarkdownContext(std::unique_ptr<MarkdownPlatform> platform)
       : platform_(std::move(platform)) {}
+
+  void SetResourceLoader(MarkdownResourceLoader* loader) {
+    resource_loader_ = loader;
+  }
+  MarkdownResourceLoader* GetResourceLoader() const { return resource_loader_; }
 
   void SetHashHexColorFormat(HexColorFormat format) {
     hash_hex_color_format_ = format;
@@ -50,6 +57,7 @@ class MarkdownContext {
  private:
   HexColorFormat hash_hex_color_format_{HexColorFormat::kRGBA};
   bool harmony_shaper_force_low_api_{true};
+  MarkdownResourceLoader* resource_loader_{nullptr};  // Owned by the host.
   std::unique_ptr<MarkdownPlatform> platform_;
 };
 

@@ -1,0 +1,102 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+#ifndef MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_INLINE_H_
+#define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_INLINE_H_
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <variant>
+
+#include "markdown/layout/markdown_layout_node.h"
+#include "markdown/style/markdown_style.h"
+#include "markdown/utils/markdown_textlayout_headers.h"
+
+namespace serval::markdown {
+
+struct LayoutConstraints;
+class MarkdownDrawable;
+
+class LayoutInline : public LayoutNode {
+ public:
+  virtual void AppendToParagraph(tttext::Paragraph& paragraph,
+                                 const LayoutConstraints& limits) const = 0;
+  tttext::Style style_;
+
+ protected:
+  LayoutInline(LayoutNodeType type, const tttext::Style& style)
+      : LayoutNode(type), style_(style) {}
+};
+
+class LayoutText final : public LayoutInline {
+ public:
+  LayoutText(const tttext::Style& style, std::string text)
+      : LayoutInline(LayoutNodeType::kText, style), text_(std::move(text)) {}
+
+  void AppendToParagraph(tttext::Paragraph& paragraph,
+                         const LayoutConstraints& limits) const override;
+  std::string text_;
+};
+
+class LayoutPlaceholder final : public LayoutInline {
+ public:
+  struct ImageCaption {
+    std::string text_;
+    tttext::ParagraphStyle style_;
+    MarkdownCaptionPosition position_{MarkdownCaptionPosition::kBottom};
+    MarkdownTextAlign align_{MarkdownTextAlign::kCenter};
+  };
+  struct Image {
+    std::string url_;
+    float width_{-1};
+    float height_{-1};
+    std::optional<ImageCaption> caption_{};
+    MarkdownImageStylePart image_style_{};
+  };
+  struct InlineView {
+    std::string id_;
+    bool is_block_{false};
+  };
+  struct Formula {
+    std::string text_;
+    bool display_{false};
+  };
+  struct Replacement {
+    std::shared_ptr<void> data_;
+    int32_t node_id_{0};
+    bool is_block_{false};
+  };
+  struct InlineSpace {
+    float width_{0};
+  };
+  struct DoubleBracketRef {
+    std::string text_;
+    MarkdownRefStyle style_{};
+  };
+  using Payload = std::variant<Image, InlineView, Formula, Replacement,
+                               InlineSpace, DoubleBracketRef>;
+
+  LayoutPlaceholder(const tttext::Style& style, Payload payload,
+                    std::string alt_text = {})
+      : LayoutInline(LayoutNodeType::kPlaceholder, style),
+        payload_(std::move(payload)),
+        alt_text_(std::move(alt_text)) {}
+
+  void AppendToParagraph(tttext::Paragraph& paragraph,
+                         const LayoutConstraints& limits) const override;
+  Payload payload_;
+  std::string alt_text_;
+
+ private:
+  std::shared_ptr<MarkdownDrawable> CreateDrawable(
+      const LayoutConstraints& limits) const;
+  static std::shared_ptr<MarkdownDrawable> LoadImage(
+      const Image& image, const LayoutConstraints& limits);
+};
+
+}  // namespace serval::markdown
+#endif  // MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_INLINE_H_

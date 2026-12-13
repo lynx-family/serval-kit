@@ -44,11 +44,6 @@ enum class MarkdownDomType : uint8_t {
   kBreakLine,
   kFormula,
 };
-enum class MarkdownTaskState : uint8_t {
-  kNone,
-  kUnchecked,
-  kChecked,
-};
 class MarkdownDomNode : public MarkdownNode {
  public:
   explicit MarkdownDomNode(const MarkdownDomType type) : type_(type) {}

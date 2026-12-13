@@ -6,11 +6,37 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_UTILS_MARKDOWN_DEFINITION_H_
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 #include "markdown/utils/markdown_float_comparison.h"
 
 namespace serval::markdown {
+enum class MarkdownBorder {
+  kNone,
+  kLeft = 1,
+  kTop = 1 << 1,
+  kRight = 1 << 2,
+  kBottom = 1 << 3,
+  kRect = kLeft + kTop + kRight + kBottom
+};
+enum class MarkdownSyntaxType : uint8_t {
+  kUndefined = 0,
+  kSource,
+  kParagraph,
+  kUnorderedList,
+  kOrderedList,
+  kCodeBlock,
+  kQuote,
+  kTable,
+  kSplit,
+};
+enum class MarkdownTaskState : uint8_t {
+  kNone,
+  kUnchecked,
+  kChecked,
+};
+
 class RectF {
  public:
   RectF() : RectF(0, 0, 0, 0) {}

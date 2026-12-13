@@ -11,6 +11,7 @@ file(GLOB MARKDOWN_SOURCES CONFIGURE_DEPENDS
         ${MARKDOWN_DIR}/layout/*.cc
         ${MARKDOWN_DIR}/parser/*.cc
         ${MARKDOWN_DIR}/parser/embed/*.cc
+        ${MARKDOWN_DIR}/render/*.cc
         ${MARKDOWN_DIR}/style/*.cc
         ${MARKDOWN_DIR}/utils/*.cc
         ${MARKDOWN_DIR}/view/*.cc

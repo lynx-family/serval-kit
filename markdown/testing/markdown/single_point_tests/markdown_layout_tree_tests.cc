@@ -1,0 +1,441 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+#include "markdown/layout/markdown_layout_tree.h"
+
+#include <memory>
+#include <variant>
+
+#include "gtest/gtest.h"
+
+namespace serval::markdown {
+
+TEST(MarkdownLayoutTreeTest, BoxStyleStoresNumericEdgesAndWidthLimits) {
+  MarkdownLayoutTree tree;
+  auto* table = tree.AppendChild<LayoutTable>(tree.GetRoot());
+  auto& box = table->box_style_;
+  EXPECT_EQ(box.margin_.left_, 0);
+  EXPECT_EQ(box.padding_.top_, 0);
+  EXPECT_EQ(box.min_width_, 0);
+  EXPECT_EQ(box.max_width_, 0);
+
+  box.margin_ = {1, -2, 3, 4};
+  box.padding_ = {5, 6, 7, 8};
+  box.min_width_ = 120;
+  box.max_width_ = 320;
+
+  EXPECT_EQ(box.margin_.top_, 1);
+  EXPECT_EQ(box.margin_.right_, -2);
+  EXPECT_EQ(box.margin_.bottom_, 3);
+  EXPECT_EQ(box.margin_.left_, 4);
+  EXPECT_EQ(box.padding_.left_, 8);
+  EXPECT_EQ(table->box_style_.min_width_, 120);
+  EXPECT_EQ(table->box_style_.max_width_, 320);
+  EXPECT_EQ(tree.GetRoot()->box_style_.max_width_, 0);
+}
+
+TEST(MarkdownLayoutTreeTest, BoxStyleRepresentsQuoteAndCodeBorders) {
+  MarkdownLayoutTree tree;
+  auto* quote = tree.AppendChild<LayoutQuote>(tree.GetRoot());
+  auto* code =
+      tree.AppendChild<LayoutParagraph>(quote, MarkdownSyntaxType::kCodeBlock);
+  quote->box_style_.border_width_.left_ = 4;
+  code->box_style_.border_width_ = {2, 2, 2, 2};
+  code->box_style_.border_color_ = 0xff123456u;
+  code->box_style_.border_radius_ = 6;
+
+  EXPECT_EQ(quote->box_style_.border_width_.left_, 4);
+  EXPECT_EQ(quote->box_style_.border_width_.top_, 0);
+  EXPECT_EQ(code->box_style_.border_width_.right_, 2);
+  EXPECT_EQ(code->box_style_.border_color_, 0xff123456u);
+  EXPECT_EQ(code->box_style_.border_radius_, 6);
+  EXPECT_EQ(quote->box_style_.border_radius_, 0);
+}
+
+TEST(MarkdownLayoutTreeTest, SplitStyleResolvesToLineInsteadOfBoxBorder) {
+  MarkdownLayoutTree tree;
+  MarkdownSplitStyle style{};
+  style.border_ = {MarkdownBorderType::kSolid, 0xff123456u, 3, 1};
+  style.block_.margin_top_ = 5;
+  style.block_.padding_left_ = 7;
+  style.block_.max_width_ = 90;
+  auto* split = tree.AppendSplit(tree.GetRoot(), style);
+  EXPECT_EQ(split->GetType(), LayoutNodeType::kSplit);
+  EXPECT_EQ(split->GetSyntaxType(), MarkdownSyntaxType::kSplit);
+  EXPECT_EQ(split->box_style_.margin_.top_, 5);
+  EXPECT_EQ(split->box_style_.padding_.left_, 7);
+  EXPECT_EQ(split->box_style_.max_width_, 90);
+  EXPECT_EQ(split->box_style_.border_width_.top_, 0);
+  EXPECT_EQ(split->box_style_.border_color_, 0u);
+  EXPECT_EQ(split->line_style_.line_type_, MarkdownLineType::kSolid);
+  EXPECT_EQ(split->line_style_.color_, 0xff123456u);
+  EXPECT_EQ(split->line_style_.width_, 3);
+  EXPECT_EQ(split->line_style_.radius_, 1);
+}
+
+TEST(MarkdownLayoutTreeTest, PreservesNestedBlocksAndSiblingOrder) {
+  MarkdownLayoutTree tree;
+  auto* root = tree.GetRoot();
+  EXPECT_EQ(root->GetType(), LayoutNodeType::kBlock);
+  EXPECT_EQ(root->GetSyntaxType(), MarkdownSyntaxType::kSource);
+  EXPECT_EQ(root->GetParent(), nullptr);
+  EXPECT_EQ(tree.GetNodeCount(), 1u);
+
+  auto* quote = tree.AppendChild<LayoutQuote>(root);
+  auto* list =
+      tree.AppendChild<LayoutBlock>(quote, MarkdownSyntaxType::kOrderedList);
+  auto* item = tree.AppendChild<LayoutListItem>(list);
+  auto* paragraph = tree.AppendChild<LayoutParagraph>(item);
+  const auto node_count = tree.GetNodeCount();
+  item->marker_.emplace(LayoutListMarker::Ordered{"3.", {}});
+  EXPECT_EQ(tree.GetNodeCount(), node_count);
+  paragraph->SetSourceRange({10, 15});
+  auto* text = tree.AppendText(paragraph, "hello");
+  auto* next =
+      tree.AppendChild<LayoutParagraph>(root, MarkdownSyntaxType::kCodeBlock);
+
+  const auto& view = tree;
+  EXPECT_EQ(view.GetRoot()->GetChildCount(), 2);
+  EXPECT_EQ(view.GetRoot()->GetFirstChild(), quote);
+  EXPECT_EQ(view.GetRoot()->GetLastChild(), next);
+  EXPECT_EQ(quote->GetType(), LayoutNodeType::kQuote);
+  EXPECT_EQ(quote->GetNext(), next);
+  EXPECT_EQ(next->GetPrevious(), quote);
+  EXPECT_EQ(next->GetSyntaxType(), MarkdownSyntaxType::kCodeBlock);
+  EXPECT_EQ(list->GetSyntaxType(), MarkdownSyntaxType::kOrderedList);
+  ASSERT_EQ(list->GetFirstChild(), item);
+  ASSERT_EQ(item->GetType(), LayoutNodeType::kListItem);
+  EXPECT_EQ(item->GetChildCount(), 1);
+  EXPECT_EQ(item->GetFirstChild(), paragraph);
+  EXPECT_EQ(paragraph->GetIndexInParent(), 0);
+  EXPECT_EQ(std::get<LayoutListMarker::Ordered>(item->marker_->content_).text_,
+            "3.");
+  EXPECT_EQ(paragraph->GetType(), LayoutNodeType::kParagraph);
+  EXPECT_EQ(paragraph->GetParent(), item);
+  EXPECT_EQ(paragraph->GetSourceRange().start_, 10);
+  EXPECT_EQ(paragraph->GetSourceRange().end_, 15);
+  EXPECT_EQ(view.GetNode(text->GetId()), text);
+  EXPECT_EQ(paragraph->GetFirstChild(), text);
+  EXPECT_EQ(text->text_, "hello");
+}
+
+TEST(MarkdownLayoutTreeTest, PreservesStyledTextAndPlaceholderOrder) {
+  MarkdownLayoutTree tree;
+  auto* paragraph = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+  auto defaults = paragraph->paragraph_style_.GetDefaultStyle();
+  defaults.SetTextSize(16);
+  defaults.SetForegroundColor(tttext::TTColor(0xff112233u));
+  paragraph->paragraph_style_.SetDefaultStyle(defaults);
+  auto* lead = tree.AppendText(paragraph, "Read ");
+  auto* bold = tree.AppendText(paragraph, "this");
+  bold->style_.SetBold(true);
+  bold->style_.SetForegroundColor(tttext::TTColor(0xff445566u));
+  bold->SetSourceRange({5, 9});
+  auto* image = tree.AppendPlaceholder(
+      paragraph,
+      LayoutPlaceholder::Image{"pic.png", 24, 18,
+                               LayoutPlaceholder::ImageCaption{"Caption", {}}},
+      "pic");
+  image->style_.SetVerticalAlignment(
+      tttext::CharacterVerticalAlignment::kMiddle);
+  image->SetSourceRange({9, 24});
+  auto* tail = tree.AppendText(paragraph, ".");
+
+  EXPECT_FALSE(paragraph->IsInline());
+  EXPECT_EQ(paragraph->GetChildCount(), 4);
+  EXPECT_EQ(paragraph->GetFirstChild(), lead);
+  EXPECT_EQ(lead->GetNext(), bold);
+  EXPECT_EQ(bold->GetNext(), image);
+  EXPECT_EQ(image->GetNext(), tail);
+  EXPECT_EQ(tail->GetPrevious(), image);
+  EXPECT_EQ(paragraph->GetLastChild(), tail);
+  EXPECT_TRUE(bold->IsInline());
+  EXPECT_EQ(bold->GetType(), LayoutNodeType::kText);
+  EXPECT_EQ(bold->text_, "this");
+  EXPECT_EQ(bold->GetSourceRange().end_, image->GetSourceRange().start_);
+  EXPECT_TRUE(bold->style_.GetBold());
+  EXPECT_EQ(bold->style_.GetForegroundColor().GetPlainColor(), 0xff445566u);
+  EXPECT_EQ(lead->style_.GetForegroundColor().GetPlainColor(), 0xff112233u);
+  EXPECT_FALSE(tail->style_.GetBold());
+  EXPECT_EQ(tail->style_.GetVerticalAlignment(),
+            tttext::CharacterVerticalAlignment::kBaseLine);
+  EXPECT_TRUE(image->IsInline());
+  EXPECT_EQ(image->GetType(), LayoutNodeType::kPlaceholder);
+  EXPECT_EQ(image->GetParent(), paragraph);
+  EXPECT_EQ(image->GetIndexInParent(), 2);
+  EXPECT_EQ(image->style_.GetTextSize(), 16);
+  EXPECT_EQ(image->alt_text_, "pic");
+  const auto& payload = std::get<LayoutPlaceholder::Image>(image->payload_);
+  EXPECT_EQ(payload.url_, "pic.png");
+  EXPECT_EQ(payload.width_, 24);
+  ASSERT_TRUE(payload.caption_.has_value());
+  EXPECT_EQ(payload.caption_->text_, "Caption");
+}
+
+TEST(MarkdownLayoutTreeTest, AllowsAdjacentPlaceholdersWithoutDummyText) {
+  MarkdownLayoutTree tree;
+  auto* paragraph = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+  auto* view =
+      tree.AppendPlaceholder(paragraph, LayoutPlaceholder::InlineView{"badge"});
+  auto* formula = tree.AppendPlaceholder(
+      paragraph, LayoutPlaceholder::Formula{"x+1"}, "$x+1$");
+
+  EXPECT_EQ(paragraph->GetChildCount(), 2);
+  EXPECT_EQ(paragraph->GetFirstChild(), view);
+  EXPECT_EQ(view->GetNext(), formula);
+  EXPECT_EQ(paragraph->GetLastChild(), formula);
+  EXPECT_EQ(std::get<LayoutPlaceholder::InlineView>(view->payload_).id_,
+            "badge");
+  EXPECT_EQ(std::get<LayoutPlaceholder::Formula>(formula->payload_).text_,
+            "x+1");
+  EXPECT_EQ(formula->alt_text_, "$x+1$");
+}
+
+TEST(MarkdownLayoutTreeTest, RetainsReplacementDataForTreeLifetime) {
+  std::weak_ptr<int> data;
+  {
+    MarkdownLayoutTree tree;
+    auto* paragraph = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+    auto owner = std::make_shared<int>(42);
+    data = owner;
+    auto* placeholder = tree.AppendPlaceholder(
+        paragraph, LayoutPlaceholder::Replacement{owner, 7});
+    owner.reset();
+    const auto& replacement =
+        std::get<LayoutPlaceholder::Replacement>(placeholder->payload_);
+    EXPECT_EQ(replacement.node_id_, 7);
+    EXPECT_FALSE(data.expired());
+  }
+  EXPECT_TRUE(data.expired());
+}
+
+TEST(MarkdownLayoutTreeTest, KeepsTableRowsCellsAndParagraphsDistinct) {
+  MarkdownLayoutTree tree;
+  auto* table = tree.AppendChild<LayoutTable>(tree.GetRoot());
+  auto* header = tree.AppendChild<LayoutTableRow>(table, true);
+  auto* body = tree.AppendChild<LayoutTableRow>(table);
+  auto* first = tree.AppendChild<LayoutTableCell>(body);
+  auto* second = tree.AppendChild<LayoutTableCell>(body);
+  auto* text = tree.AppendChild<LayoutParagraph>(second);
+
+  EXPECT_EQ(table->GetType(), LayoutNodeType::kTable);
+  EXPECT_EQ(header->GetType(), LayoutNodeType::kTableRow);
+  EXPECT_TRUE(header->IsHeader());
+  EXPECT_FALSE(body->IsHeader());
+  EXPECT_EQ(body->GetIndexInParent(), 1);
+  EXPECT_EQ(first->GetType(), LayoutNodeType::kTableCell);
+  EXPECT_EQ(first->GetIndexInParent(), 0);
+  EXPECT_EQ(second->GetIndexInParent(), 1);
+  EXPECT_EQ(second->GetParent(), body);
+  EXPECT_EQ(second->GetFirstChild(), text);
+}
+
+TEST(MarkdownLayoutTreeTest, ResolvesTableStylesOntoRowsCellsAndText) {
+  MarkdownLayoutTree tree;
+  MarkdownStyle style{};
+  style.table_.block_.margin_left_ = 3;
+  style.table_.block_.min_width_ = 100;
+  style.table_.block_.max_width_ = 400;
+  style.table_.scroll_.scroll_x_ = true;
+  auto& header = style.table_header_;
+  header.base_.background_color_ = 0x80112233u;
+  header.block_.padding_top_ = 7;
+  header.block_.max_width_ = 150;
+  header.align_.vertical_align_ = MarkdownVerticalAlign::kTop;
+  auto& body = style.table_cell_;
+  body.base_.background_color_ = 0x80445566u;
+  body.base_.text_align_ = MarkdownTextAlign::kRight;
+  body.block_.padding_left_ = 9;
+  body.block_.max_width_ = 120;
+  body.align_.vertical_align_ = MarkdownVerticalAlign::kBottom;
+
+  LayoutTableBuilder builder(tree, tree.GetRoot(), style,
+                             {MarkdownTextAlign::kCenter});
+  auto* table = builder.GetTable();
+  auto* header_row = builder.AppendRow(true);
+  auto* title = builder.AppendCell(header_row);
+  tttext::Style defaults;
+  defaults.SetBackgroundColor(tttext::TTColor(0u));
+  defaults.SetBold(true);
+  defaults.SetFontDescriptor({{"Heading"}, tttext::FontStyle::Normal(), 0});
+  tttext::ParagraphStyle paragraph_style;
+  paragraph_style.SetDefaultStyle(defaults);
+  paragraph_style.SetHorizontalAlign(
+      tttext::ParagraphHorizontalAlignment::kCenter);
+  auto* title_paragraph = builder.AppendParagraph(title, paragraph_style);
+  auto* title_text = tree.AppendText(title_paragraph, "Title");
+  auto* icon = tree.AppendPlaceholder(title_paragraph,
+                                      LayoutPlaceholder::InlineView{"icon"});
+  auto* body_row = builder.AppendRow();
+  auto* first = builder.AppendCell(body_row, MarkdownTextAlign::kLeft);
+  auto* second = builder.AppendCell(body_row);
+  defaults.SetBold(false);
+  defaults.SetFontDescriptor({});
+  paragraph_style.SetDefaultStyle(defaults);
+  paragraph_style.SetHorizontalAlign(
+      tttext::ParagraphHorizontalAlignment::kRight);
+  paragraph_style.SetLineHeightInPxExact(22);
+  auto* paragraph = builder.AppendParagraph(second, paragraph_style);
+  auto* text = tree.AppendText(paragraph, "Body");
+
+  EXPECT_TRUE(table->scroll_x_);
+  EXPECT_EQ(table->box_style_.margin_.left_, 3);
+  EXPECT_EQ(table->box_style_.min_width_, 100);
+  EXPECT_EQ(table->box_style_.max_width_, 400);
+  EXPECT_EQ(header_row->background_color_, 0x80112233u);
+  EXPECT_EQ(body_row->background_color_, 0x80445566u);
+  EXPECT_EQ(title->box_style_.padding_.top_, 7);
+  EXPECT_EQ(title->box_style_.max_width_, 150);
+  EXPECT_EQ(title->vertical_align_, MarkdownVerticalAlign::kTop);
+  EXPECT_EQ(title->align_, MarkdownTextAlign::kCenter);
+  EXPECT_EQ(title_paragraph->paragraph_style_.GetHorizontalAlign(),
+            tttext::ParagraphHorizontalAlignment::kCenter);
+  EXPECT_TRUE(title_text->style_.GetBold());
+  EXPECT_EQ(title_text->style_.GetBackgroundColor().GetPlainColor(), 0u);
+  EXPECT_TRUE(icon->style_.GetBold());
+  EXPECT_EQ(icon->style_.GetBackgroundColor().GetPlainColor(), 0u);
+  EXPECT_EQ(first->align_, MarkdownTextAlign::kLeft);
+  EXPECT_EQ(second->align_, MarkdownTextAlign::kRight);
+  EXPECT_EQ(second->vertical_align_, MarkdownVerticalAlign::kBottom);
+  EXPECT_EQ(second->box_style_.padding_.left_, 9);
+  EXPECT_EQ(second->box_style_.max_width_, 120);
+  EXPECT_EQ(paragraph->paragraph_style_.GetLineHeightInPx(), 22);
+  EXPECT_FALSE(text->style_.GetBold());
+  EXPECT_EQ(text->style_.GetBackgroundColor().GetPlainColor(), 0u);
+  const auto& font = title_text->style_.GetFontDescriptor();
+  ASSERT_EQ(font.font_family_list_.size(), 1u);
+  EXPECT_EQ(font.font_family_list_.front(), "Heading");
+}
+
+TEST(MarkdownLayoutTreeTest, KeepsRowColorsForPlainAndSolidTables) {
+  MarkdownLayoutTree tree;
+  MarkdownStyle style{};
+  auto& table = style.table_.table_;
+  table.background_color_ = 0xff010203u;
+  table.alt_color_ = 0x80040506u;
+  style.table_header_.base_.background_color_ = 0x40070809u;
+  style.table_cell_.base_.background_color_ = 0x400a0b0cu;
+
+  for (auto mode :
+       {MarkdownTableBackground::kNone, MarkdownTableBackground::kSolid}) {
+    table.table_background_ = mode;
+    LayoutTableBuilder builder(tree, tree.GetRoot(), style);
+    auto* header = builder.AppendRow(true);
+    auto* body = builder.AppendRow();
+    EXPECT_EQ(
+        builder.GetTable()->background_color_,
+        mode == MarkdownTableBackground::kNone ? 0u : table.background_color_);
+    for (auto* row : {header, body}) {
+      EXPECT_EQ(builder.AppendCell(row)->background_color_, 0u);
+      EXPECT_EQ(builder.AppendCell(row)->background_color_, 0u);
+    }
+    EXPECT_EQ(header->background_color_, 0x40070809u);
+    EXPECT_EQ(body->background_color_, 0x400a0b0cu);
+  }
+}
+
+TEST(MarkdownLayoutTreeTest, ChessboardColorsReplaceHeaderAndBodyBackgrounds) {
+  MarkdownLayoutTree tree;
+  MarkdownStyle style{};
+  auto& table = style.table_.table_;
+  table.table_background_ = MarkdownTableBackground::kChessBoard;
+  table.background_color_ = 0x80010203u;
+  style.table_header_.base_.background_color_ = 0xff070809u;
+  style.table_cell_.base_.background_color_ = 0xff0a0b0cu;
+
+  for (const auto alt : {0x40040506u, 0u}) {
+    table.alt_color_ = alt;
+    LayoutTableBuilder builder(tree, tree.GetRoot(), style);
+    auto* header = builder.AppendRow(true);
+    auto* body = builder.AppendRow();
+    EXPECT_EQ(builder.GetTable()->background_color_, 0u);
+    EXPECT_EQ(header->background_color_, 0u);
+    EXPECT_EQ(body->background_color_, 0u);
+    EXPECT_EQ(builder.AppendCell(header)->background_color_,
+              table.background_color_);
+    EXPECT_EQ(builder.AppendCell(header)->background_color_, alt);
+    EXPECT_EQ(builder.AppendCell(body)->background_color_, alt);
+    EXPECT_EQ(builder.AppendCell(body)->background_color_,
+              table.background_color_);
+  }
+}
+
+TEST(MarkdownLayoutTreeTest, AssignsEachTableGridLineToOneSideOnly) {
+  MarkdownLayoutTree tree;
+  MarkdownStyle style{};
+  style.table_.border_.border_width_ = 2;
+  style.table_.border_.border_color_ = 0xff123456u;
+  style.table_.border_.border_radius_ = 5;
+  style.table_.table_.table_border_ = MarkdownTableBorder::kFullRect;
+  struct SplitCase {
+    MarkdownTableSplit split;
+    float horizontal;
+    float vertical;
+  };
+  const SplitCase cases[] = {{MarkdownTableSplit::kNone, 0, 0},
+                             {MarkdownTableSplit::kHorizontal, 2, 0},
+                             {MarkdownTableSplit::kVertical, 0, 2},
+                             {MarkdownTableSplit::kAll, 2, 2}};
+  for (const auto& test : cases) {
+    style.table_.table_.table_split_ = test.split;
+    LayoutTableBuilder builder(tree, tree.GetRoot(), style);
+    const auto& box = builder.GetTable()->box_style_;
+    EXPECT_EQ(box.border_width_.top_, 2);
+    EXPECT_EQ(box.border_width_.right_, 2);
+    EXPECT_EQ(box.border_width_.bottom_, 2);
+    EXPECT_EQ(box.border_width_.left_, 2);
+    EXPECT_EQ(box.border_radius_, 5);
+    EXPECT_EQ(box.border_color_, 0xff123456u);
+    auto* first = builder.AppendRow();
+    auto* next = builder.AppendRow();
+    EXPECT_EQ(first->box_style_.border_width_.top_, 0);
+    EXPECT_EQ(first->box_style_.border_width_.bottom_, 0);
+    EXPECT_EQ(next->box_style_.border_width_.top_, test.horizontal);
+    for (auto* row : {first, next}) {
+      auto* left = builder.AppendCell(row);
+      auto* right = builder.AppendCell(row);
+      EXPECT_EQ(left->box_style_.border_width_.left_, 0);
+      EXPECT_EQ(left->box_style_.border_width_.right_, 0);
+      EXPECT_EQ(right->box_style_.border_width_.left_, test.vertical);
+      EXPECT_EQ(right->box_style_.border_radius_, 0);
+    }
+  }
+}
+
+TEST(MarkdownLayoutTreeTest, OnlyFullRectEnablesTableSplits) {
+  MarkdownLayoutTree tree;
+  MarkdownStyle style{};
+  style.table_.border_.border_width_ = 3;
+  style.table_.table_.table_split_ = MarkdownTableSplit::kAll;
+  for (auto border :
+       {MarkdownTableBorder::kNone, MarkdownTableBorder::kUnderline}) {
+    style.table_.table_.table_border_ = border;
+    LayoutTableBuilder builder(tree, tree.GetRoot(), style);
+    EXPECT_EQ(builder.GetTable()->box_style_.border_width_.bottom_, 0);
+    for (auto* row : {builder.AppendRow(true), builder.AppendRow()}) {
+      EXPECT_EQ(row->box_style_.border_width_.top_, 0);
+      EXPECT_EQ(row->box_style_.border_width_.bottom_,
+                border == MarkdownTableBorder::kUnderline ? 3 : 0);
+      builder.AppendCell(row);
+      EXPECT_EQ(builder.AppendCell(row)->box_style_.border_width_.left_, 0);
+    }
+  }
+}
+
+TEST(MarkdownLayoutTreeTest, NodeIdsAndLinksAreLocalToEachTree) {
+  MarkdownLayoutTree tree;
+  MarkdownLayoutTree other;
+  auto* split = tree.AppendChild<LayoutSplit>(tree.GetRoot());
+  auto* paragraph = other.AppendChild<LayoutParagraph>(other.GetRoot());
+
+  EXPECT_EQ(split->GetId(), paragraph->GetId());
+  EXPECT_EQ(tree.GetNode(split->GetId()), split);
+  EXPECT_EQ(other.GetNode(paragraph->GetId()), paragraph);
+  EXPECT_EQ(split->GetParent(), tree.GetRoot());
+  EXPECT_EQ(paragraph->GetParent(), other.GetRoot());
+  EXPECT_EQ(split->GetNext(), nullptr);
+  EXPECT_EQ(paragraph->GetPrevious(), nullptr);
+}
+
+}  // namespace serval::markdown

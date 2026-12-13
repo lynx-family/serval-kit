@@ -1,0 +1,102 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+#include "markdown/layout/markdown_layout_paragraph.h"
+
+#include "markdown/element/markdown_context.h"
+#include "markdown/layout/markdown_layout_inline.h"
+#include "markdown/render/markdown_render_tree.h"
+#include "markdown/utils/markdown_platform.h"
+
+namespace serval::markdown {
+
+void LayoutParagraph::BuildParagraph(const LayoutConstraints& limits) {
+  region_.reset();
+  paragraph_ = tttext::Paragraph::Create();
+  paragraph_->SetParagraphStyle(&paragraph_style_);
+  for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
+    static_cast<const LayoutInline*>(child)->AppendToParagraph(*paragraph_,
+                                                               limits);
+  }
+}
+
+float LayoutParagraph::GetMaxIntrinsicWidth(const LayoutConstraints& limits) {
+  if (!GetFirstChild()) {
+    return 0;
+  }
+  BuildParagraph(limits);
+  // Textra needs formatted runs for GetMaxIntrinsicWidth(). An empty region
+  // stops LayoutEx after shaping, before it breaks or positions any lines.
+  tttext::LayoutRegion shape_only(0, 0);
+  tttext::TTTextContext text_context;
+  text_context.SetHarmonyShaperForceLowAPI(
+      limits.context_->IsHarmonyShaperForceLowAPI());
+  limits.context_->GetTextLayout()->LayoutEx(paragraph_.get(), &shape_only,
+                                             text_context);
+  const float max_width = paragraph_->GetMaxIntrinsicWidth();
+
+  for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
+    if (child->GetType() == LayoutNodeType::kPlaceholder) {
+      // Rebuild width-dependent delegates with the assigned column width.
+      paragraph_.reset();
+      break;
+    }
+  }
+  return max_width;
+}
+
+LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
+  if (!GetFirstChild()) {
+    return {};
+  }
+  // Reuse prepared text runs only until the first layout. Published render
+  // trees retain their own paragraph and region across subsequent layouts.
+  if (!paragraph_ || region_) {
+    BuildParagraph(limits);
+  }
+  auto* context = limits.context_;
+  region_ = std::make_shared<tttext::LayoutRegion>(
+      limits.width_, limits.height_, tttext::LayoutMode::kDefinite,
+      tttext::LayoutMode::kAtMost);
+  tttext::TTTextContext text_context;
+  text_context.SetHarmonyShaperForceLowAPI(
+      context->IsHarmonyShaperForceLowAPI());
+  auto& style = paragraph_->GetParagraphStyle();
+  const auto max_lines = style.GetMaxLines();
+  if (limits.remaining_lines_ > 0 &&
+      static_cast<uint32_t>(limits.remaining_lines_) < max_lines) {
+    style.SetMaxLines(limits.remaining_lines_);
+  }
+  context->GetTextLayout()->LayoutEx(paragraph_.get(), region_.get(),
+                                     text_context);
+  style.SetMaxLines(max_lines);
+  const auto lines = region_->GetLineCount();
+  const bool overflow =
+      region_->DidExceedMaxLines() ||
+      (region_->IsFullFilled() &&
+       (lines == 0 || region_->GetLine(lines - 1)->GetEndCharPos() <
+                          paragraph_->GetCharCount()));
+  return {MarkdownPlatform::GetMdLayoutRegionWidth(region_.get()),
+          MarkdownPlatform::GetMdLayoutRegionHeight(region_.get()),
+          static_cast<int32_t>(lines), overflow};
+}
+
+RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
+                                               RenderBlock& parent,
+                                               PointF& offset) const {
+  auto* block = LayoutBlock::AppendRenderNode(tree, parent, offset);
+  if (region_) {
+    auto rect = GetLayoutBox().content_rect_;
+    rect.Offset(offset.x_, offset.y_);
+    auto* paragraph =
+        tree.AppendChild<RenderParagraph>(block, rect, paragraph_, region_);
+    for (const auto& attachment : inline_attachments_) {
+      paragraph->AddInlineAttachment(attachment);
+    }
+  }
+  // Inline children are already represented by the paragraph runs.
+  return nullptr;
+}
+
+}  // namespace serval::markdown

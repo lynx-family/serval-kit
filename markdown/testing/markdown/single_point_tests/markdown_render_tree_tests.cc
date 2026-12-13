@@ -1,0 +1,1255 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+#include "markdown/render/markdown_render_tree.h"
+
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "gtest/gtest.h"
+#include "markdown/element/markdown_attachments.h"
+#include "markdown/element/markdown_context.h"
+#include "markdown/layout/markdown_layout_tree.h"
+#include "markdown/style/markdown_gradient.h"
+#include "markdown/utils/markdown_screen_metrics.h"
+#include "testing/markdown/mock_platform/markdown_tests_platform.h"
+#include "testing/markdown/mock_platform/mock_markdown_canvas.h"
+#include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
+#include "testing/markdown/mock_platform/mock_run_delegate.h"
+
+namespace serval::markdown::testing {
+
+TEST(MarkdownRenderTreeTest, PaintsNestedBlockInParentCoordinates) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownRenderTree tree(RectF(3, 4, 80, 40));
+  auto* root = tree.GetRoot();
+  root->background_color_ = 0xff112233;
+  root->border_width_ = {2, 2, 2, 2};
+  root->border_color_ = 0xff445566;
+  LayoutQuote quote;
+  quote.line_style_.line_.width_ = 4;
+  quote.line_style_.line_.line_type_ = MarkdownLineType::kSolid;
+  auto* block = tree.AppendChild<RenderBlock>(root, {6, 7, 40, 20}, quote);
+  block->background_color_ = 0xff778899;
+  auto* child = tree.AppendChild<RenderBlock>(block, {5, 3, 20, 10});
+  child->background_color_ = 0xffabcdef;
+
+  MockMarkdownCanvas canvas(nullptr);
+  canvas.StartPaint();
+  canvas.Translate(10, 20);
+  root->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 5u);
+  EXPECT_EQ(ops[0]["painter"]["fill_color"].GetUint(), root->background_color_);
+  EXPECT_EQ(ops[1]["painter"]["stroke_color"].GetUint(), root->border_color_);
+  EXPECT_EQ(ops[1]["painter"]["stroke_width"].GetFloat(), 2);
+  EXPECT_EQ(ops[1]["rect"]["left"].GetFloat(), 14);
+  EXPECT_EQ(ops[1]["rect"]["bottom"].GetFloat(), 63);
+  EXPECT_EQ(ops[2]["painter"]["fill_color"].GetUint(),
+            block->background_color_);
+  ASSERT_STREQ(ops[3]["op"].GetString(), "line");
+  EXPECT_EQ(ops[3]["p1"]["x"].GetFloat(), 21);
+  EXPECT_EQ(ops[3]["p1"]["y"].GetFloat(), 31);
+  EXPECT_EQ(ops[4]["rect"]["left"].GetFloat(), 24);
+  EXPECT_EQ(ops[4]["rect"]["top"].GetFloat(), 34);
+}
+
+TEST(MarkdownRenderTreeTest, ClipsViewportBeforeScrollingRoundedContent) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownRenderTree tree(SizeF{100, 70});
+  auto* block = tree.AppendChild<RenderBlock>(tree.GetRoot(), {8, 5, 60, 30});
+  block->scroll_x_ = true;
+  block->content_width_ = 120;
+  block->scroll_x_offset_ = -20;
+  block->border_radius_ = 6;
+  block->border_width_ = {4, 4, 4, 4};
+  block->border_color_ = 0xff112233;
+  block->background_drawable_ =
+      std::make_shared<MarkdownLinearGradientDrawable>(
+          context.get(), 0, MarkdownLinearGradientDirection::kToRight,
+          std::vector<uint32_t>{0xff112233, 0xff445566},
+          std::vector<float>{0, 1});
+  auto* child = tree.AppendChild<RenderBlock>(block, {30, 4, 10, 10});
+  child->background_color_ = 0xffabcdef;
+  auto* sibling = tree.AppendChild<RenderBlock>(tree.GetRoot(), {2, 42, 6, 8});
+  sibling->background_color_ = 0xff778899;
+  MockMarkdownCanvas canvas(nullptr);
+  canvas.StartPaint();
+  tree.GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 6u);
+  ASSERT_STREQ(ops[0]["op"].GetString(), "clip");
+  EXPECT_EQ(ops[0]["rect"]["left"].GetFloat(), 8);
+  EXPECT_EQ(ops[0]["rect"]["right"].GetFloat(), 68);
+  ASSERT_STREQ(ops[1]["op"].GetString(), "clip path");
+  EXPECT_EQ(ops[1]["path"][0]["rect"]["left"].GetFloat(), -12);
+  ASSERT_STREQ(ops[2]["op"].GetString(), "gradient rect");
+  EXPECT_EQ(ops[2]["rect"]["right"].GetFloat(), 108);
+  ASSERT_STREQ(ops[3]["op"].GetString(), "round rect");
+  EXPECT_EQ(ops[3]["radius"].GetFloat(), 4);
+  EXPECT_EQ(ops[3]["rect"]["left"].GetFloat(), -10);
+  EXPECT_EQ(ops[3]["rect"]["right"].GetFloat(), 106);
+  EXPECT_EQ(ops[4]["rect"]["left"].GetFloat(), 18);
+  EXPECT_EQ(ops[5]["rect"]["left"].GetFloat(), 2);
+  EXPECT_EQ(ops[5]["rect"]["top"].GetFloat(), 42);
+  EXPECT_EQ(child->GetPageOrigin(), (PointF{38, 9}));
+}
+
+TEST(MarkdownRenderTreeTest,
+     PaintsUnequalBorderWidthsWithoutOverlappingCorners) {
+  auto context = CreateTestMarkdownSharedContext();
+  RenderBlock block({0, 0, 40, 24});
+  block.border_width_ = {2, 3, 4, 5};
+  block.border_color_ = 0x80112233;
+  MockMarkdownCanvas canvas(nullptr);
+  canvas.StartPaint();
+  block.Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 4u);
+  for (const auto& op : ops.GetArray()) {
+    ASSERT_STREQ(op["op"].GetString(), "rect");
+    EXPECT_EQ(op["painter"]["fill_color"].GetUint(), block.border_color_);
+  }
+  EXPECT_EQ(ops[0]["rect"]["bottom"].GetFloat(), 2);
+  EXPECT_EQ(ops[1]["rect"]["top"].GetFloat(), 20);
+  EXPECT_EQ(ops[2]["rect"]["top"].GetFloat(), 2);
+  EXPECT_EQ(ops[2]["rect"]["right"].GetFloat(), 5);
+  EXPECT_EQ(ops[3]["rect"]["left"].GetFloat(), 37);
+  EXPECT_EQ(ops[3]["rect"]["bottom"].GetFloat(), 20);
+}
+
+TEST(MarkdownRenderTreeTest, NodesBuildFromTheirOwnGeometryAndPaint) {
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->background_color_ = 0xffddeeff;
+  root->box_style_.margin_ = {2, 0, 0, 3};
+  root->box_style_.padding_ = {3, 4, 2, 5};
+  auto* quote = layout.AppendChild<LayoutQuote>(root);
+  quote->indent_ = 2;
+  quote->box_style_.margin_ = {4, 1, 7, 6};
+  quote->box_style_.padding_ = {1, 0, 2, 3};
+  quote->box_style_.border_width_.left_ = 2;
+  quote->line_style_.line_.line_type_ = MarkdownLineType::kSolid;
+  quote->line_style_.line_.width_ = 2;
+  quote->line_style_.line_.radius_ = 1;
+  auto* split = layout.AppendChild<LayoutSplit>(quote);
+  split->box_style_.margin_.top_ = 3;
+  split->line_style_.width_ = 4;
+  layout.AppendChild<LayoutBlock>(root);
+  auto* tail = layout.AppendChild<LayoutSplit>(root);
+  tail->box_style_.margin_.top_ = 5;
+  tail->line_style_.width_ = 2;
+
+  layout.Layout({150, 120});
+  auto tree = layout.BuildRenderTree();
+  ASSERT_EQ(tree->GetNodeCount(), 4u);
+  const auto* page = tree->GetRoot();
+  EXPECT_EQ(page->GetRect(), RectF(3, 2, 147, 33));
+  EXPECT_EQ(page->background_color_, 0xffddeeffu);
+  ASSERT_EQ(page->GetChildCount(), 2);
+  const auto* block = static_cast<const RenderBlock*>(page->GetFirstChild());
+  EXPECT_EQ(block->GetRect(), RectF(11, 7, 131, 10));
+  EXPECT_EQ(block->GetPageOrigin(), (PointF{14, 9}));
+  ASSERT_EQ(block->line_attachments_.size(), 1u);
+  EXPECT_EQ(block->line_attachments_.front().end_, (PointF{1, 9}));
+  ASSERT_EQ(block->GetChildCount(), 1);
+  EXPECT_EQ(block->GetFirstChild()->GetRect(), RectF(7, 4, 124, 4));
+  EXPECT_EQ(block->GetFirstChild()->GetPageOrigin(), (PointF{21, 13}));
+  const auto* divider = static_cast<const RenderBlock*>(block->GetFirstChild());
+  ASSERT_EQ(divider->line_attachments_.size(), 1u);
+  EXPECT_EQ(divider->line_attachments_.front().start_, (PointF{0, 2}));
+  EXPECT_EQ(divider->line_attachments_.front().end_, (PointF{124, 2}));
+  // The empty block keeps the quote and split margins separate.
+  EXPECT_EQ(page->GetLastChild()->GetRect(), RectF(5, 29, 138, 2));
+
+  layout.Layout({90, 120, 0});
+  auto clipped = layout.BuildRenderTree();
+  EXPECT_EQ(clipped->GetNodeCount(), 1u);
+  EXPECT_FALSE(split->GetLayoutBox().placed_);
+  EXPECT_EQ(tree->GetNodeCount(), 4u);
+  EXPECT_EQ(block->GetRect(), RectF(11, 7, 131, 10));
+}
+
+TEST(MarkdownRenderTreeTest, UsesRenderRootForScrollableDocument) {
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 160;
+  layout.AppendChild<LayoutSplit>(root)->line_style_.width_ = 2;
+
+  layout.Layout({80, 60});
+  auto tree = layout.BuildRenderTree();
+  const auto* page = tree->GetRoot();
+  EXPECT_TRUE(page->scroll_x_);
+  EXPECT_EQ(page->content_width_, 160);
+  EXPECT_EQ(page->viewport_rect_, RectF::MakeWH(80, 2));
+  ASSERT_EQ(tree->GetNodeCount(), 2u);
+  EXPECT_EQ(tree->GetNode(1)->GetParent(), page);
+}
+
+TEST(MarkdownRenderTreeTest, FlattensPlainGroupsAndPreservesPaintOrder) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->box_style_.margin_ = {2, 0, 0, 3};
+  root->box_style_.padding_ = {1, 0, 0, 5};
+  auto* list = layout.AppendChild<LayoutBlock>(root);
+  list->box_style_.margin_ = {4, 0, 0, 6};
+  list->box_style_.padding_ = {2, 0, 3, 7};
+  auto* item = layout.AppendChild<LayoutListItem>(list);
+  item->box_style_.margin_ = {3, 0, 0, 4};
+  item->box_style_.padding_ = {5, 0, 0, 2};
+  auto* text = layout.AppendChild<LayoutParagraph>(item);
+  text->box_style_.margin_ = {2, 0, 0, 1};
+  text->box_style_.padding_ = {1, 0, 0, 3};
+  text->paragraph_style_.SetLineHeightInPxExact(10);
+  layout.AppendText(text, "item")->style_.SetTextSize(8);
+
+  auto* painted = layout.AppendChild<LayoutBlock>(list);
+  painted->background_color_ = 0xff123456;
+  painted->box_style_.margin_ = {7, 0, 0, 9};
+  painted->box_style_.padding_ = {2, 0, 0, 1};
+  auto* inner = layout.AppendChild<LayoutBlock>(painted);
+  inner->box_style_.margin_ = {4, 0, 0, 6};
+  auto* split = layout.AppendChild<LayoutSplit>(inner);
+  split->box_style_.margin_ = {5, 0, 0, 3};
+  split->line_style_.width_ = 2;
+  auto* tail = layout.AppendChild<LayoutSplit>(root);
+  tail->line_style_.width_ = 3;
+
+  layout.Layout({200, 200, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  const auto* page = tree->GetRoot();
+  ASSERT_EQ(tree->GetNodeCount(), 5u);
+  ASSERT_EQ(page->GetChildCount(), 3);
+  const auto* paragraph = page->GetFirstChild();
+  ASSERT_EQ(paragraph->GetType(), RenderNodeType::kParagraph);
+  EXPECT_EQ(paragraph->GetRect(), RectF(28, 18, 169, 10));
+  EXPECT_EQ(paragraph->GetPageOrigin(), (PointF{31, 20}));
+  const auto* block = paragraph->GetNext();
+  ASSERT_EQ(block->GetType(), RenderNodeType::kBlock);
+  EXPECT_EQ(block->GetRect(), RectF(27, 35, 170, 13));
+  ASSERT_EQ(block->GetChildCount(), 1);
+  const auto* divider = block->GetFirstChild();
+  EXPECT_EQ(divider->GetRect(), RectF(10, 11, 160, 2));
+  EXPECT_EQ(divider->GetPageOrigin(), (PointF{40, 48}));
+  EXPECT_EQ(block->GetNext(), page->GetLastChild());
+  EXPECT_EQ(page->GetLastChild()->GetRect(), RectF(5, 51, 192, 3));
+  EXPECT_EQ(split->GetLayoutBox().border_rect_, RectF(3, 5, 160, 2));
+}
+
+TEST(MarkdownRenderTreeTest, KeepsOnlyBlocksWithDrawableLines) {
+  MarkdownLayoutTree layout;
+  auto* quote = layout.AppendChild<LayoutQuote>(layout.GetRoot());
+  quote->box_style_.margin_ = {3, 0, 0, 5};
+  quote->indent_ = 7;
+  auto& line = quote->line_style_.line_;
+  line.line_type_ = MarkdownLineType::kSolid;
+  line.width_ = 2;
+  auto* split = layout.AppendChild<LayoutSplit>(quote);
+  split->line_style_.width_ = 4;
+  layout.Layout({80, 60});
+  auto painted = layout.BuildRenderTree();
+  ASSERT_EQ(painted->GetNodeCount(), 3u);
+  const auto* original = painted->GetNode(2);
+  EXPECT_EQ(original->GetRect(), RectF(7, 0, 68, 4));
+
+  line.shrink_ = 2;
+  auto flattened = layout.BuildRenderTree();
+  ASSERT_EQ(flattened->GetNodeCount(), 2u);
+  const auto* divider = flattened->GetNode(1);
+  EXPECT_EQ(divider->GetRect(), RectF(12, 3, 68, 4));
+  EXPECT_EQ(divider->GetPageOrigin(), original->GetPageOrigin());
+
+  split->line_style_.shrink_ = 34;
+  EXPECT_EQ(layout.BuildRenderTree()->GetNodeCount(), 1u);
+}
+
+TEST(MarkdownRenderTreeTest, RetainsScrollViewportAndCellBorder) {
+  MarkdownLayoutTree layout;
+  auto* table = layout.AppendChild<LayoutTable>(layout.GetRoot());
+  table->scroll_x_ = true;
+  table->box_style_.min_width_ = 160;
+  auto* row = layout.AppendChild<LayoutTableRow>(table);
+  row->box_style_.padding_.top_ = 3;
+  auto* cell = layout.AppendChild<LayoutTableCell>(row);
+  cell->box_style_.border_width_.left_ = 2;
+  cell->box_style_.padding_.top_ = 5;
+
+  layout.Layout({80, 60});
+  auto tree = layout.BuildRenderTree();
+  ASSERT_EQ(tree->GetNodeCount(), 3u);
+  const auto* viewport = static_cast<const RenderBlock*>(tree->GetNode(1));
+  EXPECT_TRUE(viewport->scroll_x_);
+  EXPECT_EQ(viewport->content_width_, 160);
+  EXPECT_EQ(viewport->viewport_rect_, RectF::MakeWH(80, 8));
+  const auto* grid = static_cast<const RenderBlock*>(tree->GetNode(2));
+  EXPECT_EQ(grid->GetParent(), viewport);
+  EXPECT_EQ(grid->GetRect(), RectF(0, 3, 160, 5));
+  EXPECT_EQ(grid->border_width_.left_, 2);
+}
+
+TEST(MarkdownRenderTreeTest, DrawsSplitAcrossTheContentBox) {
+  MarkdownLayoutTree layout;
+  MarkdownSplitStyle style{};
+  style.border_ = {MarkdownBorderType::kSolid, 0xff123456u, 3, 0};
+  style.block_.margin_left_ = 4;
+  style.block_.margin_top_ = 5;
+  style.block_.padding_left_ = 6;
+  style.block_.padding_top_ = 2;
+  style.block_.padding_right_ = 8;
+  auto* split = layout.AppendSplit(layout.GetRoot(), style);
+  layout.Layout({100, 10});
+  auto tree = layout.BuildRenderTree();
+  ASSERT_EQ(tree->GetNodeCount(), 2u);
+  const auto* block = static_cast<const RenderBlock*>(tree->GetNode(1));
+  EXPECT_EQ(block->border_width_.top_, 0);
+  ASSERT_EQ(block->line_attachments_.size(), 1u);
+  const auto& line = block->line_attachments_.front();
+  EXPECT_EQ(line.start_, (PointF{6, 3.5f}));
+  EXPECT_EQ(line.end_, (PointF{88, 3.5f}));
+
+  split->line_style_.radius_ = 1;
+  auto rounded = layout.BuildRenderTree();
+  const auto* round_block =
+      static_cast<const RenderBlock*>(rounded->GetNode(1));
+  ASSERT_EQ(round_block->line_attachments_.size(), 1u);
+  const auto& round = round_block->line_attachments_.front();
+  EXPECT_EQ(round.style_.cap_, tttext::Cap::kRound_Cap);
+  EXPECT_EQ(round.start_, (PointF{7.5f, 3.5f}));
+  EXPECT_EQ(round.end_, (PointF{86.5f, 3.5f}));
+
+  MockMarkdownCanvas canvas(nullptr);
+  auto context = CreateTestMarkdownSharedContext();
+  canvas.StartPaint();
+  tree->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson();
+  ASSERT_EQ(ops.Size(), 1u);
+  ASSERT_EQ(ops[0].Size(), 1u);
+  const auto& op = ops[0][0];
+  ASSERT_STREQ(op["op"].GetString(), "line");
+  EXPECT_EQ(op["p1"]["x"].GetFloat(), 10);
+  EXPECT_EQ(op["p2"]["x"].GetFloat(), 92);
+  EXPECT_EQ(op["p1"]["y"].GetFloat(), 8.5f);
+  EXPECT_EQ(op["p2"]["y"].GetFloat(), 8.5f);
+  EXPECT_EQ(op["painter"]["stroke_width"].GetFloat(), 3);
+  EXPECT_EQ(op["painter"]["stroke_color"].GetUint(), 0xff123456u);
+  EXPECT_EQ(canvas.GetLastLineCap(), tttext::Cap::kButt_Cap);
+}
+
+TEST(MarkdownRenderTreeTest, PreservesBlockOrderAndParentRelativeGeometry) {
+  MarkdownRenderTree tree({320, 240});
+  auto* root = tree.GetRoot();
+  auto* first = tree.AppendChild<RenderBlock>(root, {10, 20, 200, 100});
+  auto* nested = tree.AppendChild<RenderBlock>(first, {3, 4, 120, 60});
+  auto* last = tree.AppendChild<RenderBlock>(root, {0, 128, 320, 1});
+
+  const auto& view = tree;
+  EXPECT_EQ(view.GetRoot(), root);
+  EXPECT_EQ(root->GetType(), RenderNodeType::kBlock);
+  EXPECT_EQ(root->GetRect(), RectF::MakeWH(320, 240));
+  EXPECT_EQ(root->GetParent(), nullptr);
+  EXPECT_EQ(view.GetNodeCount(), 4u);
+  EXPECT_EQ(view.GetNode(nested->GetId()), nested);
+  EXPECT_EQ(root->GetChildCount(), 2);
+  EXPECT_EQ(root->GetFirstChild(), first);
+  EXPECT_EQ(root->GetLastChild(), last);
+  EXPECT_EQ(first->GetNext(), last);
+  EXPECT_EQ(last->GetPrevious(), first);
+  EXPECT_EQ(nested->GetParent(), first);
+  EXPECT_EQ(nested->GetRect(), RectF::MakeLTWH(3, 4, 120, 60));
+  EXPECT_EQ(nested->GetPageOrigin(), (PointF{13, 24}));
+  EXPECT_EQ(last->GetPageOrigin(), (PointF{0, 128}));
+}
+
+TEST(MarkdownRenderTreeTest, KeepsPaintValuesAfterLayoutTreeIsReleased) {
+  MarkdownRenderTree tree;
+  {
+    MarkdownLayoutTree layout;
+    auto* quote = layout.AppendChild<LayoutQuote>(layout.GetRoot());
+    quote->box_style_.border_width_ = {1, 2, 3, 4};
+    quote->box_style_.border_radius_ = 6;
+    quote->box_style_.border_color_ = 0xff123456u;
+    quote->background_color_ = 0x80112233u;
+    quote->line_style_.line_.width_ = 5;
+    quote->line_style_.line_.line_type_ = MarkdownLineType::kDashed;
+    quote->scroll_x_ = true;
+    auto* block =
+        tree.AppendChild<RenderBlock>(tree.GetRoot(), {4, 8, 120, 50}, *quote);
+    block->content_width_ = 250;
+  }
+  const auto* block =
+      static_cast<const RenderBlock*>(tree.GetRoot()->GetFirstChild());
+  EXPECT_EQ(block->border_width_.top_, 1);
+  EXPECT_EQ(block->border_width_.left_, 4);
+  EXPECT_EQ(block->border_color_, 0xff123456u);
+  EXPECT_EQ(block->border_radius_, 6);
+  EXPECT_EQ(block->background_color_, 0x80112233u);
+  ASSERT_EQ(block->line_attachments_.size(), 1u);
+  const auto& line = block->line_attachments_.front();
+  EXPECT_EQ(line.start_, (PointF{2.5f, 0}));
+  EXPECT_EQ(line.end_, (PointF{2.5f, 50}));
+  EXPECT_EQ(line.style_.width_->CalculateLengthValue({}), 5);
+  EXPECT_EQ(line.style_.line_type_, MarkdownLineType::kDashed);
+  EXPECT_TRUE(block->scroll_x_);
+  EXPECT_EQ(block->viewport_rect_, RectF::MakeWH(120, 50));
+  EXPECT_EQ(block->content_width_, 250);
+}
+
+TEST(MarkdownRenderTreeTest, DrawsQuoteAttachmentInBlockCoordinates) {
+  LayoutQuote quote;
+  auto& line = quote.line_style_.line_;
+  line.line_type_ = MarkdownLineType::kSolid;
+  line.color_ = 0xff123456u;
+  line.width_ = 4;
+  line.shrink_ = 3;
+  RenderBlock block({8, 10, 120, 50}, quote);
+  MockMarkdownCanvas canvas(nullptr);
+  auto context = CreateTestMarkdownSharedContext();
+  canvas.StartPaint();
+  block.Draw(&canvas, context.get());
+  canvas.EndPaint();
+
+  const auto& ops = canvas.GetJson();
+  ASSERT_EQ(ops.Size(), 1u);
+  ASSERT_EQ(ops[0].Size(), 1u);
+  const auto& op = ops[0][0];
+  EXPECT_STREQ(op["op"].GetString(), "line");
+  EXPECT_EQ(op["p1"]["x"].GetFloat(), 10);
+  EXPECT_EQ(op["p2"]["x"].GetFloat(), 10);
+  EXPECT_EQ(op["p1"]["y"].GetFloat(), 13);
+  EXPECT_EQ(op["p2"]["y"].GetFloat(), 57);
+  EXPECT_EQ(op["painter"]["stroke_width"].GetFloat(), 4);
+  EXPECT_EQ(op["painter"]["stroke_color"].GetUint(), line.color_);
+  EXPECT_EQ(canvas.GetLastLineCap(), tttext::Cap::kButt_Cap);
+}
+
+TEST(MarkdownRenderTreeTest, PositiveQuoteRadiusUsesFullRoundCaps) {
+  LayoutQuote quote;
+  auto& line = quote.line_style_.line_;
+  line.line_type_ = MarkdownLineType::kSolid;
+  line.width_ = 4;
+  line.shrink_ = 3;
+  MockMarkdownCanvas canvas(nullptr);
+  auto context = CreateTestMarkdownSharedContext();
+  for (float radius : {0.5f, 8.f}) {
+    line.radius_ = radius;
+    RenderBlock block({0, 0, 120, 50}, quote);
+    canvas.StartPaint();
+    block.Draw(&canvas, context.get());
+    canvas.EndPaint();
+
+    EXPECT_EQ(canvas.GetLastLineCap(), tttext::Cap::kRound_Cap);
+    const auto& ops = canvas.GetJson();
+    ASSERT_EQ(ops.Size(), 1u);
+    ASSERT_EQ(ops[0].Size(), 1u);
+    const auto& op = ops[0][0];
+    ASSERT_STREQ(op["op"].GetString(), "line");
+    EXPECT_EQ(op["p1"]["y"].GetFloat(), 5);
+    EXPECT_EQ(op["p2"]["y"].GetFloat(), 45);
+  }
+}
+
+TEST(MarkdownRenderTreeTest, KeepsGapsBetweenRoundQuoteDashes) {
+  LayoutQuote quote;
+  auto& line = quote.line_style_.line_;
+  line.line_type_ = MarkdownLineType::kDashed;
+  line.width_ = 2;
+  line.color_ = 0xff112233u;
+  line.shrink_ = 1;
+  const auto bounds = RectF::MakeWH(40, 14);
+  MockMarkdownCanvas canvas(nullptr);
+  auto context = CreateTestMarkdownSharedContext();
+  const float density = MarkdownScreenMetrics::GetDensity();
+  MarkdownScreenMetrics::SetDensity(2);
+  canvas.StartPaint();
+  RenderBlock(bounds, quote).Draw(&canvas, context.get());
+  line.radius_ = 1;
+  RenderBlock(bounds, quote).Draw(&canvas, context.get());
+  canvas.EndPaint();
+  MarkdownScreenMetrics::SetDensity(density);
+
+  const auto& ops = canvas.GetJson();
+  ASSERT_EQ(ops.Size(), 1u);
+  ASSERT_EQ(ops[0].Size(), 2u);
+  ASSERT_STREQ(ops[0][0]["op"].GetString(), "draw path");
+  const auto& path = ops[0][0]["path"];
+  ASSERT_EQ(path.Size(), 6u);
+  EXPECT_EQ(path[0]["point"]["y"].GetFloat(), 1);
+  EXPECT_EQ(path[1]["point"]["y"].GetFloat(), 3.5f);
+  EXPECT_FLOAT_EQ(path[5]["point"]["y"].GetFloat(), 13);
+  ASSERT_STREQ(ops[0][1]["op"].GetString(), "draw path");
+  EXPECT_EQ(canvas.GetLastLineCap(), tttext::Cap::kRound_Cap);
+  const auto& round_path = ops[0][1]["path"];
+  ASSERT_EQ(round_path.Size(), 4u);
+  EXPECT_STREQ(round_path[0]["type"].GetString(), "move");
+  EXPECT_STREQ(round_path[1]["type"].GetString(), "line");
+  EXPECT_STREQ(round_path[2]["type"].GetString(), "move");
+  EXPECT_STREQ(round_path[3]["type"].GetString(), "line");
+  EXPECT_EQ(round_path[0]["point"]["y"].GetFloat(), 2);
+  EXPECT_EQ(round_path[1]["point"]["y"].GetFloat(), 4.5f);
+  EXPECT_EQ(round_path[2]["point"]["y"].GetFloat(), 9.5f);
+  EXPECT_EQ(round_path[3]["point"]["y"].GetFloat(), 12);
+}
+
+TEST(MarkdownRenderTreeTest, OmitsDisabledAndCollapsedQuoteLines) {
+  LayoutQuote quote;
+  auto& line = quote.line_style_.line_;
+  const auto bounds = RectF::MakeWH(40, 10);
+  line.width_ = 2;
+  EXPECT_TRUE(RenderBlock(bounds, quote).line_attachments_.empty());
+  line.line_type_ = MarkdownLineType::kDashed;
+  line.shrink_ = 5;
+  EXPECT_TRUE(RenderBlock(bounds, quote).line_attachments_.empty());
+}
+
+TEST(MarkdownRenderTreeTest, UsesRowAndCellBordersForGridLines) {
+  MarkdownLayoutTree layout;
+  MarkdownStyle style{};
+  style.table_.table_.table_border_ = MarkdownTableBorder::kFullRect;
+  style.table_.table_.table_split_ = MarkdownTableSplit::kAll;
+  style.table_.border_.border_width_ = 2;
+  LayoutTableBuilder builder(layout, layout.GetRoot(), style);
+  builder.AppendRow(true);
+  auto* row = builder.AppendRow();
+  builder.AppendCell(row);
+  auto* cell = builder.AppendCell(row);
+
+  MarkdownRenderTree tree;
+  auto* row_box =
+      tree.AppendChild<RenderBlock>(tree.GetRoot(), {0, 20, 100, 20}, *row);
+  auto* cell_box =
+      tree.AppendChild<RenderBlock>(row_box, {50, 2, 50, 18}, *cell);
+  EXPECT_EQ(row_box->border_width_.top_, 2);
+  EXPECT_EQ(cell_box->border_width_.left_, 2);
+  EXPECT_TRUE(cell_box->line_attachments_.empty());
+}
+
+TEST(MarkdownRenderTreeTest, DrawsChessboardColorsOnceWithVisibleGridLines) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  MarkdownStyle style{};
+  style.table_.table_.table_border_ = MarkdownTableBorder::kFullRect;
+  style.table_.table_.table_split_ = MarkdownTableSplit::kAll;
+  style.table_.table_.table_background_ = MarkdownTableBackground::kChessBoard;
+  style.table_.table_.background_color_ = 0xff010203;
+  style.table_.table_.alt_color_ = 0x80112233;
+  style.table_.border_.border_width_ = 2;
+  style.table_.border_.border_color_ = 0xff445566;
+  style.table_cell_.base_.background_color_ = 0x80778899;
+  style.table_cell_.block_.padding_top_ = 10;
+  style.table_header_.base_.background_color_ = 0xffaabbcc;
+  style.table_header_.block_.padding_top_ = 10;
+  style.table_.block_.min_width_ = 60;
+  LayoutTableBuilder builder(layout, layout.GetRoot(), style);
+  auto* header = builder.AppendRow(true);
+  builder.AppendCell(header);
+  builder.AppendCell(header);
+  auto* row = builder.AppendRow();
+  builder.AppendCell(row);
+  builder.AppendCell(row);
+  layout.Layout({100, 80});
+  auto tree = layout.BuildRenderTree();
+  MockMarkdownCanvas canvas(nullptr);
+  canvas.StartPaint();
+  tree->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 8u);
+  EXPECT_EQ(ops[0]["painter"]["stroke_color"].GetUint(), 0xff445566u);
+  EXPECT_EQ(ops[1]["painter"]["fill_color"].GetUint(), 0xff010203u);
+  EXPECT_EQ(ops[2]["painter"]["fill_color"].GetUint(), 0x80112233u);
+  EXPECT_EQ(ops[3]["painter"]["fill_color"].GetUint(), 0xff445566u);
+  EXPECT_EQ(ops[4]["painter"]["fill_color"].GetUint(), 0x80112233u);
+  EXPECT_EQ(ops[4]["rect"]["left"].GetFloat(), 2);
+  EXPECT_EQ(ops[4]["rect"]["top"].GetFloat(), 14);
+  EXPECT_EQ(ops[5]["painter"]["fill_color"].GetUint(), 0xff010203u);
+  EXPECT_EQ(ops[6]["rect"]["left"].GetFloat(), 31);
+  EXPECT_EQ(ops[6]["rect"]["right"].GetFloat(), 33);
+  EXPECT_EQ(ops[7]["painter"]["fill_color"].GetUint(), 0xff445566u);
+  EXPECT_EQ(ops[7]["rect"]["top"].GetFloat(), 12);
+  EXPECT_EQ(ops[7]["rect"]["bottom"].GetFloat(), 14);
+
+  // A cell drawn on its own still owns its fill and uses row coordinates.
+  const auto* table = tree->GetRoot()->GetFirstChild();
+  const auto* cell = table->GetLastChild()->GetFirstChild();
+  canvas.StartPaint();
+  cell->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& standalone = canvas.GetJson()[0];
+  ASSERT_EQ(standalone.Size(), 1u);
+  EXPECT_EQ(standalone[0]["painter"]["fill_color"].GetUint(), 0x80112233u);
+  EXPECT_EQ(standalone[0]["rect"]["top"].GetFloat(), 2);
+}
+
+TEST(MarkdownRenderTreeTest,
+     ClipsBorderlessChessboardWithoutFillingTransparentCells) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  MarkdownStyle style{};
+  style.table_.table_.table_background_ = MarkdownTableBackground::kChessBoard;
+  style.table_.table_.background_color_ = 0x80112233;
+  style.table_.table_.alt_color_ = 0;
+  style.table_.border_.border_radius_ = 4;
+  style.table_.block_.min_width_ = 60;
+  style.table_cell_.base_.background_color_ = 0xffaabbcc;
+  style.table_cell_.block_.padding_top_ = 10;
+  LayoutTableBuilder builder(layout, layout.GetRoot(), style);
+  auto* row = builder.AppendRow();
+  builder.AppendCell(row);
+  builder.AppendCell(row);
+  layout.Layout({100, 80});
+  auto tree = layout.BuildRenderTree();
+  MockMarkdownCanvas canvas(nullptr);
+  canvas.StartPaint();
+  tree->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 2u);
+  ASSERT_STREQ(ops[0]["op"].GetString(), "clip path");
+  EXPECT_EQ(ops[0]["path"][0]["rect"]["right"].GetFloat(), 60);
+  ASSERT_STREQ(ops[1]["op"].GetString(), "rect");
+  EXPECT_EQ(ops[1]["painter"]["fill_color"].GetUint(), 0x80112233u);
+  EXPECT_EQ(ops[1]["rect"]["right"].GetFloat(), 30);
+}
+
+TEST(MarkdownRenderTreeTest, CapturesPunctuationBreaksWhenCreatingParagraphs) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree tree;
+  tttext::Style defaults;
+  defaults.SetTextSize(10);
+  tttext::ParagraphStyle style;
+  style.SetDefaultStyle(defaults);
+  style.SetLineHeightInPxExact(12);
+  for (bool allow : {false, true}) {
+    style.AllowBreakAroundPunctuation(allow);
+    auto* node = tree.AppendChild<LayoutParagraph>(tree.GetRoot(), style);
+    tree.AppendText(node, "甲乙，丙");
+  }
+  tree.Layout({20, 100, -1, context.get()});
+  auto result = tree.BuildRenderTree();
+  ASSERT_EQ(result->GetNodeCount(), 3u);
+  const auto* avoid = static_cast<const RenderParagraph*>(result->GetNode(1));
+  const auto* allow = static_cast<const RenderParagraph*>(result->GetNode(2));
+  EXPECT_EQ(avoid->GetRegion()->GetLine(0)->GetCharCount(), 1u);
+  EXPECT_EQ(allow->GetRegion()->GetLine(0)->GetCharCount(), 2u);
+}
+
+TEST(MarkdownRenderTreeTest, PaintsInlineAttachmentsAroundTextAndImages) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  auto* node = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  node->box_style_.margin_ = {5, 0, 0, 7};
+  node->box_style_.padding_ = {3, 0, 0, 2};
+  tttext::Style font;
+  font.SetTextSize(10);
+  node->paragraph_style_.SetDefaultStyle(font);
+  node->paragraph_style_.SetLineHeightInPxExact(20);
+  layout.AppendText(node, "甲");
+  layout.AppendPlaceholder(node, LayoutPlaceholder::Image{"pic.png", 12, 10});
+  layout.AppendText(node, "乙");
+
+  auto foreground = std::make_shared<MarkdownTextAttachment>();
+  foreground->attachment_layer_ = AttachmentLayer::kForeGround;
+  foreground->start_index_ = 1;
+  foreground->end_index_ = 2;
+  auto& line = foreground->border_bottom_;
+  line.line_type_ = MarkdownLineType::kSolid;
+  line.color_ = 0xff123456;
+  line.width_ =
+      std::make_unique<MarkdownLengthValue>(2, StyleValuePattern::kRawPx);
+  auto background = std::make_shared<MarkdownTextAttachment>();
+  background->end_index_ = 3;
+  background->rect_.color_ = 0x80112233;
+  node->inline_attachments_ = {foreground, background};
+  layout.Layout({100, 60, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  canvas.Translate(4, 6);
+  tree->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 5u);
+  ASSERT_STREQ(ops[0]["op"].GetString(), "rect");
+  EXPECT_EQ(ops[0]["painter"]["fill_color"].GetUint(), 0x80112233u);
+  EXPECT_EQ(ops[0]["rect"]["left"].GetFloat(), 13);
+  EXPECT_EQ(ops[0]["rect"]["right"].GetFloat(), 45);
+  EXPECT_EQ(ops[0]["rect"]["top"].GetFloat(), 14);
+  EXPECT_EQ(ops[0]["rect"]["bottom"].GetFloat(), 34);
+  EXPECT_STREQ(ops[1]["op"].GetString(), "glyphs");
+  ASSERT_STREQ(ops[2]["op"].GetString(), "image");
+  EXPECT_EQ(ops[2]["rect"]["left"].GetFloat(), 23);
+  EXPECT_STREQ(ops[3]["op"].GetString(), "glyphs");
+  ASSERT_STREQ(ops[4]["op"].GetString(), "line");
+  EXPECT_EQ(ops[4]["p1"]["x"].GetFloat(), 23);
+  EXPECT_EQ(ops[4]["p2"]["x"].GetFloat(), 35);
+  EXPECT_EQ(ops[4]["p1"]["y"].GetFloat(), 33);
+}
+
+TEST(MarkdownRenderTreeTest, KeepsWrappedAttachmentsWithTheirVisibleLines) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  std::unique_ptr<MarkdownRenderTree> full;
+  std::unique_ptr<MarkdownRenderTree> clipped;
+  {
+    MarkdownLayoutTree layout;
+    auto* node = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+    node->paragraph_style_.SetLineHeightInPxExact(14);
+    layout.AppendText(node, "甲乙丙丁戊己")->style_.SetTextSize(10);
+    auto span = std::make_shared<MarkdownTextAttachment>();
+    span->start_index_ = 1;
+    span->end_index_ = 5;
+    span->rect_.color_ = 0xff123456;
+    auto tail = std::make_shared<MarkdownTextAttachment>();
+    tail->start_index_ = 5;
+    tail->end_index_ = 6;
+    tail->rect_.color_ = 0xffabcdef;
+    node->inline_attachments_ = {span, tail};
+    layout.Layout({30, 100, -1, context.get()});
+    full = layout.BuildRenderTree();
+    layout.Layout({30, 100, 1, context.get()});
+    clipped = layout.BuildRenderTree();
+  }
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  full->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  // Each line clips a different half of the same 40 px background.
+  ASSERT_EQ(ops.Size(), 7u);
+  ASSERT_STREQ(ops[0]["op"].GetString(), "clip");
+  EXPECT_EQ(ops[0]["rect"]["right"].GetFloat(), 30);
+  ASSERT_STREQ(ops[1]["op"].GetString(), "rect");
+  EXPECT_EQ(ops[1]["rect"]["left"].GetFloat(), 10);
+  EXPECT_EQ(ops[1]["rect"]["right"].GetFloat(), 50);
+  ASSERT_STREQ(ops[2]["op"].GetString(), "clip");
+  EXPECT_EQ(ops[2]["rect"]["left"].GetFloat(), 0);
+  ASSERT_STREQ(ops[3]["op"].GetString(), "rect");
+  EXPECT_EQ(ops[3]["rect"]["left"].GetFloat(), -20);
+  EXPECT_EQ(ops[3]["rect"]["right"].GetFloat(), 20);
+  EXPECT_EQ(ops[3]["rect"]["top"].GetFloat(), 14);
+  EXPECT_EQ(ops[4]["painter"]["fill_color"].GetUint(), 0xffabcdefu);
+  EXPECT_STREQ(ops[5]["op"].GetString(), "glyphs");
+  EXPECT_STREQ(ops[6]["op"].GetString(), "glyphs");
+
+  canvas.StartPaint();
+  clipped->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& visible = canvas.GetJson()[0];
+  ASSERT_EQ(visible.Size(), 2u);
+  ASSERT_STREQ(visible[0]["op"].GetString(), "rect");
+  EXPECT_EQ(visible[0]["painter"]["fill_color"].GetUint(), 0xff123456u);
+  EXPECT_EQ(visible[0]["rect"]["left"].GetFloat(), 10);
+  EXPECT_EQ(visible[0]["rect"]["right"].GetFloat(), 30);
+  EXPECT_STREQ(visible[1]["op"].GetString(), "glyphs");
+}
+
+TEST(MarkdownRenderTreeTest, LoadsStyledImageUsingTheLayoutContext) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree tree;
+  tttext::ParagraphStyle style;
+  style.SetLineHeightInPxExact(36);
+  auto* node = tree.AppendChild<LayoutParagraph>(tree.GetRoot(), style);
+  LayoutPlaceholder::Image image{"invalid", 24, 16};
+  image.image_style_.alt_image_ = "backup.png";
+  auto& caption = image.caption_.emplace();
+  caption.text_ = "note";
+  tttext::Style defaults;
+  defaults.SetTextSize(10);
+  caption.style_.SetDefaultStyle(defaults);
+  caption.style_.SetLineHeightInPxExact(14);
+  tree.AppendPlaceholder(node, std::move(image));
+
+  context->SetResourceLoader(&loader);
+  tree.Layout({120, 100, -1, context.get()});
+  auto result = tree.BuildRenderTree();
+  ASSERT_EQ(result->GetNodeCount(), 2u);
+  const auto* text = static_cast<const RenderParagraph*>(result->GetNode(1));
+  ASSERT_EQ(text->GetRegion()->GetLineCount(), 1u);
+  auto* line = text->GetRegion()->GetLine(0);
+  EXPECT_EQ(line->GetParagraph()->GetParagraphStyle().GetLineHeightRule(),
+            tttext::RulerType::kExact);
+  EXPECT_EQ(line->GetLineWidth(), 40);
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  result->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  EXPECT_NE(canvas.GetResult().find("backup.png"), std::string::npos);
+  EXPECT_NE(canvas.GetResult().find("note"), std::string::npos);
+}
+
+TEST(MarkdownRenderTreeTest, BuildsStyledRunsFromParagraphChildren) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree tree;
+  auto* node = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+  auto defaults = node->paragraph_style_.GetDefaultStyle();
+  defaults.SetTextSize(16);
+  defaults.SetForegroundColor(tttext::TTColor(0xff123456));
+  node->paragraph_style_.SetDefaultStyle(defaults);
+  node->paragraph_style_.SetHorizontalAlign(
+      tttext::ParagraphHorizontalAlignment::kCenter);
+  node->paragraph_style_.SetFirstLineIndentInPx(4);
+  node->paragraph_style_.SetLineHeightInPxAtLeast(24);
+  tree.AppendText(node, "Hi");
+  auto* word = tree.AppendText(node, "you");
+  word->style_.SetBold(true);
+  word->style_.SetItalic(true);
+  word->style_.SetTextSize(20);
+  word->style_.SetForegroundColor(tttext::TTColor(0xffabcdef));
+  word->style_.SetBaselineOffset(2);
+  word->style_.SetDecorationStyle(tttext::LineType::kSolid);
+  word->style_.SetDecorationType(tttext::DecorationType::kUnderLine);
+  word->style_.SetDecorationColor(tttext::TTColor(0xffabcdef));
+  word->style_.SetDecorationThicknessMultiplier(1);
+  tree.AppendPlaceholder(node, LayoutPlaceholder::InlineSpace{6});
+  tree.AppendPlaceholder(node, LayoutPlaceholder::Image{"pic.png", 24, 30});
+  tree.AppendText(node, "!!");
+
+  EXPECT_FALSE(tree.Layout({240, 100, -1, context.get()}).overflow_);
+  auto result = tree.BuildRenderTree();
+  ASSERT_EQ(result->GetNodeCount(), 2u);
+  auto* region =
+      static_cast<const RenderParagraph*>(result->GetNode(1))->GetRegion();
+  ASSERT_EQ(region->GetLineCount(), 1u);
+  auto* line = region->GetLine(0);
+  auto* paragraph = line->GetParagraph();
+  // A space affects width only. An image occupies one character.
+  EXPECT_EQ(paragraph->GetCharCount(), 8u);
+  EXPECT_EQ(paragraph->GetContentString(0, 5), "Hiyou");
+  EXPECT_EQ(paragraph->GetContentString(6, 2), "!!");
+  EXPECT_GE(line->GetLineHeight(), 30);
+  EXPECT_EQ(paragraph->GetParagraphStyle().GetLineHeightRule(),
+            tttext::RulerType::kAtLeast);
+  EXPECT_EQ(paragraph->GetParagraphStyle().GetFirstLineIndentInPx(), 4);
+  EXPECT_EQ(paragraph->GetParagraphStyle().GetHorizontalAlign(),
+            tttext::ParagraphHorizontalAlignment::kCenter);
+  tttext::Style style;
+  // Query inside each run. Textra includes the end position of the prior run.
+  paragraph->QueryStyle(3, &style);
+  EXPECT_EQ(style.GetTextSize(), 20);
+  EXPECT_TRUE(style.GetBold());
+  EXPECT_TRUE(style.GetItalic());
+  EXPECT_EQ(style.GetForegroundColor().GetPlainColor(), 0xffabcdefu);
+  EXPECT_EQ(style.GetBaselineOffset(), 2);
+  EXPECT_EQ(style.GetDecorationType(), tttext::DecorationType::kUnderLine);
+  paragraph->QueryStyle(7, &style);
+  EXPECT_EQ(style.GetTextSize(), 16);
+  EXPECT_FALSE(style.GetBold());
+  EXPECT_EQ(style.GetForegroundColor().GetPlainColor(), 0xff123456u);
+
+  word->text_ = "there";
+  tree.Layout({240, 100, -1, context.get()});
+  auto updated = tree.BuildRenderTree();
+  const auto* replacement =
+      static_cast<const RenderParagraph*>(updated->GetNode(1));
+  EXPECT_EQ(replacement->GetParagraph()->GetContentString(0, 7), "Hithere");
+  EXPECT_EQ(paragraph->GetContentString(0, 5), "Hiyou");
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  result->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  EXPECT_NE(canvas.GetResult().find("pic.png"), std::string::npos);
+}
+
+TEST(MarkdownRenderTreeTest, ResolvesAdjacentPlaceholdersAtLayoutWidth) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id,
+                                                     float width,
+                                                     float height) override {
+      EXPECT_STREQ(id, "badge");
+      EXPECT_EQ(width, 180);
+      return LoadImage(id, 20, 14, width, height, 0);
+    }
+
+    std::shared_ptr<MarkdownDrawable> LoadFormula(const char* text, float size,
+                                                  uint32_t color, float width,
+                                                  bool display) override {
+      EXPECT_STREQ(text, "x+1");
+      EXPECT_EQ(size, 16);
+      EXPECT_EQ(color, 0xff112233u);
+      EXPECT_FALSE(display);
+      EXPECT_EQ(width, 180);
+      return LoadImage(text, 30, 14, width, -1, 0);
+    }
+
+    MarkdownReplacementView LoadReplacementView(void* data, int32_t id,
+                                                float width,
+                                                float height) override {
+      EXPECT_EQ(*static_cast<int*>(data), 42);
+      EXPECT_EQ(id, 7);
+      EXPECT_EQ(width, 180);
+      return {LoadImage("replacement", 25, 14, width, height, 0), "alt"};
+    }
+  } loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree tree;
+  auto* node = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+  node->box_style_.padding_ = {0, 10, 0, 10};
+  auto defaults = node->paragraph_style_.GetDefaultStyle();
+  defaults.SetTextSize(16);
+  defaults.SetForegroundColor(tttext::TTColor(0xff112233));
+  node->paragraph_style_.SetDefaultStyle(defaults);
+  tree.AppendPlaceholder(node, LayoutPlaceholder::InlineView{"badge"});
+  tree.AppendPlaceholder(node, LayoutPlaceholder::Formula{"x+1"}, "$x+1$");
+  tree.AppendPlaceholder(
+      node, LayoutPlaceholder::Replacement{std::make_shared<int>(42), 7});
+  EXPECT_FALSE(tree.Layout({200, 100, -1, context.get()}).overflow_);
+  auto result = tree.BuildRenderTree();
+  ASSERT_EQ(result->GetNodeCount(), 2u);
+  const auto* text = static_cast<const RenderParagraph*>(result->GetNode(1));
+  EXPECT_EQ(text->GetParagraph()->GetCharCount(), 3u);
+  ASSERT_EQ(text->GetRegion()->GetLineCount(), 1u);
+  EXPECT_EQ(text->GetRegion()->GetLine(0)->GetLineWidth(), 75);
+}
+
+TEST(MarkdownRenderTreeTest, PlacesBulletAtStartOfFirstVisibleParagraph) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* item = layout.AppendChild<LayoutListItem>(layout.GetRoot());
+  item->box_style_.margin_ = {2, 3, 0, 5};
+  item->box_style_.padding_ = {1, 5, 0, 4};
+  MarkdownUnorderedListMarkerStyle bullet{};
+  bullet.size_.width_ = 8;
+  bullet.block_.margin_left_ = 2;
+  bullet.block_.margin_right_ = 3;
+  bullet.align_.vertical_align_ = MarkdownVerticalAlign::kCenter;
+  item->marker_.emplace(bullet);
+  layout.AppendChild<LayoutParagraph>(item);
+  auto* group = layout.AppendChild<LayoutBlock>(item);
+  group->box_style_.margin_.top_ = 2;
+  auto* body = layout.AppendChild<LayoutParagraph>(group);
+  body->box_style_.padding_.top_ = 2;
+  body->paragraph_style_.SetLineHeightInPxExact(16);
+  body->paragraph_style_.SetWriteDirection(tttext::WriteDirection::kLTR);
+  layout.AppendText(body, "甲乙丙丁")->style_.SetTextSize(10);
+  layout.AppendChild<LayoutSplit>(item)->line_style_.width_ = 3;
+
+  // The same 30 px text column applies to both lines and the next block.
+  EXPECT_EQ(layout.Layout({60, 80, -1, context.get()}).line_count_, 2);
+  auto ltr = layout.BuildRenderTree();
+  ASSERT_EQ(ltr->GetNodeCount(), 4u);
+  ASSERT_EQ(ltr->GetNode(1)->GetType(), RenderNodeType::kBlock);
+  const auto* left = static_cast<const RenderBlock*>(ltr->GetNode(1));
+  ASSERT_NE(left->marker_, nullptr);
+  EXPECT_EQ(left->GetPageOrigin(), (PointF{5, 2}));
+  EXPECT_EQ(left->marker_->rect_, RectF(6, 9, 8, 8));
+  ASSERT_EQ(left->GetChildCount(), 2);
+  EXPECT_EQ(left->GetFirstChild()->GetRect(), RectF(17, 5, 30, 32));
+  EXPECT_EQ(left->GetLastChild()->GetRect(), RectF(17, 37, 30, 3));
+
+  body->paragraph_style_.SetWriteDirection(tttext::WriteDirection::kRTL);
+  EXPECT_EQ(layout.Layout({60, 80, -1, context.get()}).line_count_, 2);
+  auto rtl = layout.BuildRenderTree();
+  ASSERT_EQ(rtl->GetNodeCount(), 4u);
+  const auto* right = static_cast<const RenderBlock*>(rtl->GetNode(1));
+  ASSERT_NE(right->marker_, nullptr);
+  EXPECT_EQ(right->marker_->rect_, RectF(37, 9, 8, 8));
+  ASSERT_EQ(right->GetChildCount(), 2);
+  EXPECT_EQ(right->GetFirstChild()->GetRect(), RectF(4, 5, 30, 32));
+  EXPECT_EQ(right->GetLastChild()->GetRect(), RectF(4, 37, 30, 3));
+  EXPECT_EQ(left->marker_->rect_, RectF(6, 9, 8, 8));
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  for (const auto* block : {left, right}) {
+    canvas.StartPaint();
+    block->Draw(&canvas, context.get());
+    canvas.EndPaint();
+    const auto& ops = canvas.GetJson();
+    ASSERT_EQ(ops.Size(), 1u);
+    ASSERT_GE(ops[0].Size(), 3u);
+    ASSERT_STREQ(ops[0][0]["op"].GetString(), "circle");
+    EXPECT_EQ(ops[0][0]["center"]["x"].GetFloat(), block == left ? 15 : 46);
+    EXPECT_EQ(ops[0][0]["center"]["y"].GetFloat(), 15);
+    EXPECT_STREQ(ops[0][1]["op"].GetString(), "glyphs");
+    EXPECT_STREQ(ops[0][ops[0].Size() - 1]["op"].GetString(), "line");
+  }
+}
+
+TEST(MarkdownRenderTreeTest, AlignsTaskMarkerAndKeepsItWithVisibleText) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* item = layout.AppendChild<LayoutListItem>(layout.GetRoot());
+  item->background_color_ = 0xff123456;
+  item->write_direction_ = tttext::WriteDirection::kRTL;
+  item->marker_.emplace(LayoutListMarker::Task{
+      MarkdownTaskState::kChecked, {12, 4, 0xff112233, 0xffffffff}, 10});
+  auto* body = layout.AppendChild<LayoutParagraph>(item);
+  body->paragraph_style_.SetLineHeightInPxExact(22);
+  body->paragraph_style_.SetWriteDirection(tttext::WriteDirection::kLTR);
+  layout.AppendText(body, "A\nB")->style_.SetTextSize(10);
+
+  EXPECT_TRUE(layout.Layout({80, 60, 1, context.get()}).overflow_);
+  auto result = layout.BuildRenderTree();
+  ASSERT_EQ(result->GetNodeCount(), 3u);
+  const auto* block = static_cast<const RenderBlock*>(result->GetNode(1));
+  ASSERT_NE(block->marker_, nullptr);
+  EXPECT_EQ(block->background_color_, 0xff123456u);
+  ASSERT_EQ(block->GetChildCount(), 1);
+  ASSERT_EQ(block->GetFirstChild()->GetType(), RenderNodeType::kParagraph);
+  const auto* text =
+      static_cast<const RenderParagraph*>(block->GetFirstChild());
+  const auto& task = block->marker_->rect_;
+  EXPECT_EQ(task.GetLeft(), 68);
+  EXPECT_EQ(task.GetWidth(), 12);
+  EXPECT_EQ(text->GetRect(), RectF(0, 0, 64, 22));
+  EXPECT_EQ(text->GetRegion()->GetLineCount(), 1u);
+  EXPECT_FLOAT_EQ(task.GetTop() + 9.4f,
+                  text->GetRegion()->GetLine(0)->GetLineBaseLine());
+
+  EXPECT_TRUE(layout.Layout({16, 60, 1, context.get()}).overflow_);
+  EXPECT_TRUE(body->IsDirty());
+  EXPECT_TRUE(item->marker_->rect_.IsEmpty());
+  EXPECT_EQ(layout.BuildRenderTree()->GetNodeCount(), 1u);
+  body->box_style_.margin_.top_ = 20;
+  EXPECT_TRUE(layout.Layout({80, 20, 1, context.get()}).overflow_);
+  EXPECT_EQ(layout.BuildRenderTree()->GetNodeCount(), 1u);
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  block->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  EXPECT_NE(canvas.GetResult().find("round rect"), std::string::npos);
+  EXPECT_NE(canvas.GetResult().find("line"), std::string::npos);
+}
+
+TEST(MarkdownRenderTreeTest, EmptyListItemReservesOneLineForItsMarker) {
+  MarkdownLayoutTree layout;
+  auto* item = layout.AppendChild<LayoutListItem>(layout.GetRoot());
+  item->write_direction_ = tttext::WriteDirection::kRTL;
+  MarkdownUnorderedListMarkerStyle bullet{};
+  bullet.size_.width_ = 6;
+  item->marker_.emplace(bullet);
+  EXPECT_EQ(item->GetChildCount(), 0);
+  auto* next = layout.AppendChild<LayoutSplit>(layout.GetRoot());
+  next->line_style_.width_ = 2;
+
+  const auto& box = layout.Layout({80, 30, 1});
+  EXPECT_EQ(box.line_count_, 1);
+  EXPECT_EQ(box.border_rect_.GetHeight(), 6);
+  EXPECT_TRUE(next->IsDirty());
+  auto result = layout.BuildRenderTree();
+  ASSERT_EQ(result->GetNodeCount(), 2u);
+  const auto* block = static_cast<const RenderBlock*>(result->GetNode(1));
+  ASSERT_NE(block->marker_, nullptr);
+  EXPECT_EQ(block->GetChildCount(), 0);
+  EXPECT_EQ(block->GetRect(), RectF(0, 0, 80, 6));
+  EXPECT_EQ(block->marker_->rect_, RectF(74, 0, 6, 6));
+  EXPECT_TRUE(layout.Layout({5, 30, 1}).overflow_);
+  EXPECT_EQ(layout.BuildRenderTree()->GetNodeCount(), 1u);
+  layout.Layout({6, 6, 1});
+  EXPECT_FALSE(item->GetLayoutBox().overflow_);
+  auto exact = layout.BuildRenderTree();
+  ASSERT_EQ(exact->GetNodeCount(), 2u);
+  const auto* fitted = static_cast<const RenderBlock*>(exact->GetNode(1));
+  ASSERT_NE(fitted->marker_, nullptr);
+  EXPECT_EQ(fitted->marker_->rect_, RectF(0, 0, 6, 6));
+  item->box_style_.padding_.left_ = 6;
+  EXPECT_TRUE(layout.Layout({6, 6, 1}).overflow_);
+  EXPECT_TRUE(item->GetLayoutBox().overflow_);
+  EXPECT_EQ(layout.BuildRenderTree()->GetNodeCount(), 1u);
+}
+
+TEST(MarkdownRenderTreeTest, RemovingMarkerRestoresBodyWidthAndOrder) {
+  MarkdownLayoutTree layout;
+  auto* item = layout.AppendChild<LayoutListItem>(layout.GetRoot());
+  auto* first = layout.AppendChild<LayoutSplit>(item);
+  first->line_style_.width_ = 3;
+  auto* second = layout.AppendChild<LayoutSplit>(item);
+  second->line_style_.width_ = 4;
+  MarkdownUnorderedListMarkerStyle bullet{};
+  bullet.size_.width_ = 6;
+  bullet.block_.margin_right_ = 2;
+  item->marker_.emplace(bullet);
+  layout.Layout({80, 30});
+  auto marked = layout.BuildRenderTree();
+  ASSERT_EQ(marked->GetNodeCount(), 4u);
+  ASSERT_EQ(marked->GetRoot()->GetChildCount(), 1);
+  const auto* block = static_cast<const RenderBlock*>(marked->GetNode(1));
+  ASSERT_NE(block->marker_, nullptr);
+  ASSERT_EQ(block->GetChildCount(), 2);
+  EXPECT_EQ(block->GetFirstChild()->GetRect(), RectF(8, 0, 72, 3));
+  EXPECT_EQ(block->GetLastChild()->GetRect(), RectF(8, 3, 72, 4));
+
+  item->marker_.reset();
+  layout.Layout({80, 30});
+  auto plain = layout.BuildRenderTree();
+  ASSERT_EQ(plain->GetNodeCount(), 3u);
+  EXPECT_EQ(plain->GetRoot()->GetChildCount(), 2);
+  EXPECT_EQ(plain->GetNode(1)->GetRect(), RectF(0, 0, 80, 3));
+  EXPECT_EQ(plain->GetNode(2)->GetRect(), RectF(0, 3, 80, 4));
+  EXPECT_EQ(item->GetFirstChild(), first);
+  EXPECT_EQ(first->GetNext(), second);
+  EXPECT_EQ(block->marker_->rect_, RectF(0, 0, 6, 6));
+}
+
+TEST(MarkdownRenderTreeTest, DrawsListMarkerReferenceAndFallbackText) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree tree;
+  auto* item = tree.AppendChild<LayoutListItem>(tree.GetRoot());
+  tttext::Style number;
+  number.SetTextSize(10);
+  item->marker_.emplace(LayoutListMarker::Ordered{"III)", number});
+  auto* node = tree.AppendChild<LayoutParagraph>(item);
+  tree.AppendText(node, "A");
+  tree.AppendPlaceholder(node, LayoutPlaceholder::DoubleBracketRef{"ref"});
+  tree.AppendPlaceholder(node, LayoutPlaceholder::Image{"invalid"}, "alt");
+  tree.AppendPlaceholder(node, LayoutPlaceholder::Formula{"x"}, "$x$");
+  EXPECT_FALSE(tree.Layout({320, 100, -1, context.get()}).overflow_);
+  auto result = tree.BuildRenderTree();
+  ASSERT_EQ(result->GetNodeCount(), 3u);
+  ASSERT_EQ(result->GetNode(1)->GetType(), RenderNodeType::kBlock);
+  const auto* block = static_cast<const RenderBlock*>(result->GetNode(1));
+  ASSERT_NE(block->marker_, nullptr);
+  ASSERT_EQ(block->GetChildCount(), 1);
+  const auto* text =
+      static_cast<const RenderParagraph*>(block->GetFirstChild());
+  EXPECT_EQ(block->marker_->rect_.GetWidth(), 40);
+  EXPECT_EQ(text->GetRect().GetLeft(), 40);
+  EXPECT_EQ(text->GetParagraph()->GetCharCount(), 3u);
+  EXPECT_EQ(text->GetParagraph()->GetContentString(0, 1), "A");
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  result->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto output = canvas.GetResult();
+  EXPECT_NE(output.find("III)"), std::string::npos);
+  EXPECT_LT(output.find("III)"), output.find("ref"));
+  EXPECT_NE(output.find("ref"), std::string::npos);
+  EXPECT_NE(output.find("alt"), std::string::npos);
+  EXPECT_NE(output.find("$x$"), std::string::npos);
+}
+
+TEST(MarkdownRenderTreeTest, RebuildsUnpublishedRunsAfterInlineChanges) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree tree;
+  auto* node = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+  auto* lead = tree.AppendText(node, "A");
+  auto* space = tree.AppendPlaceholder(node, LayoutPlaceholder::InlineSpace{3});
+  tree.AppendText(node, "B");
+  tree.Layout({120, 100, -1, context.get()});
+  lead->text_ = "CD";
+  lead->style_.SetTextSize(12);
+  space->payload_ = LayoutPlaceholder::InlineSpace{8};
+  tree.Layout({120, 100, -1, context.get()});
+  auto result = tree.BuildRenderTree();
+  ASSERT_EQ(result->GetNodeCount(), 2u);
+  const auto* text = static_cast<const RenderParagraph*>(result->GetNode(1));
+  EXPECT_EQ(text->GetParagraph()->GetContentString(0, 3), "CDB");
+  ASSERT_EQ(text->GetRegion()->GetLineCount(), 1u);
+  EXPECT_EQ(
+      text->GetRegion()->GetLine(0)->GetLineWidth(),
+      2 * 12 + 8 + node->paragraph_style_.GetDefaultStyle().GetTextSize());
+}
+
+TEST(MarkdownRenderTreeTest, DrawsOriginalParagraphAfterRelayout) {
+  std::unique_ptr<MarkdownRenderTree> tree;
+  {
+    auto context = CreateTestMarkdownSharedContext();
+    MarkdownLayoutTree layout;
+    auto* source = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+    source->box_style_.margin_ = {5, 0, 0, 10};
+    source->box_style_.padding_ = {8, 14, 12, 6};
+    source->background_color_ = 0xffabcdef;
+    source->paragraph_style_.SetLineHeightInPxExact(40);
+    auto* run = layout.AppendText(source, "hello");
+    run->style_.SetTextSize(16);
+    layout.Layout({190, 100, -1, context.get()});
+    tree = layout.BuildRenderTree();
+    ASSERT_EQ(tree->GetNodeCount(), 3u);
+    const auto* block = tree->GetRoot()->GetFirstChild();
+    ASSERT_EQ(block->GetType(), RenderNodeType::kBlock);
+    EXPECT_EQ(block->GetRect(), RectF(10, 5, 180, 60));
+    ASSERT_EQ(block->GetChildCount(), 1);
+    ASSERT_EQ(block->GetFirstChild()->GetType(), RenderNodeType::kParagraph);
+    const auto* text =
+        static_cast<const RenderParagraph*>(block->GetFirstChild());
+    ASSERT_EQ(text->GetRegion()->GetLineCount(), 1u);
+    EXPECT_EQ(text->GetRect(), RectF(6, 8, 160, 40));
+
+    auto same_layout = layout.BuildRenderTree();
+    const auto* same_text = static_cast<const RenderParagraph*>(
+        same_layout->GetRoot()->GetFirstChild()->GetFirstChild());
+    EXPECT_EQ(same_text->GetParagraph(), text->GetParagraph());
+    EXPECT_EQ(same_text->GetRegion(), text->GetRegion());
+
+    // A plain paragraph can paint directly in its parent's coordinates.
+    source->background_color_ = 0;
+    source->paragraph_style_.SetLineHeightInPxExact(30);
+    run->text_ = "world";
+    layout.Layout({150, 100, -1, context.get()});
+    auto replacement = layout.BuildRenderTree();
+    ASSERT_EQ(replacement->GetNodeCount(), 2u);
+    ASSERT_EQ(replacement->GetRoot()->GetFirstChild()->GetType(),
+              RenderNodeType::kParagraph);
+    const auto* plain = static_cast<const RenderParagraph*>(
+        replacement->GetRoot()->GetFirstChild());
+    EXPECT_EQ(plain->GetRect(), RectF(16, 13, 120, 30));
+    EXPECT_EQ(plain->GetParagraph()->GetContentString(0, 5), "world");
+  }
+  const auto* block = tree->GetRoot()->GetFirstChild();
+  const auto* child = block->GetFirstChild();
+  ASSERT_EQ(child->GetType(), RenderNodeType::kParagraph);
+  EXPECT_EQ(child->GetChildCount(), 0);
+  EXPECT_EQ(child->GetPageOrigin(), (PointF{16, 13}));
+  const auto* node = static_cast<const RenderParagraph*>(child);
+  EXPECT_EQ(node->GetRegion()->GetLine(0)->GetParagraph(),
+            node->GetParagraph());
+  EXPECT_EQ(node->GetParagraph()->GetContentString(0, 5), "hello");
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  auto context = CreateTestMarkdownSharedContext();
+  canvas.StartPaint();
+  tree->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  EXPECT_NE(canvas.GetResult().find("hello"), std::string::npos);
+}
+
+TEST(MarkdownRenderTreeTest, ReleasesRegionBeforeParagraphRuns) {
+  class TrackingRegion final : public tttext::LayoutRegion {
+   public:
+    explicit TrackingRegion(std::weak_ptr<MockImage> image)
+        : LayoutRegion(100, 60), image_(std::move(image)) {}
+    ~TrackingRegion() override { EXPECT_FALSE(image_.expired()); }
+
+   private:
+    std::weak_ptr<MockImage> image_;
+  };
+
+  std::weak_ptr<MockImage> image;
+  {
+    MarkdownRenderTree tree;
+    auto paragraph = tttext::Paragraph::Create();
+    auto run = std::make_shared<MockImage>("icon", 12, 12, 100, 60, 0);
+    image = run;
+    paragraph->AddShapeRun(nullptr, std::move(run), false);
+    tree.AppendChild<RenderParagraph>(tree.GetRoot(), {0, 0, 100, 60},
+                                      std::move(paragraph),
+                                      std::make_unique<TrackingRegion>(image));
+  }
+  EXPECT_TRUE(image.expired());
+}
+
+}  // namespace serval::markdown::testing

@@ -151,6 +151,7 @@ void MockMarkdownCanvas::FillRect(float left, float top, float right,
 void MockMarkdownCanvas::DrawColor(uint32_t color) {}
 void MockMarkdownCanvas::DrawLine(float x1, float y1, float x2, float y2,
                                   tttext::Painter* painter) {
+  last_line_cap_ = painter->GetCap();
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "line", result_.GetAllocator());
@@ -281,6 +282,7 @@ void MockMarkdownCanvas::DrawDelegateOnPath(tttext::RunDelegate* run_delegate,
 
 void MockMarkdownCanvas::DrawMarkdownPath(MarkdownPath* path,
                                           tttext::Painter* painter) {
+  last_line_cap_ = painter->GetCap();
   rapidjson::Value op;
   op.SetObject();
   op.AddMember("op", "draw path", result_.GetAllocator());

@@ -88,7 +88,7 @@ void MarkdownJavaCanvasHelper::WritePaint(tttext::Painter* painter) {
   stream_->WriteInt32(painter->GetFillColor());
   stream_->WriteInt32(painter->GetStrokeColor());
   stream_->WriteFloat(painter->GetTextSize());
-  int8_t flag = 0;
+  int8_t flag = static_cast<int8_t>(painter->GetCap()) & 0x3;
   if (painter->IsBold()) {
     flag = flag | (1 << 2);
   }

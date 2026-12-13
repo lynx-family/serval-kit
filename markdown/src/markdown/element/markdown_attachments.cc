@@ -154,10 +154,9 @@ void MarkdownTextAttachment::DrawRect(tttext::ICanvasHelper* canvas, RectF rect,
   }
 }
 
-MarkdownPath CreatePath(
-    serval::markdown::PointF start, serval::markdown::PointF end,
-    const MarkdownLengthContext& context,
-    const serval::markdown::MarkdownAttachmentLineStyle& style) {
+MarkdownPath CreatePath(PointF start, PointF end,
+                        const MarkdownLengthContext& context,
+                        const MarkdownAttachmentLineStyle& style, float width) {
   MarkdownPath path;
   if (style.line_type_ == MarkdownLineType::kSolid) {
     path.MoveTo(start);
@@ -167,14 +166,14 @@ MarkdownPath CreatePath(
     float length = diff.LengthToZero();
     constexpr float kDefaultElementLength = 2.5f;
     constexpr float kDefaultEmptyLength = 1.5f;
-    float empty_len =
-        CalculateLength(context, style.empty_size_.get(),
-                        MarkdownScreenMetrics::DPToPx(kDefaultEmptyLength));
-    float element_len =
-        CalculateLength(context, style.element_size_.get(),
-                        MarkdownScreenMetrics::DPToPx(kDefaultElementLength));
-    auto min_element_num =
-        static_cast<int>(std::floor(length / (empty_len + element_len)));
+    float empty_len = CalculateLength(context, style.empty_size_.get(),
+                                      context.dpi_ * kDefaultEmptyLength);
+    float element_len = CalculateLength(context, style.element_size_.get(),
+                                        context.dpi_ * kDefaultElementLength);
+    // Leave room for the two caps facing each other across each gap.
+    const float caps = style.cap_ == tttext::Cap::kRound_Cap ? width : 0;
+    auto min_element_num = static_cast<int>(
+        std::floor((length + caps) / (empty_len + element_len + caps)));
     const int element_num = std::max(min_element_num, 1);
     if (element_num > 1) {
       const int num_empty = element_num - 1;
@@ -204,13 +203,14 @@ void MarkdownTextAttachment::DrawLine(tttext::ICanvasHelper* canvas,
   if (style.line_type_ == MarkdownLineType::kNone)
     return;
   auto painter = canvas->CreatePainter();
+  painter->SetCap(style.cap_);
   painter->SetStrokeColor(style.color_);
   painter->SetStrokeWidth(width);
   if (style.line_type_ == MarkdownLineType::kSolid &&
       style.gradient_ == nullptr) {
     canvas->DrawLine(start.x_, start.y_, end.x_, end.y_, painter.get());
   } else {
-    auto path = CreatePath(start, end, context, style);
+    auto path = CreatePath(start, end, context, style, width);
     if (style.gradient_ != nullptr) {
       const auto bounds = MakeLineBounds(start, end, width);
       painter->SetStrokeColor(tttext::TTColor::WHITE);

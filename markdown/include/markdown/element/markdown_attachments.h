@@ -26,6 +26,7 @@ class MarkdownAttachmentLineStyle {
   std::unique_ptr<MarkdownStyleValue> width_{nullptr};
   std::unique_ptr<MarkdownStyleValue> element_size_{nullptr};
   std::unique_ptr<MarkdownStyleValue> empty_size_{nullptr};
+  tttext::Cap cap_{tttext::Cap::kDefault_Cap};
 };
 
 class MarkdownAttachmentRectStyle {
@@ -53,6 +54,11 @@ class L_EXPORT MarkdownTextAttachment {
                         const std::vector<RectF>& lines_rect,
                         float total_length = 0,
                         MarkdownContext* context = nullptr) const;
+  static void DrawLine(tttext::ICanvasHelper* canvas, PointF start, PointF end,
+                       const MarkdownLengthContext& context,
+                       const MarkdownAttachmentLineStyle& style, float width,
+                       MarkdownContext* markdown_context);
+
   int32_t start_index_{0};
   int32_t end_index_{0};
   CharIndexType index_type_{CharIndexType::kParsedContent};
@@ -67,10 +73,6 @@ class L_EXPORT MarkdownTextAttachment {
   MarkdownAttachmentLineStyle border_bottom_;
 
  protected:
-  static void DrawLine(tttext::ICanvasHelper* canvas, PointF start, PointF end,
-                       const MarkdownLengthContext& context,
-                       const MarkdownAttachmentLineStyle& style, float width,
-                       MarkdownContext* markdown_context);
   static void DrawRect(tttext::ICanvasHelper* canvas, RectF rect,
                        const MarkdownAttachmentRectStyle& style,
                        MarkdownContext* markdown_context);
