@@ -235,5 +235,22 @@ TEST(MarkdownCaseUnittest, ViewPropsEffectRange) {
   RunSingleCase(CASES_PATH / "view_props_effect_range");
 }
 
+TEST(MarkdownCaseUnittest, ReusedViewResolvesPaddingForEachCase) {
+  MockMarkdownMainView main_view(CreateTestMarkdownSharedContext());
+  auto measure = [&](const char* json) {
+    rapidjson::Document config;
+    config.Parse(json);
+    MarkdownCaseBuilder builder;
+    builder.DecodeAttributes(MarkdownCaseBuilder::ConvertJson(config).get());
+    builder.attributes_.markdown = "a";
+    MarkdownCaseBuilder::ApplyAttributes(builder.attributes_,
+                                         main_view.GetMarkdownView());
+    return main_view.GetMarkdownView()->Measure({}).width_;
+  };
+  EXPECT_EQ(measure(R"({"paddings":[2,0,3,0]})"), 22);
+  EXPECT_EQ(measure(R"({"style":{"root":{"paddingLeft":7}}})"), 24);
+  EXPECT_EQ(measure(R"({"style":{"root":{"paddingLeft":7}},"padding":0})"), 17);
+}
+
 }  // namespace testing
 }  // namespace serval::markdown

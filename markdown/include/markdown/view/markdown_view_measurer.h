@@ -65,10 +65,13 @@ class MarkdownViewMeasurer {
   std::shared_ptr<MarkdownDocument> GetDocument();
 
  private:
+  void UpdateStyle(MarkdownStyle style);
+
   std::shared_ptr<MarkdownDocument> document_;
   std::string content_;
   std::string content_id_;
   MarkdownStyle style_{};
+  bool has_view_paddings_{false};
   int32_t text_max_lines_{-1};
   float max_height_{0};
   int32_t content_start_{0};
@@ -86,7 +89,6 @@ class MarkdownViewMeasurer {
   bool needs_measure_{true};
   bool did_layout_in_last_measure_{false};
 
-  Paddings paddings_{};
   std::shared_ptr<MarkdownContext> context_{nullptr};
   MarkdownResourceLoader* resource_loader_{nullptr};
   MarkdownEventListener* event_listener_{nullptr};

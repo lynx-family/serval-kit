@@ -21,7 +21,6 @@ class MarkdownTableRegion;
 class L_EXPORT MarkdownLayout {
  public:
   explicit MarkdownLayout(MarkdownDocument* document);
-  void SetPaddings(Paddings paddings);
   std::pair<float, float> Layout(float width, float height, int text_max_lines);
 
   static std::pair<float, float> MeasureParagraph(MarkdownContext* context,
@@ -54,9 +53,7 @@ class L_EXPORT MarkdownLayout {
       MarkdownTextOverflow overflow, bool* full_filled, bool last);
 
  private:
-  Paddings paddings_{};
-  float max_width_{0};
-  float max_height_{0};
+  RectF content_bounds_;
   float current_layout_bottom_{0};
   float current_margin_bottom_{0};
   MarkdownDocument* document_{nullptr};

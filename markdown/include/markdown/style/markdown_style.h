@@ -8,6 +8,9 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+
+#include "markdown/utils/markdown_definition.h"
+
 namespace serval::markdown {
 // AUTO GEN START
 enum class MarkdownStyleTag {
@@ -43,6 +46,7 @@ enum class MarkdownStyleTag {
   kBold = 29,
   kItalic = 30,
   kTaskListMarker = 31,
+  kRoot = 32,
 };
 enum class MarkdownStyleOp {
   kRangeEnd = 0,
@@ -494,6 +498,20 @@ struct MarkdownTaskListMarkerStyle {
   uint32_t check_color_;
   float GetAdvance() const { return width_ + margin_right_; }
 };
+struct MarkdownRootStyle {
+  MarkdownBlockStylePart block_;
+
+  Paddings GetPaddings() const {
+    return {block_.padding_left_, block_.padding_top_, block_.padding_right_,
+            block_.padding_bottom_};
+  }
+  void SetPaddings(Paddings paddings) {
+    block_.padding_left_ = paddings.left_;
+    block_.padding_top_ = paddings.top_;
+    block_.padding_right_ = paddings.right_;
+    block_.padding_bottom_ = paddings.bottom_;
+  }
+};
 struct MarkdownStyle {
   MarkdownNormalTextStyle normal_text_;
   MarkdownH1Style h1_;
@@ -527,6 +545,7 @@ struct MarkdownStyle {
   MarkdownBoldStyle bold_;
   MarkdownItalicStyle italic_;
   MarkdownTaskListMarkerStyle task_list_marker_;
+  MarkdownRootStyle root_;
 };
 // AUTO GEN END
 }  // namespace serval::markdown

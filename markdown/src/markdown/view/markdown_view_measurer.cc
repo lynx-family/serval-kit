@@ -4,6 +4,7 @@
 #include "markdown/view/markdown_view_measurer.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "markdown/layout/markdown_layout.h"
 #include "markdown/parser/impl/markdown_parser_impl.h"
@@ -60,13 +61,20 @@ void MarkdownViewMeasurer::SetSourceType(SourceType type) {
 }
 
 void MarkdownViewMeasurer::SetStyle(const ValueMap& style_map) {
-  style_ = MarkdownStyleReader::ReadStyle(style_map, resource_loader_,
-                                          context_.get());
-  NeedsMeasure();
+  UpdateStyle(MarkdownStyleReader::ReadStyle(style_map, resource_loader_,
+                                             context_.get()));
 }
 
 void MarkdownViewMeasurer::SetStyle(const MarkdownStyle& style) {
-  style_ = style;
+  UpdateStyle(style);
+}
+
+void MarkdownViewMeasurer::UpdateStyle(MarkdownStyle style) {
+  // Explicit View padding survives style replacement, even when set to zero.
+  if (has_view_paddings_) {
+    style.root_.SetPaddings(style_.root_.GetPaddings());
+  }
+  style_ = std::move(style);
   NeedsMeasure();
 }
 
@@ -106,7 +114,8 @@ void MarkdownViewMeasurer::SetTrimParagraphSpaces(bool trim) {
 }
 
 void MarkdownViewMeasurer::SetPaddings(Paddings paddings) {
-  paddings_ = paddings;
+  style_.root_.SetPaddings(paddings);
+  has_view_paddings_ = true;
   NeedsMeasure();
 }
 
@@ -164,7 +173,6 @@ SizeF MarkdownViewMeasurer::Measure(MeasureSpec spec) {
       event_listener_->OnParseEnd();
     }
     MarkdownLayout layout(document_.get());
-    layout.SetPaddings(paddings_);
     layout.Layout(spec.width_, spec.height_,
                   text_max_lines_ > 0 ? text_max_lines_ : -1);
     auto page = document_->GetPage();

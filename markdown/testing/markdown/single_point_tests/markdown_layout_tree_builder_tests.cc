@@ -1019,5 +1019,72 @@ TEST(MarkdownLayoutTreeBuilderTest, MeasuresOnlyVisibleParagraphsOnRelayout) {
             34);
 }
 
+TEST(MarkdownLayoutTreeBuilderTest, AppliesViewPaddingOnceAroundParagraphs) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.normal_text_.base_.paragraph_space_ = 0;
+  style.normal_text_.block_.padding_left_ = 5;
+  style.normal_text_.block_.padding_right_ = 4;
+  style.normal_text_.block_.padding_top_ = 2;
+  style.normal_text_.block_.padding_bottom_ = 3;
+  for (auto type : {SourceType::kMarkdown, SourceType::kPlainText}) {
+    const auto* text = type == SourceType::kMarkdown ? "abc\n\na" : "abc\na";
+    MarkdownViewMeasurer measurer(context);
+    measurer.SetSourceType(type);
+    measurer.SetContent(text);
+    measurer.SetPaddings({7, 11, 13, 17});
+    measurer.SetStyle(style);
+    const auto size = measurer.Measure(
+        {300, tttext::LayoutMode::kAtMost, 98, tttext::LayoutMode::kAtMost});
+    auto document = measurer.GetDocument();
+    auto page = document->GetPage();
+    ASSERT_EQ(page->GetRegionCount(), 2u);
+    EXPECT_EQ(page->GetRegionRect(0), RectF(12, 13, 51, 30));
+    EXPECT_EQ(page->GetRegionRect(1), RectF(12, 48, 17, 30));
+    EXPECT_EQ(size.width_, 80);
+    EXPECT_EQ(size.height_, 98);
+
+    MarkdownParserDiscount parser(type);
+    auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse(text),
+                                                 document->GetStyle());
+    const auto& box = tree->Layout({300, 98, -1, context.get()});
+    EXPECT_EQ(box.border_rect_, RectF::MakeWH(size.width_, size.height_));
+    EXPECT_EQ(box.content_rect_, RectF(7, 11, 60, 70));
+    auto render = tree->BuildRenderTree();
+    EXPECT_EQ(render->GetNode(1)->GetRect(), page->GetRegionRect(0));
+    EXPECT_EQ(render->GetNode(2)->GetRect(), page->GetRegionRect(1));
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ReadsRootStyleAndOverridesOnlyPadding) {
+  auto context = CreateTestMarkdownSharedContext();
+  ValueMap root;
+  root.emplace("paddingLeft", Value::MakeInt(2));
+  root.emplace("paddingTop", Value::MakeInt(3));
+  root.emplace("paddingRight", Value::MakeInt(5));
+  root.emplace("paddingBottom", Value::MakeInt(7));
+  root.emplace("maxWidth", Value::MakeInt(100));
+  ValueMap style;
+  style.emplace("root", Value::MakeMap(std::move(root)));
+  MarkdownViewMeasurer measurer(context);
+  measurer.SetStyle(style);
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse("");
+  for (bool clear : {false, true}) {
+    if (clear) {
+      measurer.SetPaddings({});
+    }
+    const auto size = measurer.Measure({});
+    EXPECT_EQ(size.width_, clear ? 0 : 7);
+    EXPECT_EQ(size.height_, clear ? 0 : 10);
+    auto tree = MarkdownLayoutTreeBuilder::Build(
+        source, measurer.GetDocument()->GetStyle());
+    EXPECT_EQ(tree->GetRoot()->box_style_.max_width_, 100);
+    const auto& box = tree->Layout({300, 300, -1, context.get()});
+    EXPECT_EQ(box.border_rect_, RectF::MakeWH(size.width_, size.height_));
+    EXPECT_EQ(box.content_rect_, RectF(clear ? 0 : 2, clear ? 0 : 3, 0, 0));
+  }
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing

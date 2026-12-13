@@ -138,6 +138,7 @@ LayoutPlaceholder* MarkdownLayoutTreeBuilder::AppendPlaceholder(
 
 void MarkdownLayoutTreeBuilder::BuildBlocks(MarkdownDomNode* root) {
   auto* source = tree_.GetRoot();
+  SetBox(source, style_.root_.block_);
   source->SetSourceRange(root->GetSourceRange());
   std::vector<BlockFrame> stack{{root, source, &style_.normal_text_.base_}};
   while (!stack.empty()) {

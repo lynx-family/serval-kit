@@ -8,6 +8,7 @@
 #include <iterator>
 #include <system_error>
 #include <utility>
+#include "markdown/style/markdown_style_reader.h"
 #include "markdown/utils/markdown_string_utils.h"
 #include "markdown/view/markdown_view.h"
 
@@ -209,7 +210,13 @@ void MarkdownCaseBuilder::DecodeAttributes(Value* attributes) {
   }
   if (const auto iter = map.find("style");
       iter != map.end() && iter->second->GetType() == ValueType::kMap) {
-    MergeMap(attributes_.style->AsMap(), iter->second->AsMap());
+    auto& style = attributes_.style->AsMap();
+    MergeMap(style, iter->second->AsMap());
+    // ApplyAttributes resets padding on reused demo views for every case.
+    if (style.count("root")) {
+      attributes_.paddings =
+          MarkdownStyleReader::ReadStyle(style, nullptr).root_.GetPaddings();
+    }
   }
   if (const auto iter = map.find("text-mark-attachments"); iter != map.end()) {
     attributes_.attachments = CloneValue(iter->second.get());

@@ -94,6 +94,8 @@ class MarkdownStyleReaderImpl {
         return "italic";
       case MarkdownStyleTag::kTaskListMarker:
         return "taskListMarker";
+      case MarkdownStyleTag::kRoot:
+        return "root";
     }
     return "";
   }
@@ -1440,6 +1442,11 @@ class MarkdownStyleReaderImpl {
       ReadColorValue(props, ToString(MarkdownStyleOp::kColor), &marker.color_);
       ReadColorValue(props, ToString(MarkdownStyleOp::kCheckColor),
                      &marker.check_color_);
+    }
+    value = map.find(ToString(MarkdownStyleTag::kRoot));
+    MarkdownStyleInitializer::InitialRootStyle(style);
+    if (value != map.end() && value->second->GetType() == ValueType::kMap) {
+      ReadMarkdownBlockStylePart(value->second->AsMap(), &style->root_.block_);
     }
   }
   // AUTO GEN END

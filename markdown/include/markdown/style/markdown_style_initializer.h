@@ -46,6 +46,10 @@ class MarkdownStyleInitializer {
     InitialTaskListMarkerStyle(style);
     InitialOrderedListNumberStyle(style);
     InitialImageCaptionStyle(style);
+    InitialRootStyle(style);
+  }
+  static void InitialRootStyle(MarkdownStyle* style) {
+    ResetBlockStyle(&style->root_.block_);
   }
   static void InitialNormalTextStyle(MarkdownStyle* style) {
     InitialNormalText(&style->normal_text_);

@@ -24,12 +24,17 @@ std::pair<float, float> MarkdownLayout::Layout(float width, float height,
                                                int text_max_lines) {
   if (document_ == nullptr)
     return {0, 0};
-  current_layout_bottom_ = paddings_.bottom_;
-  max_width_ = width;
-  max_height_ = height - paddings_.top_ - paddings_.bottom_;
+  const auto padding = document_->GetStyle().root_.GetPaddings();
+  content_bounds_ =
+      RectF::MakeLTRB(padding.left_, padding.top_, width - padding.right_,
+                      height - padding.bottom_);
+  current_layout_bottom_ = content_bounds_.GetTop();
+  current_margin_bottom_ = 0;
   page_ = std::make_shared<MarkdownPage>();
   page_->max_width_ = width;
   page_->max_height_ = height;
+  page_->layout_width_ = padding.left_;
+  page_->layout_height_ = padding.top_;
   for (auto& para : document_->para_vec_) {
     if (page_->FullFilled() ||
         (text_max_lines > 0 && text_max_lines <= page_->GetLineCount())) {
@@ -39,7 +44,9 @@ std::pair<float, float> MarkdownLayout::Layout(float width, float height,
            text_max_lines > 0 ? (text_max_lines - page_->GetLineCount()) : -1,
            &para == &(document_->para_vec_.back()));
   }
-  page_->layout_height_ += paddings_.bottom_;
+  page_->layout_width_ += padding.right_;
+  page_->layout_height_ =
+      std::min(height, page_->layout_height_ + padding.bottom_);
   if (page_->FullFilled() && document_->event_ != nullptr &&
       !page_->regions_.empty()) {
     document_->event_->OnTextOverflow(
@@ -83,9 +90,10 @@ std::pair<float, float> MarkdownLayout::Layout(float width, float height,
     } else {
       bottom = end_para->border_->rect_.GetBottom();
     }
-    auto border_left = document_->style_.quote_.block_.margin_left_ +
+    auto border_left = content_bounds_.GetLeft() +
+                       document_->style_.quote_.block_.margin_left_ +
                        document_->style_.quote_.border_.border_width_ / 2;
-    auto border_right = max_width_ -
+    auto border_right = content_bounds_.GetRight() -
                         document_->style_.quote_.block_.margin_right_ -
                         document_->style_.quote_.border_.border_width_ / 2;
     auto border = std::make_unique<MarkdownQuoteBorder>();
@@ -110,19 +118,16 @@ void MarkdownLayout::Layout(
   if (paragraph.GetBorderStyle().border_type_ == MarkdownBorderType::kNone) {
     border = MarkdownBorder::kNone;
   }
-  float region_left = paddings_.left_ + paragraph.GetBlockStyle().margin_left_ +
-                      paragraph.GetBlockStyle().padding_left_;
-  float region_width = max_width_ - paragraph.GetBlockStyle().margin_left_ -
-                       paragraph.GetBlockStyle().margin_right_ -
-                       paragraph.GetBlockStyle().padding_left_ -
-                       paragraph.GetBlockStyle().padding_right_ -
-                       paddings_.left_ - paddings_.right_;
-  float region_top =
-      current_layout_bottom_ +
-      std::max(current_margin_bottom_, paragraph.GetBlockStyle().margin_top_) +
-      paragraph.GetBlockStyle().padding_top_;
+  const auto& block = paragraph.GetBlockStyle();
+  const float view_left = content_bounds_.GetLeft() + block.margin_left_;
+  const float view_right = content_bounds_.GetRight() - block.margin_right_;
+  float region_left = view_left + block.padding_left_;
+  float region_width = view_right - region_left - block.padding_right_;
+  float region_top = current_layout_bottom_ +
+                     std::max(current_margin_bottom_, block.margin_top_) +
+                     block.padding_top_;
   float region_max_height =
-      max_height_ - region_top - paragraph.GetBlockStyle().padding_bottom_;
+      content_bounds_.GetBottom() - region_top - block.padding_bottom_;
   float border_width = paragraph.GetBorderStyle().border_width_;
   float border_right_width = 0, border_bottom_width = 0, border_top_width = 0;
   if (border == MarkdownBorder::kLeft) {
@@ -141,8 +146,8 @@ void MarkdownLayout::Layout(
     region_max_height -= border_width;
     border_top_width = border_width;
   }
-  if (paragraph.GetBlockStyle().max_width_ > 0) {
-    region_width = std::min(region_width, paragraph.GetBlockStyle().max_width_);
+  if (block.max_width_ > 0) {
+    region_width = std::min(region_width, block.max_width_);
   }
   auto page_region =
       LayoutElement(paragraph, max_lines, region_width, region_max_height,
@@ -153,39 +158,34 @@ void MarkdownLayout::Layout(
       if (region->element_->GetTextOverflow() ==
           MarkdownTextOverflow::kEllipsis) {
         ForceAppendEllipsis(region.get());
+        const auto& last_block = region->element_->GetBlockStyle();
+        const float right =
+            region->border_ == nullptr
+                ? region->rect_.GetRight() + last_block.padding_right_
+                : region->border_->rect_.GetRight();
         page_->layout_width_ = std::min(
-            max_width_, std::max(page_->layout_width_,
-                                 (region->border_ == nullptr
-                                      ? region->rect_.GetRight()
-                                      : region->border_->rect_.GetRight()) +
-                                     paragraph.GetBlockStyle().margin_right_));
+            content_bounds_.GetRight(),
+            std::max(page_->layout_width_, right + last_block.margin_right_));
       }
     }
   } else {
-    auto region_right = page_region->rect_.GetRight();
+    auto region_right = page_region->rect_.GetRight() + block.padding_right_;
     auto region_bottom = page_region->rect_.GetBottom();
 
-    float view_left = paragraph.GetBlockStyle().margin_left_;
-    float view_right = max_width_ - paragraph.GetBlockStyle().margin_right_;
     float view_top = current_layout_bottom_;
 
     if (border != MarkdownBorder::kNone) {
-      float border_left = paragraph.GetBlockStyle().margin_left_;
       float border_right = view_right;
       if (paragraph_ptr->ScrollX()) {
-        float content_right = region_right +
-                              paragraph.GetBlockStyle().padding_right_ +
-                              border_right_width;
+        float content_right = region_right + border_right_width;
         border_right = std::max(content_right, view_right);
       }
-      float border_top = region_top - paragraph.GetBlockStyle().padding_top_ -
-                         border_top_width;
-      float border_bottom = region_bottom +
-                            paragraph.GetBlockStyle().padding_bottom_ +
-                            border_bottom_width;
+      float border_top = region_top - block.padding_top_ - border_top_width;
+      float border_bottom =
+          region_bottom + block.padding_bottom_ + border_bottom_width;
       page_region->border_ = std::make_unique<MarkdownPageRegionBorder>();
       page_region->border_->rect_ =
-          RectF::MakeLTRB(border_left, border_top, border_right, border_bottom);
+          RectF::MakeLTRB(view_left, border_top, border_right, border_bottom);
       page_region->border_->border_style_ = paragraph.GetBorderStyle();
       page_region->border_->border_ = border;
       region_right = border_right;
@@ -194,24 +194,21 @@ void MarkdownLayout::Layout(
     current_layout_bottom_ = region_bottom;
     if (!page_->full_filled_ ||
         paragraph.GetTextOverflow() != MarkdownTextOverflow::kClip) {
-      current_layout_bottom_ +=
-          paragraph.GetBlockStyle().padding_bottom_ + border_bottom_width;
+      current_layout_bottom_ += block.padding_bottom_ + border_bottom_width;
     }
-    current_margin_bottom_ = paragraph.GetBlockStyle().margin_bottom_;
-    page_->layout_height_ = std::min(
-        max_height_, std::max(page_->layout_height_, current_layout_bottom_));
+    current_margin_bottom_ = block.margin_bottom_;
+    page_->layout_height_ =
+        std::max(page_->layout_height_, current_layout_bottom_);
     if (paragraph_ptr->ScrollX() && region_right > view_right) {
       page_region->scroll_x_ = true;
       page_region->scroll_x_offset_ = 0;
       page_region->scroll_x_view_rect_ = RectF::MakeLTRB(
           view_left, view_top, view_right, current_layout_bottom_);
-      page_->layout_width_ = max_width_;
+      page_->layout_width_ = content_bounds_.GetRight();
     } else {
       page_->layout_width_ = std::min(
-          max_width_,
-          std::max(page_->layout_width_,
-                   region_right + paragraph.GetBlockStyle().margin_right_) +
-              paddings_.right_);
+          content_bounds_.GetRight(),
+          std::max(page_->layout_width_, region_right + block.margin_right_));
     }
     current_layout_bottom_ += paragraph.GetSpaceAfter();
     page_region->element_ = paragraph_ptr;
@@ -561,10 +558,6 @@ void MarkdownLayout::ForceAppendEllipsis(MarkdownPageRegion* region) {
       }
     }
   }
-}
-
-void MarkdownLayout::SetPaddings(Paddings paddings) {
-  paddings_ = paddings;
 }
 
 }  // namespace serval::markdown
