@@ -17,6 +17,7 @@
 #include "markdown/layout/markdown_layout.h"
 #include "markdown/parser/embed/markdown_inline_node.h"
 #include "markdown/parser/embed/markdown_inline_parser.h"
+#include "markdown/parser/embed/markdown_parser_utils.h"
 #include "markdown/parser/markdown_resource_loader.h"
 #include "markdown/style/markdown_gradient.h"
 #include "markdown/style/markdown_style.h"
@@ -70,11 +71,13 @@ void MarkdownParserEmbed::Parse(const char* src, int size,
   doc->cb.list_check = &MarkdownParserEmbed::OnListCheck;
   doc->cb.list_index = &MarkdownParserEmbed::OnListIndex;
   doc->cb.list_extra_level = &MarkdownParserEmbed::OnListExtraLevel;
+  doc->cb.list_tight = [](bool, void*) {
+  };
   discount::mkd_initialize();
   context_.char_offset_ = 0;
   context_.markdown_source_ = std::string_view(src, size);
   context_.byte_index_to_char_index_ =
-      CalculateByteIndexToCharIndexMap(context_.markdown_source_);
+      embed::CalculateByteIndexToCharIndexMap(context_.markdown_source_);
   context_.markdown_start_ = markdown_start;
   context_.markdown_end_ = markdown_end;
   context_.indent_ = 0;
@@ -567,20 +570,11 @@ MarkdownParserEmbed::GetTextLineByteRangeByMarkdownRange(uint32_t line_offset,
           std::min(line_end, context_.markdown_end_) - line_start};
 }
 
-void MarkdownParserEmbed::OnParagraphText(discount::Line* text_line) {
-  if (text_line == nullptr) {
-    return;
-  }
-  auto* first_line = text_line;
-  auto* last_line = text_line;
-  while (last_line->next != nullptr)
-    last_line = last_line->next;
-  context_.processed_markdown_length_ =
-      static_cast<uint32_t>(last_line->markdown_offset + last_line->text.size);
-  context_.markdown_source_range_ =
-      Range{.start_ = first_line->markdown_offset,
-            .end_ = last_line->markdown_offset + last_line->text.size};
-  discount::Line* text_end = nullptr;
+void MarkdownParserEmbed::OnParagraphText(const discount::Line* text_line,
+                                          int end_offset) {
+  context_.processed_markdown_length_ = static_cast<uint32_t>(end_offset);
+  context_.markdown_source_range_ = {text_line->markdown_offset, end_offset};
+  const discount::Line* text_end = nullptr;
   if (context_.para_stack_.back() == discount::CODE) {
     if (strncmp(text_line->text.text + text_line->dle, "```", 3) == 0) {
       auto end = text_line;
@@ -614,7 +608,7 @@ void MarkdownParserEmbed::OnParagraphText(discount::Line* text_line) {
         text_line = text_line->next;
         continue;
       }
-      char* content = text_line->text.text + line_start;
+      const char* content = text_line->text.text + line_start;
       int len = line_end - line_start;
       int32_t char_start =
           context_.GetParagraph()->GetCharCount() + context_.char_offset_;
@@ -691,7 +685,7 @@ void MarkdownParserEmbed::OnParagraphText(discount::Line* text_line) {
         text_line = text_line->next;
         continue;
       }
-      content += TrimTrailingSpace(
+      content += embed::TrimTrailingSpace(
           std::string_view(text_line->text.text, text_line->text.size));
       int32_t text_line_end_offset =
           text_line->markdown_offset + text_line->text.size;
@@ -865,11 +859,11 @@ float MarkdownParserEmbed::AppendOrderedListNumber() {
          style_.ordered_list_number_.block_.margin_right_;
 }
 
-void MarkdownParserEmbed::HandleTableLines(discount::Line* text_line) {
+void MarkdownParserEmbed::HandleTableLines(const discount::Line* text_line) {
   auto* table = static_cast<MarkdownTableElement*>(context_.GetCurrentElement())
                     ->GetTable();
   int line_count = 0;
-  for (discount::Line* tmp = text_line; tmp != nullptr; tmp = tmp->next) {
+  for (const auto* tmp = text_line; tmp != nullptr; tmp = tmp->next) {
     line_count++;
   }
   // remove align line
@@ -886,27 +880,25 @@ void MarkdownParserEmbed::HandleTableLines(discount::Line* text_line) {
   // header
   auto* header_line = text_line;
   auto header_string =
-      TrimSpace({text_line->text.text, (size_t)(text_line->text.size)});
-  auto split = Split(header_string, '|');
+      Trim({text_line->text.text, (size_t)(text_line->text.size)});
+  auto split = embed::SplitTableRow(header_string);
   int col_count = static_cast<int>(split.size());
   if (line_count > 0 && !split.empty()) {
     table->Resize(line_count, col_count);
   }
   text_line = text_line->next;
   // align
-  auto align =
-      HandleTableAlign({text_line->text.text, (size_t)(text_line->text.size)});
-  if (align.size() < split.size()) {
-    align.resize(split.size(), tttext::ParagraphHorizontalAlignment::kLeft);
-  }
+  auto align = embed::ParseTableAlignments(
+      {text_line->text.text, static_cast<size_t>(text_line->text.size)});
+  align.resize(split.size(), MarkdownTextAlign::kLeft);
   text_line = text_line->next;
   // content
   uint32_t char_offset = 0;
   for (int col = 0; col < col_count; col++) {
-    auto str = TrimSpace(split[col]);
+    auto str = split[col];
     MarkdownTableCell cell{
         .element_ = nullptr,
-        .alignment_ = align[col],
+        .alignment_ = ConvertTextAlign(align[col]),
         .vertical_alignment_ = style_.table_header_.align_.vertical_align_,
         .char_start_ = char_offset,
         .char_count_ = 0,
@@ -919,7 +911,7 @@ void MarkdownParserEmbed::HandleTableLines(discount::Line* text_line) {
       header_base.background_color_ = 0;
       SetTTStyleByMarkdownBaseStyle(header_base, &header_style);
       para->SetParagraphStyle(&header_paragraph_style);
-      para->GetParagraphStyle().SetHorizontalAlign(align[col]);
+      para->GetParagraphStyle().SetHorizontalAlign(cell.alignment_);
       ParseInlineSyntax(
           std::string(str), para, header_style, nullptr,
           char_offset + context_.char_offset_,
@@ -936,15 +928,15 @@ void MarkdownParserEmbed::HandleTableLines(discount::Line* text_line) {
   int row_index = 1;
   while (text_line != nullptr) {
     auto line_string =
-        TrimSpace({text_line->text.text, (size_t)(text_line->text.size)});
-    split = Split(line_string, '|');
+        Trim({text_line->text.text, (size_t)(text_line->text.size)});
+    split = embed::SplitTableRow(line_string);
     for (int col = 0; col < col_count; col++) {
       if (col >= static_cast<int>(split.size()))
         continue;
-      auto str = TrimSpace(split[col]);
+      auto str = split[col];
       MarkdownTableCell cell{
           .element_ = nullptr,
-          .alignment_ = align[col],
+          .alignment_ = ConvertTextAlign(align[col]),
           .vertical_alignment_ = style_.table_cell_.align_.vertical_align_,
           .char_start_ = char_offset,
           .char_count_ = 0,
@@ -953,7 +945,7 @@ void MarkdownParserEmbed::HandleTableLines(discount::Line* text_line) {
         context_.PushParagraph(context_.char_offset_ + char_offset);
         auto* para = context_.GetParagraph();
         para->SetParagraphStyle(&paragraph_style);
-        para->GetParagraphStyle().SetHorizontalAlign(align[col]);
+        para->GetParagraphStyle().SetHorizontalAlign(cell.alignment_);
         ParseInlineSyntax(
             std::string(str), para, run_style, nullptr,
             char_offset + context_.char_offset_,
@@ -1011,76 +1003,6 @@ const MarkdownBlockStylePart& MarkdownParserEmbed::GetHNBlockStyle(
     default:
       return style.normal_text_.block_;
   }
-}
-
-std::vector<std::string_view> MarkdownParserEmbed::Split(
-    const std::string_view& content, char split) {
-  if (content.empty()) {
-    return {};
-  }
-  size_t start = content[0] == split ? 1 : 0;
-  std::vector<std::string_view> strs;
-  for (size_t end = start; end < content.size(); end++) {
-    if (content[end] == '\\') {
-      end++;
-    } else if (content[end] == split) {
-      strs.emplace_back(content.substr(start, end - start));
-      start = end + 1;
-    }
-  }
-  if (start < content.size()) {
-    strs.emplace_back(content.substr(start, content.size() - start));
-  }
-  return strs;
-}
-
-std::string_view MarkdownParserEmbed::TrimSpace(std::string_view origin) {
-  return TrimLeadingSpace(TrimTrailingSpace(origin));
-}
-
-std::string_view MarkdownParserEmbed::TrimLeadingSpace(
-    std::string_view origin) {
-  size_t start = 0;
-  for (; start < origin.size(); start++) {
-    if (origin[start] != ' ' && origin[start] != '\t') {
-      break;
-    }
-  }
-  return origin.substr(start, origin.length() - start);
-}
-
-std::string_view MarkdownParserEmbed::TrimTrailingSpace(
-    std::string_view origin) {
-  int end = static_cast<int>(origin.size()) - 1;
-  for (; end >= 0; end--) {
-    if (origin[end] != ' ' && origin[end] != '\t') {
-      break;
-    }
-  }
-  return origin.substr(0, end + 1);
-}
-
-std::vector<tttext::ParagraphHorizontalAlignment>
-MarkdownParserEmbed::HandleTableAlign(const std::string_view& content) {
-  auto split = Split(content, '|');
-  std::vector<tttext::ParagraphHorizontalAlignment> aligns(split.size());
-  for (size_t i = 0; i < split.size(); i++) {
-    auto str = TrimSpace(split[i]);
-    if (str.size() < 2) {
-      aligns[i] = tttext::ParagraphHorizontalAlignment::kLeft;
-    } else {
-      bool align_left = str.front() == ':';
-      bool align_right = str.back() == ':';
-      if (align_left && align_right) {
-        aligns[i] = tttext::ParagraphHorizontalAlignment::kCenter;
-      } else if (align_right) {
-        aligns[i] = tttext::ParagraphHorizontalAlignment::kRight;
-      } else {
-        aligns[i] = tttext::ParagraphHorizontalAlignment::kLeft;
-      }
-    }
-  }
-  return aligns;
 }
 
 void MarkdownParserEmbed::OnListCheck(int checked) {
@@ -1596,20 +1518,6 @@ int32_t MarkdownParserEmbed::MarkdownSourceByteIndexToCharIndex(
   return map[byte_index];
 }
 
-std::vector<int32_t> MarkdownParserEmbed::CalculateByteIndexToCharIndexMap(
-    const std::string_view string) {
-  int32_t char_index = 0;
-  std::vector<int32_t> result;
-  result.reserve(string.size() + 1);
-  for (const auto c : string) {
-    result.emplace_back(char_index);
-    if (IsUtf8StartByte(c)) {
-      char_index++;
-    }
-  }
-  result.emplace_back(char_index);
-  return result;
-}
 std::vector<std::string_view> SplitLines(std::string_view content) {
   std::vector<std::string_view> result;
   size_t last_index = 0;

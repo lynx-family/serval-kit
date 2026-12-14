@@ -167,13 +167,18 @@ typedef struct block {
 
 using Qblock = String<block>;
 
-typedef void (*OnParagraphStart)(int type, void* ud);
-typedef void (*OnParagraphText)(Line* line, void* ud);
+// The first line still includes the block marker and any leading indentation.
+typedef void (*OnParagraphStart)(int type, const Line* first, void* ud);
+// Discount owns the lines and frees them when the callback returns.
+// end_offset is the exclusive source byte offset of the last line's text.
+typedef void (*OnParagraphText)(const Line* first, int end_offset, void* ud);
 typedef void (*OnHeaderNumber)(int hn, void* ud);
 typedef void (*OnParagraphAlign)(int align_type, void* ud);
 typedef void (*OnListCheck)(int checked, void* ud);
 typedef void (*OnListIndex)(int index, void* ud);
 typedef void (*OnListExtraLevel)(int level, void* ud);
+// Called after the last item closes, while the list is still open.
+typedef void (*OnListTight)(bool tight, void* ud);
 typedef void (*OnParagraphEnd)(void* ud);
 typedef struct callback_data {
 
@@ -186,6 +191,7 @@ typedef struct callback_data {
   OnListCheck list_check;
   OnListIndex list_index;
   OnListExtraLevel list_extra_level;
+  OnListTight list_tight;
 } Callback_data;
 
 struct escaped {

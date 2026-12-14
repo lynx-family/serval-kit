@@ -38,9 +38,11 @@ void ___mkd_freeLine(Line* ptr) {
 /* free a list of lines
  */
 void ___mkd_freeLines(Line* p) {
-  if (p->next)
-    ___mkd_freeLines(p->next);
-  ___mkd_freeLine(p);
+  while (p) {
+    Line* next = p->next;
+    ___mkd_freeLine(p);
+    p = next;
+  }
 }
 
 /* bye bye footnote.

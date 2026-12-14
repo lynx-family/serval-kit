@@ -110,11 +110,13 @@ class MarkdownParserEmbed {
   L_EXPORT void ParsePlainText(const char* src, int size);
 
  private:
-  static void OnParagraphStart(int type, void* ud) {
+  static void OnParagraphStart(int type, const discount::Line*, void* ud) {
     reinterpret_cast<MarkdownParserEmbed*>(ud)->OnParagraphStart(type);
   }
-  static void OnParagraphText(discount::Line* line, void* ud) {
-    reinterpret_cast<MarkdownParserEmbed*>(ud)->OnParagraphText(line);
+  static void OnParagraphText(const discount::Line* line, int end_offset,
+                              void* ud) {
+    reinterpret_cast<MarkdownParserEmbed*>(ud)->OnParagraphText(line,
+                                                                end_offset);
   }
   static void OnHeaderNumber(int hn, void* ud) {
     reinterpret_cast<MarkdownParserEmbed*>(ud)->OnHeaderNumber(hn);
@@ -137,14 +139,14 @@ class MarkdownParserEmbed {
 
  private:
   void OnParagraphStart(int type);
-  void OnParagraphText(discount::Line* line);
+  void OnParagraphText(const discount::Line* line, int end_offset);
   void OnHeaderNumber(int hn);
   void OnParagraphAlign(int align_type);
   void OnListCheck(int checked);
   void OnListIndex(int index);
   void OnListExtraLevel(int level);
   void OnParagraphEnd();
-  void HandleTableLines(discount::Line* line);
+  void HandleTableLines(const discount::Line* line);
   void ParseInlineSyntax(std::string_view content, tttext::Paragraph* para,
                          const tttext::Style& base_style,
                          bool* have_normal_text, uint32_t char_offset,
@@ -205,13 +207,6 @@ class MarkdownParserEmbed {
       const MarkdownBackgroundStylePart* background, float root_font_size,
       MarkdownResourceLoader* loader, MarkdownContext* context);
 
-  std::vector<std::string_view> Split(const std::string_view& content,
-                                      char split);
-  std::string_view TrimSpace(std::string_view origin);
-  std::string_view TrimLeadingSpace(std::string_view origin);
-  std::string_view TrimTrailingSpace(std::string_view origin);
-  std::vector<tttext::ParagraphHorizontalAlignment> HandleTableAlign(
-      const std::string_view& content);
   void SetParagraphStyle(const MarkdownBaseStylePart& base_style_part,
                          tttext::ParagraphStyle* paragraph_style,
                          MarkdownElement* element);
@@ -263,8 +258,6 @@ class MarkdownParserEmbed {
   void AddMarkdownIndexToCharIndexMap(uint32_t char_offset, uint32_t char_start,
                                       uint32_t char_end, int32_t markdown_start,
                                       int32_t markdown_end);
-  static std::vector<int32_t> CalculateByteIndexToCharIndexMap(
-      std::string_view string);
 
   MarkdownParseContext context_{};
   MarkdownStyle style_{};

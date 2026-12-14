@@ -28,8 +28,8 @@ namespace serval::markdown::discount {
 int line_whitespace_indent(Line* t);
 typedef int (*stfu)(const void*, const void*);
 
-// static Paragraph *Pp(ParagraphRoot *, Line *, int);
-static void compile(Line*, int, MMIOT*);
+// Returns whether blank lines separate direct blocks at this level.
+static bool compile(Line*, MMIOT*);
 
 static int need_to_initrng = 1;
 
@@ -406,6 +406,7 @@ static Line* headerblock(Line* p, int htyp, MMIOT* f) {
        */
       hnumber = (p->next->text.text[0] == '=') ? 1 : 2;
       f->cb->header_number(hnumber, f->cb->ud);
+      f->cb->paragraph_start(HDR, p, f->cb->ud);
       ret = p->next->next;
       ___mkd_freeLine(p->next);
       p->next = 0;
@@ -415,15 +416,14 @@ static Line* headerblock(Line* p, int htyp, MMIOT* f) {
       /* p->text is ###header###, so we need to trim off
        * the leading and trailing `#`'s
        */
-      Clip(p->text, 0, p->dle);
-      p->markdown_offset += p->dle;
-      for (i = 0; (p->text.text[i] == p->text.text[0]) &&
-                  (i < p->text.size - 1) && (i < 6);
+      for (i = p->dle;
+           i < p->text.size - 1 && i - p->dle < 6 && p->text.text[i] == '#';
            i++)
         ;
 
-      hnumber = i;
+      hnumber = i - p->dle;
       f->cb->header_number(hnumber, f->cb->ud);
+      f->cb->paragraph_start(HDR, p, f->cb->ud);
 
       while ((i < p->text.size) && isspace(p->text.text[i]))
         ++i;
@@ -446,8 +446,7 @@ static Line* headerblock(Line* p, int htyp, MMIOT* f) {
 }
 
 static Line* fencecodeblock(Line* t, Line* end, int indent) {
-  Line* r = skipempty(end->next);
-  ___mkd_freeLineRange(end, r);
+  Line* r = end->next;
   end->next = 0;
   while (t != NULL) {
     if (t->dle > indent) {
@@ -514,13 +513,10 @@ static Line* quoteblock(Line* t, mkd_flag_t* flags) {
       checkline(t, flags);
     }
 
-    q = skipempty(t->next);
-
-    if ((q == 0) || (q != t->next) ||
-        islist(q, &tmp1, flags, &tmp1, &tmp1, &tmp1)) {
-      ___mkd_freeLineRange(t, q);
-      t = q;
-      break;
+    q = t->next;
+    if (blankline(q) || islist(q, &tmp1, flags, &tmp1, &tmp1, &tmp1)) {
+      t->next = 0;
+      return q;
     }
   }
 
@@ -596,31 +592,36 @@ static Line* enumerated_block(Line* top, int clip, MMIOT* f, int list_class,
                               int ol_index, int current_extra_level) {
   Line* p;
   Line *q = top, *text;
-  int para = 0, z, extra_list_level;
+  int z, extra_list_level;
+  bool tight = true;
 
   while ((text = q)) {
-    f->cb->paragraph_start(LISTITEM, f->cb->ud);
+    f->cb->paragraph_start(LISTITEM, text, f->cb->ud);
     p = text;
     text = listitem(p, clip, &(f->flags), 0, f);
 
-    compile(p, 0, f);
+    const bool item_has_separated_blocks = compile(p, f);
+    if (item_has_separated_blocks) {
+      tight = false;
+    }
+    f->cb->paragraph_end(f->cb->ud);
 
     if ((q = skipempty(text)) == 0 ||
         islist(q, &clip, &(f->flags), &z, &ol_index, &extra_list_level) !=
             list_class ||
         extra_list_level < current_extra_level) {
-      f->cb->paragraph_end(f->cb->ud);
       break;
     }
 
-    if ((para = (q != text))) {
+    if (q != text) {
+      tight = false;
       Line anchor;
 
       anchor.next = text;
       ___mkd_freeLineRange(&anchor, q);
     }
-    f->cb->paragraph_end(f->cb->ud);
   }
+  f->cb->list_tight(tight, f->cb->ud);
   return text;
 }
 
@@ -691,7 +692,7 @@ static Line* addfootnote(Line* p, MMIOT* f) {
 
     np = extrablock(p);
 
-    compile(p, 0, f);
+    compile(p, f);
 
     return np;
   }
@@ -758,8 +759,8 @@ static void uncache(Cache* cache, /*ParagraphRoot *d,*/ MMIOT* f) {
   if (cache->text) {
     cache->end->next = 0;
     //    p = Pp(d, 0, ParagraphType::SOURCE);
-    f->cb->paragraph_start(SOURCE, f->cb->ud);
-    /*p->down = */ compile(cache->text, 1, f);
+    f->cb->paragraph_start(SOURCE, cache->text, f->cb->ud);
+    compile(cache->text, f);
     f->cb->paragraph_end(f->cb->ud);
     cache->text = cache->end = 0;
   }
@@ -774,7 +775,6 @@ static void compile_document(Line* ptr, MMIOT* f) {
   //  ParagraphRoot d = {0, 0};
   Cache source = {0, 0};
   //  Paragraph *p = 0;
-  int eaten;
 
   while (ptr) {
     checkline(ptr, &(f->flags));
@@ -783,7 +783,8 @@ static void compile_document(Line* ptr, MMIOT* f) {
        * out of the input stream and file them away for
        * later processing
        */
-      ptr = consume(addfootnote(ptr, f), &eaten);
+      // Leave any following blank lines for the enclosing block or list.
+      ptr = addfootnote(ptr, f);
     } else {
       /* source; cache it up to wait for eof or the
        * next html/style block
@@ -876,16 +877,49 @@ static int endoftextblock(Line* t, mkd_flag_t* flags) {
           islist(t, &z, flags, &z, &z, &z) || isquote(t) || ishdr(t, &z));
 }
 
-static Line* textblock(Line* t, mkd_flag_t* flags) {
-  Line *o = t, *next;
-  for (; t; t = next) {
-    if (((next = t->next) == 0) || endoftextblock(next, flags)) {
-      centered(o, t);
-      t->next = 0;
-      return next;
-    }
+static void emit_text(Line* first, const Line* last, MMIOT* f) {
+  const int end_offset = last->markdown_offset + last->text.size;
+  f->cb->paragraph_text(first, end_offset, f->cb->ud);
+  ___mkd_freeLines(first);
+}
+
+static Line* textblock(Line* first, MMIOT* f) {
+  Line* last = first;
+  while (last->next && !endoftextblock(last->next, &f->flags)) {
+    last = last->next;
   }
-  return t;
+  centered(first, last);
+  Line* next = last->next;
+  last->next = nullptr;
+
+  // Split off each part before handing its lines to emit_text.
+  Line* before = nullptr;
+  for (Line* table = first; table; table = table->next) {
+    Line* end = nullptr;
+    if (!actually_a_table(f, table, &end)) {
+      before = table;
+      continue;
+    }
+    if (before) {
+      before->next = nullptr;
+      f->cb->paragraph_start(MARKUP, first, f->cb->ud);
+      emit_text(first, before, f);
+      f->cb->paragraph_end(f->cb->ud);
+    }
+    Line* after = end->next;
+    end->next = nullptr;
+    f->cb->paragraph_start(TABLE, table, f->cb->ud);
+    emit_text(table, end, f);
+    if (after) {
+      f->cb->paragraph_end(f->cb->ud);
+      f->cb->paragraph_start(MARKUP, after, f->cb->ud);
+      emit_text(after, last, f);
+    }
+    return next;
+  }
+  f->cb->paragraph_start(MARKUP, first, f->cb->ud);
+  emit_text(first, last, f);
+  return next;
 }
 
 /*
@@ -893,24 +927,24 @@ static Line* textblock(Line* t, mkd_flag_t* flags) {
  * blocks of lists, code, html, and text to
  * be marked up.
  */
-static void compile(Line* ptr, int toplevel, MMIOT* f) {
+static bool compile(Line* ptr, MMIOT* f) {
   Line* p = 0;
   Line* r;
-  int para = toplevel;
-  int blocks = 0;
+  int blanks;
+  bool separated = false;
   int hdr_type, list_type, list_class, indent, ol_index, extra_list_level,
       code_indent;
 
-  ptr = consume(ptr, &para);
+  ptr = consume(ptr, &blanks);
   while (ptr) {
     Line* end = NULL;
     if (isfencecode(ptr, &end, &code_indent)) {
-      f->cb->paragraph_start(CODE, f->cb->ud);
+      f->cb->paragraph_start(CODE, ptr, f->cb->ud);
       p = ptr;
       ptr = fencecodeblock(p, end, code_indent);
-      f->cb->paragraph_text(p, f->cb->ud);
+      emit_text(p, end, f);
     } else if (ishr(ptr, &(f->flags))) {
-      f->cb->paragraph_start(HR, f->cb->ud);
+      f->cb->paragraph_start(HR, ptr, f->cb->ud);
       p = 0;
       r = ptr;
       ptr = ptr->next;
@@ -923,62 +957,32 @@ static void compile(Line* ptr, int toplevel, MMIOT* f) {
           f->cb->list_index(ol_index, f->cb->ud);
         }
         f->cb->list_extra_level(extra_list_level, f->cb->ud);
-        f->cb->paragraph_start(list_type, f->cb->ud);
+        f->cb->paragraph_start(list_type, ptr, f->cb->ud);
         p = ptr;
         ptr = enumerated_block(p, indent, f, list_class, ol_index,
                                extra_list_level);
       }
     } else if (isquote(ptr)) {
-      f->cb->paragraph_start(QUOTE, f->cb->ud);
+      f->cb->paragraph_start(QUOTE, ptr, f->cb->ud);
       p = ptr;
       ptr = quoteblock(p, &(f->flags));
-      compile(p, 1, f);
+      compile(p, f);
       p = 0;
     } else if (ishdr(ptr, &hdr_type)) {
       p = ptr;
       ptr = headerblock(p, hdr_type, f);
-      f->cb->paragraph_start(HDR, f->cb->ud);
-      f->cb->paragraph_text(p, f->cb->ud);
+      emit_text(p, p, f);
     } else {
-      p = ptr;
-      ptr = textblock(p, &(f->flags));
-      Line* start = p;
-      Line* tmp = p;
-      Line* end = NULL;
-      while (p) {
-        if (actually_a_table(f, p, &end)) {
-          if (p != start) {
-            tmp->next = 0;
-            f->cb->paragraph_start(MARKUP, f->cb->ud);
-            f->cb->paragraph_text(start, f->cb->ud);
-            f->cb->paragraph_end(f->cb->ud);
-          }
-          Line* next = end->next;
-          end->next = NULL;
-          f->cb->paragraph_start(TABLE, f->cb->ud);
-          f->cb->paragraph_text(p, f->cb->ud);
-          if (next != NULL) {
-            f->cb->paragraph_end(f->cb->ud);
-            f->cb->paragraph_start(MARKUP, f->cb->ud);
-            f->cb->paragraph_text(next, f->cb->ud);
-          }
-          break;
-        } else {
-          tmp = p;
-          p = p->next;
-        }
-      }
-      if (!p) {
-        f->cb->paragraph_start(MARKUP, f->cb->ud);
-        f->cb->paragraph_text(start, f->cb->ud);
-      }
+      ptr = textblock(ptr, f);
     }
 
-    blocks++;
-    para = toplevel || (blocks > 1);
-    ptr = consume(ptr, &para);
+    ptr = consume(ptr, &blanks);
+    if (ptr && blanks > 0) {
+      separated = true;
+    }
     f->cb->paragraph_end(f->cb->ud);
   }
+  return separated;
 }
 
 /*

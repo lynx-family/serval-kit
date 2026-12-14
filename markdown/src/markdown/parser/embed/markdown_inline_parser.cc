@@ -849,6 +849,11 @@ class MarkdownInlineSyntaxParserImpl {
               // link: [...](...)
               auto text = MergeRawText(tokens_[j].content_, brackets);
               auto node = std::make_unique<MarkdownLinkNode>(text, url);
+              const auto title = Trim(extra);
+              if (title.size() >= 2 && title.front() == title.back() &&
+                  (title.front() == '"' || title.front() == '\'')) {
+                node->SetDescription(title.substr(1, title.size() - 2));
+              }
               ProcessDelimiters(tokens_, j + 1, i - 1, node.get());
               tokens_.resize(j);
               tokens_.emplace_back(Token{.type_ = TokenType::kNode,
