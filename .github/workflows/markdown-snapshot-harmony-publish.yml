@@ -1,0 +1,49 @@
+name: ServalMarkdown Snapshot Harmony publication
+'on':
+  push:
+    branches:
+    - codex/serval-markdown-0.4.3-harmony-publish
+permissions:
+  contents: read
+concurrency:
+  group: serval-markdown-0.4.3-harmony-publish
+  cancel-in-progress: false
+env:
+  SERVAL_VERSION: 0.4.3-SNAPSHOT
+  SERVAL_TAG: 0.4.3
+jobs:
+  publish-harmony:
+    name: Publish Harmony to OHPM
+    runs-on: lynx-custom-container
+    container:
+      image: ghcr.io/lynx-family/ubuntu24.04-harmony@sha256:bf493c3710de3c44bfa84caf402c0727b9310c42497f6e52580ad441ea640ef1
+      credentials:
+        username: lynx-family
+        password: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+    - name: Download and verify the GitHub prerelease HAR
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p out/snapshot
+        har="out/snapshot/serval_markdown-harmony-${SERVAL_VERSION}-ohpm.har"
+        curl --fail --location --retry 3 "https://github.com/${GITHUB_REPOSITORY}/releases/download/${SERVAL_TAG}/${har##*/}" --output "$har"
+        echo "89fd95fe556ee3a5f58c10824c4aec7feaab73ba3abce867294c541d0e788013  $har" | sha256sum --check
+        tar -xOf "$har" package/changelog.md | grep -Fx "## ${SERVAL_VERSION}"
+    - name: Publish verified HAR
+      shell: bash
+      env:
+        PUBLISH_KEY_PASSPHRASE: ${{ secrets.HARMONY_PUBLISH_KEY_PASSPHRASE }}
+        HARMONY_PUBLISH_KEY: ${{ secrets.HARMONY_PUBLISH_KEY }}
+        HARMONY_PUBLISH_ID: ${{ secrets.HARMONY_PUBLISH_ID }}
+      run: |
+        set -euo pipefail
+        export PATH="${COMMANDLINE_TOOL_BASE_DIR}/6.0.0.868/command-line-tools/bin:$PATH"
+        umask 077
+        key_path="$RUNNER_TEMP/serval-ohpm-publish-key"
+        trap 'rm -f "$key_path"' EXIT
+        printf '%s\n' "$HARMONY_PUBLISH_KEY" > "$key_path"
+        har="out/snapshot/serval_markdown-harmony-${SERVAL_VERSION}-ohpm.har"
+        tar -tf "$har" > /dev/null
+        ohpm config set use_stream_threshold_size 50
+        ohpm publish "$har" --publish_registry https://ohpm.openharmony.cn/ohpm   --publish_id "$HARMONY_PUBLISH_ID" --key_path "$key_path" --fetch_timeout 300000
