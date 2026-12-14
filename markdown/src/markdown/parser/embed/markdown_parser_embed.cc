@@ -405,7 +405,8 @@ void MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(
 
 void MarkdownParserEmbed::SetTextStyle(
     MarkdownResourceLoader* loader,
-    const MarkdownBaseStylePart& base_style_part, tttext::Style* style) {
+    const MarkdownBaseStylePart& base_style_part, tttext::Style* style,
+    bool include_background) {
   if (loader != nullptr &&
       (!base_style_part.font_.empty() ||
        (base_style_part.font_weight_ != MarkdownFontWeight::kNormal &&
@@ -424,8 +425,8 @@ void MarkdownParserEmbed::SetTextStyle(
   if (base_style_part.color_ != MarkdownStyleInitializer::COLOR_UNDEFINED) {
     style->SetForegroundColor(tttext::TTColor(base_style_part.color_));
   }
-  if (base_style_part.background_color_ !=
-      MarkdownStyleInitializer::COLOR_UNDEFINED) {
+  if (include_background && base_style_part.background_color_ !=
+                                MarkdownStyleInitializer::COLOR_UNDEFINED) {
     style->SetBackgroundColor(
         tttext::TTColor(base_style_part.background_color_));
   }

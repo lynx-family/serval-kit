@@ -27,7 +27,11 @@ LayoutEdges BlockMargins(const MarkdownBlockStylePart& block) {
           block.margin_left_};
 }
 
-void SetBox(LayoutBlock* target, const MarkdownBlockStylePart& block) {
+void SetBox(LayoutBlock* target, const MarkdownBlockStylePart& block,
+            uint32_t background = MarkdownStyleInitializer::COLOR_UNDEFINED) {
+  if (background != MarkdownStyleInitializer::COLOR_UNDEFINED) {
+    target->background_color_ = background;
+  }
   auto& box = target->box_style_;
   box.margin_ = BlockMargins(block);
   box.padding_ = {block.padding_top_, block.padding_right_,
@@ -40,10 +44,7 @@ void SetParagraphBox(LayoutParagraph& paragraph,
                      const MarkdownBaseStylePart& base,
                      const MarkdownBlockStylePart& block,
                      const MarkdownBorderStylePart& border) {
-  SetBox(&paragraph, block);
-  if (base.background_color_ != MarkdownStyleInitializer::COLOR_UNDEFINED) {
-    paragraph.background_color_ = base.background_color_;
-  }
+  SetBox(&paragraph, block, base.background_color_);
   auto& box = paragraph.box_style_;
   if (border.border_type_ == MarkdownBorderType::kSolid) {
     const auto width = border.border_width_;
@@ -280,10 +281,9 @@ void MarkdownLayoutTreeBuilder::BuildBlocks(MarkdownDomNode* root) {
 
 LayoutQuote* MarkdownLayoutTreeBuilder::AppendQuote(LayoutBlock* parent) {
   auto* quote = tree_.AppendChild<LayoutQuote>(parent);
-  SetBox(quote, style_.quote_.block_);
+  SetBox(quote, style_.quote_.block_, style_.quote_.base_.background_color_);
   quote->indent_ = style_.quote_.indent_.indent_;
   quote->line_style_ = style_.quote_border_line_;
-  quote->background_color_ = style_.quote_.base_.background_color_;
   return quote;
 }
 
@@ -293,8 +293,11 @@ void MarkdownLayoutTreeBuilder::EnterList(BlockFrame& frame,
   auto* block = tree_.AppendChild<LayoutBlock>(
       frame.parent, ordered ? MarkdownSyntaxType::kOrderedList
                             : MarkdownSyntaxType::kUnorderedList);
+  const auto& base =
+      ordered ? style_.ordered_list_.base_ : style_.unordered_list_.base_;
   SetBox(block,
-         ordered ? style_.ordered_list_.block_ : style_.unordered_list_.block_);
+         ordered ? style_.ordered_list_.block_ : style_.unordered_list_.block_,
+         base.background_color_);
   // The parent item already reserves its marker column.
   const float indent = ordered ? style_.ordered_list_.indent_.indent_
                                : style_.unordered_list_.indent_.indent_;
@@ -306,8 +309,7 @@ void MarkdownLayoutTreeBuilder::EnterList(BlockFrame& frame,
   frame.list = &list;
   frame.list_level += 1 + list.GetExtraLevel();
   if (frame.base != &style_.quote_.base_) {
-    frame.base =
-        ordered ? &style_.ordered_list_.base_ : &style_.unordered_list_.base_;
+    frame.base = &base;
   }
 }
 
@@ -357,22 +359,30 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
   auto* paragraph = tree_.AppendChild<LayoutParagraph>(
       parent, is_code ? MarkdownSyntaxType::kCodeBlock
                       : MarkdownSyntaxType::kParagraph);
-  const auto* base = &inherited;
+  const auto* run_base = &inherited;
   if (is_code) {
     const auto& code = style_.code_block_;
-    base = &code.base_;
+    run_base = &code.base_;
     SetParagraphBox(*paragraph, code.base_, code.block_, code.border_);
     paragraph->scroll_x_ = code.scroll_.scroll_x_;
   } else if (node.GetType() == Type::kHeader) {
     const auto level = static_cast<const MarkdownDomHeader&>(node).GetHN();
-    base = &MarkdownParserEmbed::GetHNStyle(style_, level);
-    SetBox(paragraph, MarkdownParserEmbed::GetHNBlockStyle(style_, level));
-  } else if (parent == tree_.GetRoot()) {
-    SetBox(paragraph, style_.normal_text_.block_);
+    run_base = &MarkdownParserEmbed::GetHNStyle(style_, level);
+    SetBox(paragraph, MarkdownParserEmbed::GetHNBlockStyle(style_, level),
+           run_base->background_color_);
+  } else if (&inherited == &style_.normal_text_.base_) {
+    SetBox(paragraph,
+           parent == tree_.GetRoot() ? style_.normal_text_.block_
+                                     : MarkdownBlockStylePart{},
+           inherited.background_color_);
   }
   paragraph->SetSourceRange(node.GetSourceRange());
-  ApplyParagraphStyle(*base, *paragraph);
-  paragraph->space_after_ = std::max(0.f, base->paragraph_space_);
+  // Quotes and lists supply paragraph metrics even for headings and code.
+  // Their runs still use the heading or code font and foreground color.
+  const auto& paragraph_base =
+      &inherited == &style_.normal_text_.base_ ? *run_base : inherited;
+  ApplyParagraphStyle(paragraph_base, *paragraph);
+  paragraph->space_after_ = std::max(0.f, paragraph_base.paragraph_space_);
 
   const auto* only_child =
       !is_code && node.GetChildCount() == 1
@@ -384,14 +394,16 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
     const auto& braces = style_.double_braces_;
     ApplyStandaloneStyle(*paragraph, braces.base_, braces.block_,
                          braces.border_, braces.background_);
-    // The paragraph box paints the background once for all lines.
-    auto text = paragraph->paragraph_style_.GetDefaultStyle();
-    text.SetBackgroundColor(tttext::TTColor(0));
-    paragraph->paragraph_style_.SetDefaultStyle(text);
     ++node_id_;  // Count the wrapper before visiting its inline children.
     inlines.Build(*only_child);
   } else {
-    inlines.Build(node);
+    if (run_base == &paragraph_base) {
+      inlines.Build(node);
+    } else {
+      tttext::Style text;
+      ApplyTextStyle(*run_base, text, /*include_background=*/false);
+      inlines.Build(node, text);
+    }
     if (only_child && only_child->GetType() == Type::kInlineHtml) {
       ApplyParagraphTag(static_cast<const MarkdownDomHtmlNode&>(*only_child),
                         *paragraph);
@@ -406,6 +418,9 @@ void MarkdownLayoutTreeBuilder::BuildBlockPlaceholder(
     LayoutBlock* parent, MarkdownDomNode& node,
     const MarkdownBaseStylePart& base) {
   auto* paragraph = tree_.AppendChild<LayoutParagraph>(parent);
+  if (&base == &style_.normal_text_.base_) {
+    SetBox(paragraph, {}, base.background_color_);
+  }
   ApplyParagraphStyle(base, *paragraph);
   paragraph->SetSourceRange(node.GetSourceRange());
   MarkdownLayoutInlineBuilder inlines(*this, paragraph);
@@ -427,19 +442,13 @@ void MarkdownLayoutTreeBuilder::BuildTable(LayoutBlock* parent,
       layout_cell->SetSourceRange(cell.GetSourceRange());
       const auto& base = cell.IsHeader() ? style_.table_header_.base_
                                          : style_.table_cell_.base_;
-      auto* paragraph =
-          builder.AppendParagraph(layout_cell, ParagraphStyle(base));
+      tttext::ParagraphStyle style;
+      ApplyParagraphStyle(base, style);
+      auto* paragraph = builder.AppendParagraph(layout_cell, style);
       paragraph->SetSourceRange(cell.GetSourceRange());
       MarkdownLayoutInlineBuilder(*this, paragraph).Build(cell);
     }
   }
-}
-
-tttext::ParagraphStyle MarkdownLayoutTreeBuilder::ParagraphStyle(
-    const MarkdownBaseStylePart& base) const {
-  tttext::ParagraphStyle paragraph;
-  ApplyParagraphStyle(base, paragraph);
-  return paragraph;
 }
 
 void MarkdownLayoutTreeBuilder::ApplyParagraphStyle(
@@ -452,8 +461,8 @@ void MarkdownLayoutTreeBuilder::ApplyParagraphStyle(
 }
 
 void MarkdownLayoutTreeBuilder::ApplyParagraphStyle(
-    const MarkdownBaseStylePart& base,
-    tttext::ParagraphStyle& paragraph) const {
+    const MarkdownBaseStylePart& base, tttext::ParagraphStyle& paragraph,
+    bool include_background) const {
   const auto rule = paragraph.GetLineHeightRule() == tttext::RulerType::kAtLeast
                         ? tttext::RulerType::kAtLeast
                         : tttext::RulerType::kExact;
@@ -464,14 +473,16 @@ void MarkdownLayoutTreeBuilder::ApplyParagraphStyle(
     paragraph.SetEllipsis(truncation.content_.c_str());
   }
   auto text = paragraph.GetDefaultStyle();
-  ApplyTextStyle(base, text);
+  ApplyTextStyle(base, text, include_background);
   paragraph.SetDefaultStyle(text);
 }
 
 void MarkdownLayoutTreeBuilder::ApplyTextStyle(
-    const MarkdownBaseStylePart& base, tttext::Style& text) const {
+    const MarkdownBaseStylePart& base, tttext::Style& text,
+    bool include_background) const {
   MarkdownParserEmbed::SetTextStyle(
-      context_ ? context_->GetResourceLoader() : nullptr, base, &text);
+      context_ ? context_->GetResourceLoader() : nullptr, base, &text,
+      include_background);
 }
 
 void MarkdownLayoutTreeBuilder::ApplyParagraphTag(

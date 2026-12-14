@@ -5,11 +5,13 @@
 #include "markdown/layout/markdown_layout_block.h"
 
 #include <algorithm>
+#include <memory>
 
 #include "gtest/gtest.h"
 #include "markdown/layout/markdown_layout_tree.h"
 #include "markdown/parser/builder/markdown_layout_tree_builder.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
+#include "testing/markdown/mock_platform/mock_markdown_shaper.h"
 
 namespace serval::markdown {
 namespace {
@@ -679,6 +681,84 @@ TEST(MarkdownLayoutBlockTest, ExhaustedGroupSkipsChildrenWithNegativeMargins) {
     EXPECT_TRUE(child->IsDirty());
     EXPECT_FALSE(child->GetLayoutBox().placed_);
     EXPECT_EQ(child->calls_, 1);
+  }
+}
+
+TEST(MarkdownLayoutBlockTest, StartAlignmentUsesResolvedParagraphDirection) {
+  // The default mock shaper reports only even bidi levels. Model a single
+  // RTL run while leaving the paragraph direction on auto.
+  class RtlShaper final : public testing::MockMarkdownShaper {
+    void ProcessBidirection(const char32_t*, uint32_t length,
+                            tttext::WriteDirection, uint32_t* visual,
+                            uint32_t* logical, uint8_t* levels) override {
+      for (uint32_t i = 0; i < length; ++i) {
+        visual[i] = logical[i] = length - 1 - i;
+        levels[i] = 1;
+      }
+    }
+  };
+  class RtlPlatform final : public MarkdownPlatform {
+    tttext::TextLayout* GetTextLayout() override { return &layout_; }
+    tttext::TextLayout layout_{std::make_unique<RtlShaper>()};
+  };
+  MarkdownContext context(std::make_unique<RtlPlatform>());
+  MarkdownLayoutTree tree;
+  auto* p = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+  auto& style = p->paragraph_style_;
+  using Align = tttext::ParagraphHorizontalAlignment;
+  using Direction = tttext::WriteDirection;
+  style.SetHorizontalAlign(Align::kStart);
+  style.SetWriteDirection(Direction::kAuto);
+  MarkdownLayoutTreeBuilder::AppendText(tree, p, "אבג")->style_.SetTextSize(14);
+
+  const auto& root = tree.Layout({100, 200, -1, &context});
+  auto render = tree.BuildRenderTree();
+  const auto* text = static_cast<const RenderParagraph*>(render->GetNode(1));
+  EXPECT_EQ(text->GetParagraph()->GetResolvedWriteDirection(), Direction::kRTL);
+  EXPECT_EQ(text->GetRegion()->GetWidthMode(), tttext::LayoutMode::kDefinite);
+  EXPECT_EQ(root.border_rect_.GetWidth(), 100);
+  EXPECT_EQ(text->GetRect().GetWidth(), 100);
+  ASSERT_NE(p->GetFirstLine(), nullptr);
+  EXPECT_EQ(p->GetFirstLine()->GetLineLeft(), 58);
+  EXPECT_EQ(p->GetFirstLine()->GetLineRight(), 100);
+
+  // The same RTL run in an LTR paragraph still starts on the left.
+  style.SetWriteDirection(Direction::kLTR);
+  EXPECT_EQ(tree.Layout({100, 200, -1, &context}).border_rect_.GetWidth(), 42);
+  EXPECT_EQ(p->GetFirstLine()->GetLineLeft(), 0);
+  style.SetWriteDirection(Direction::kRTL);
+  style.SetHorizontalAlign(Align::kLeft);
+  EXPECT_EQ(tree.Layout({100, 200, -1, &context}).border_rect_.GetWidth(), 42);
+  EXPECT_EQ(p->GetFirstLine()->GetLineLeft(), 0);
+}
+
+TEST(MarkdownLayoutBlockTest, RtlStartRespectsScrollWidthAndLineLimit) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree tree;
+  auto* p = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+  p->scroll_x_ = true;
+  p->paragraph_style_.SetHorizontalAlign(
+      tttext::ParagraphHorizontalAlignment::kStart);
+  p->paragraph_style_.SetWriteDirection(tttext::WriteDirection::kRTL);
+  p->paragraph_style_.SetMaxLines(3);
+  MarkdownLayoutTreeBuilder::AppendText(tree, p, "אבג\nאבגדהוזח")
+      ->style_.SetTextSize(14);
+  for (float max_width : {0.f, 140.f}) {
+    p->box_style_.max_width_ = max_width;
+    const float width = max_width > 0 ? max_width : 112;
+    const auto& root = tree.Layout({100, 200, 1, context.get()});
+    EXPECT_TRUE(root.overflow_);
+    EXPECT_EQ(root.line_count_, 1);
+    EXPECT_EQ(root.border_rect_.GetWidth(), 100);
+    auto render = tree.BuildRenderTree();
+    const auto* text = static_cast<const RenderParagraph*>(render->GetNode(2));
+    EXPECT_EQ(p->paragraph_style_.GetMaxLines(), 3u);
+    EXPECT_EQ(text->GetRegion()->GetWidthMode(), tttext::LayoutMode::kDefinite);
+    EXPECT_EQ(p->GetLayoutBox().scroll_width_, width);
+    EXPECT_EQ(text->GetRect().GetWidth(), width);
+    EXPECT_EQ(tree.Layout({100, 200, -1, context.get()}).line_count_, 2);
+    EXPECT_EQ(p->GetFirstLine()->GetLineLeft(), width - 42);
+    EXPECT_EQ(text->GetRegion()->GetLineCount(), 1u);
   }
 }
 

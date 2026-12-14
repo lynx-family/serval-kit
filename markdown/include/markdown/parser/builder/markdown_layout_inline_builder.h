@@ -25,6 +25,7 @@ class MarkdownLayoutInlineBuilder {
                               LayoutParagraph* paragraph);
 
   void Build(const MarkdownDomNode& parent);
+  void Build(const MarkdownDomNode& parent, const tttext::Style& text);
   void AppendFormulaOrReplacement(MarkdownDomNode& node, tttext::Style style,
                                   bool is_block);
 

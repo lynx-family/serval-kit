@@ -90,9 +90,14 @@ MarkdownLayoutInlineBuilder::MarkdownLayoutInlineBuilder(
     : builder_(builder), paragraph_(paragraph) {}
 
 void MarkdownLayoutInlineBuilder::Build(const MarkdownDomNode& parent) {
+  Build(parent, paragraph_->paragraph_style_.GetDefaultStyle());
+}
+
+void MarkdownLayoutInlineBuilder::Build(const MarkdownDomNode& parent,
+                                        const tttext::Style& text) {
   std::vector<InlineFrame> stack;
-  stack.push_back({static_cast<MarkdownDomNode*>(parent.GetFirstChild()),
-                   paragraph_->paragraph_style_.GetDefaultStyle()});
+  stack.push_back(
+      {static_cast<MarkdownDomNode*>(parent.GetFirstChild()), text});
   while (!stack.empty()) {
     auto& frame = stack.back();
     auto* node = frame.next;
@@ -204,8 +209,12 @@ LayoutPlaceholder::Payload MarkdownLayoutInlineBuilder::ImagePayload(
       std::nullopt, defaults.image_};
   if (!image.GetCaption().empty()) {
     const auto& caption = builder_.style_.image_caption_;
+    // The caption is part of the inline image and has no block of its own.
+    tttext::ParagraphStyle style;
+    builder_.ApplyParagraphStyle(caption.base_, style,
+                                 /*include_background=*/true);
     payload.caption_ = LayoutPlaceholder::ImageCaption{
-        std::string(image.GetCaption()), builder_.ParagraphStyle(caption.base_),
+        std::string(image.GetCaption()), std::move(style),
         caption.image_caption_.caption_position_, caption.base_.text_align_};
   }
   return payload;

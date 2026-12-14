@@ -4,12 +4,34 @@
 
 #include "markdown/layout/markdown_layout_paragraph.h"
 
+#include <algorithm>
+
 #include "markdown/element/markdown_context.h"
 #include "markdown/layout/markdown_layout_inline.h"
 #include "markdown/render/markdown_render_tree.h"
 #include "markdown/utils/markdown_platform.h"
 
 namespace serval::markdown {
+namespace {
+
+void LayoutIntoRegion(tttext::Paragraph& paragraph,
+                      tttext::LayoutRegion& region, MarkdownContext& context) {
+  tttext::TTTextContext text_context;
+  text_context.SetHarmonyShaperForceLowAPI(
+      context.IsHarmonyShaperForceLowAPI());
+  context.GetTextLayout()->LayoutEx(&paragraph, &region, text_context);
+}
+
+float MeasureIntrinsicWidth(tttext::Paragraph& paragraph,
+                            MarkdownContext& context) {
+  // Textra needs formatted runs for GetMaxIntrinsicWidth(). An empty region
+  // stops LayoutEx after shaping, before it breaks or positions any lines.
+  tttext::LayoutRegion shape_only(0, 0);
+  LayoutIntoRegion(paragraph, shape_only, context);
+  return paragraph.GetMaxIntrinsicWidth();
+}
+
+}  // namespace
 
 void LayoutParagraph::BuildParagraph(const LayoutConstraints& limits) {
   region_.reset();
@@ -29,15 +51,7 @@ float LayoutParagraph::GetMaxIntrinsicWidth(const LayoutConstraints& limits) {
     return 0;
   }
   BuildParagraph(limits);
-  // Textra needs formatted runs for GetMaxIntrinsicWidth(). An empty region
-  // stops LayoutEx after shaping, before it breaks or positions any lines.
-  tttext::LayoutRegion shape_only(0, 0);
-  tttext::TTTextContext text_context;
-  text_context.SetHarmonyShaperForceLowAPI(
-      limits.context_->IsHarmonyShaperForceLowAPI());
-  limits.context_->GetTextLayout()->LayoutEx(paragraph_.get(), &shape_only,
-                                             text_context);
-  const float max_width = paragraph_->GetMaxIntrinsicWidth();
+  const float max_width = MeasureIntrinsicWidth(*paragraph_, *limits.context_);
 
   for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
     if (child->GetType() == LayoutNodeType::kPlaceholder) {
@@ -64,18 +78,42 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
   const auto width_mode = GetParent()->GetType() == LayoutNodeType::kTableCell
                               ? tttext::LayoutMode::kDefinite
                               : MarkdownPlatform::GetParagraphWidthMode(style);
-  region_ = std::make_shared<tttext::LayoutRegion>(
-      limits.width_, limits.height_, width_mode, tttext::LayoutMode::kAtMost);
-  tttext::TTTextContext text_context;
-  text_context.SetHarmonyShaperForceLowAPI(
-      context->IsHarmonyShaperForceLowAPI());
+  // Inline resources keep the viewport width. AtMost text can discover its
+  // own width unless an alignment needs a finite right edge up front.
+  float width = scroll_x_ ? box_style_.max_width_ : limits.width_;
+  const auto natural_width = [&](float intrinsic) {
+    return std::max(limits.width_, intrinsic + style.GetFirstLineIndentInPx());
+  };
+  const bool unbounded = scroll_x_ && width <= 0 &&
+                         width_mode == tttext::LayoutMode::kAtMost &&
+                         !last_line_alignment_;
+  if (unbounded) {
+    width = tttext::LAYOUT_MAX_UNITS;
+  } else if (scroll_x_ && width <= 0) {
+    width = natural_width(MeasureIntrinsicWidth(*paragraph_, *context));
+  }
+  const auto layout = [&](float region_width, tttext::LayoutMode mode) {
+    region_ = std::make_shared<tttext::LayoutRegion>(
+        region_width, limits.height_, mode, tttext::LayoutMode::kAtMost);
+    LayoutIntoRegion(*paragraph_, *region_, *context);
+  };
   const auto max_lines = style.GetMaxLines();
   if (limits.remaining_lines_ > 0 &&
       static_cast<uint32_t>(limits.remaining_lines_) < max_lines) {
     style.SetMaxLines(limits.remaining_lines_);
   }
-  context->GetTextLayout()->LayoutEx(paragraph_.get(), region_.get(),
-                                     text_context);
+  layout(width, width_mode);
+  // Auto direction is resolved during shaping. RTL start is right-aligned,
+  // so the reported width must include the space to the left of the text.
+  if (width_mode == tttext::LayoutMode::kAtMost &&
+      style.GetHorizontalAlign() ==
+          tttext::ParagraphHorizontalAlignment::kStart &&
+      paragraph_->GetResolvedWriteDirection() == tttext::WriteDirection::kRTL) {
+    if (unbounded) {
+      width = natural_width(paragraph_->GetMaxIntrinsicWidth());
+    }
+    layout(width, tttext::LayoutMode::kDefinite);
+  }
   style.SetMaxLines(max_lines);
   const auto lines = region_->GetLineCount();
   auto* last_line = lines ? region_->GetLine(lines - 1) : nullptr;

@@ -222,7 +222,8 @@ class MarkdownParserEmbed {
       tttext::Style* style);
   static void SetTextStyle(MarkdownResourceLoader* loader,
                            const MarkdownBaseStylePart& base_style_part,
-                           tttext::Style* style);
+                           tttext::Style* style,
+                           bool include_background = true);
   static void SetParagraphMetrics(const MarkdownBaseStylePart& base_style_part,
                                   tttext::ParagraphStyle* style,
                                   tttext::RulerType line_height_rule);

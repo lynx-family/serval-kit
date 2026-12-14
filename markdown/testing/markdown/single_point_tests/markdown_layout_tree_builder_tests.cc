@@ -98,6 +98,7 @@ TEST(MarkdownLayoutTreeBuilderTest, OwnsContentAcrossLayoutAndPrefixDrawing) {
 TEST(MarkdownLayoutTreeBuilderTest, FlattensStylesAndKeepsLocalLinkOffsets) {
   auto style = MakeStyle();
   style.link_.base_.color_ = 0xff123456;
+  style.image_caption_.base_.background_color_ = 0x80334455;
   style.inline_code_.block_.padding_left_ = 2;
   style.inline_code_.block_.padding_right_ = 3;
   MarkdownDomNode paragraph(Type::kParagraph);
@@ -152,6 +153,8 @@ TEST(MarkdownLayoutTreeBuilderTest, FlattensStylesAndKeepsLocalLinkOffsets) {
   EXPECT_EQ(request.width_, 16);
   ASSERT_TRUE(request.caption_);
   EXPECT_EQ(request.caption_->text_, "caption");
+  EXPECT_EQ(request.caption_->style_.GetDefaultStyle().GetBackgroundColor(),
+            0x80334455u);
   ASSERT_EQ(p->links_.size(), 1u);
   EXPECT_EQ(p->links_[0].url_, "url");
   EXPECT_EQ(p->links_[0].title_, "title");
@@ -215,6 +218,10 @@ TEST(MarkdownLayoutTreeBuilderTest, RestoresTextStyleAfterNestedInlines) {
 TEST(MarkdownLayoutTreeBuilderTest, ResolvesNestedListMarkersAndQuoteStyles) {
   auto style = MakeStyle();
   style.quote_.base_.font_size_ = 19;
+  style.quote_.base_.background_color_ = 0x80112233;
+  style.ordered_list_.base_.background_color_ = 0x80445566;
+  style.unordered_list_.base_.background_color_ = 0x80778899;
+  MarkdownStyleInitializer::InitialOrderedListNumberStyle(&style);
   style.quote_.indent_.indent_ = 8;
   style.ordered_list_.ordered_list_.number_type_ = MarkdownNumberType::kNumber;
   style.unordered_list_marker_.marker_.mark_type_ = MarkdownMarkType::kMixed;
@@ -242,15 +249,24 @@ TEST(MarkdownLayoutTreeBuilderTest, ResolvesNestedListMarkersAndQuoteStyles) {
   const auto* q =
       static_cast<const LayoutQuote*>(tree->GetRoot()->GetFirstChild());
   EXPECT_EQ(q->indent_, 8);
-  auto* group = q->GetFirstChild();
+  EXPECT_EQ(q->background_color_, 0x80112233u);
+  auto* group = static_cast<const LayoutBlock*>(q->GetFirstChild());
+  EXPECT_EQ(group->background_color_, 0x80445566u);
   EXPECT_EQ(group->GetSyntaxType(), MarkdownSyntaxType::kOrderedList);
   auto* first = static_cast<const LayoutListItem*>(group->GetFirstChild());
   ASSERT_TRUE(first->marker_);
-  EXPECT_EQ(std::get<LayoutListMarker::Ordered>(first->marker_->content_).text_,
-            "3)");
-  auto* run =
-      static_cast<const LayoutText*>(first->GetFirstChild()->GetFirstChild());
+  const auto& number =
+      std::get<LayoutListMarker::Ordered>(first->marker_->content_);
+  EXPECT_EQ(number.text_, "3)");
+  EXPECT_EQ(number.style_.GetBackgroundColor(), group->background_color_);
+  auto* p = static_cast<const LayoutParagraph*>(first->GetFirstChild());
+  EXPECT_EQ(p->background_color_, 0u);
+  auto* run = static_cast<const LayoutText*>(p->GetFirstChild());
+  EXPECT_EQ(run->style_.GetBackgroundColor(), 0u);
   EXPECT_EQ(run->style_.GetTextSize(), 19);
+  EXPECT_EQ(
+      static_cast<const LayoutBlock*>(first->GetLastChild())->background_color_,
+      0x80778899u);
   auto* inner = static_cast<const LayoutListItem*>(
       first->GetLastChild()->GetFirstChild());
   ASSERT_TRUE(inner->marker_);
@@ -305,6 +321,11 @@ TEST(MarkdownLayoutTreeBuilderTest, PreservesTableStructureAndCellOverrides) {
   EXPECT_EQ(head->align_, MarkdownTextAlign::kRight);
   auto* title = static_cast<const LayoutParagraph*>(head->GetFirstChild());
   EXPECT_EQ(title->paragraph_style_.GetDefaultStyle().GetTextSize(), 21);
+  EXPECT_EQ(first->background_color_, 0xff123456u);
+  EXPECT_EQ(title->paragraph_style_.GetDefaultStyle().GetBackgroundColor(), 0u);
+  EXPECT_EQ(static_cast<const LayoutText*>(title->GetFirstChild())
+                ->style_.GetBackgroundColor(),
+            0u);
   auto* body = static_cast<const LayoutParagraph*>(
       grid->GetLastChild()->GetFirstChild()->GetFirstChild());
   EXPECT_EQ(body->paragraph_style_.GetHorizontalAlign(),
@@ -720,6 +741,10 @@ TEST(MarkdownLayoutTreeBuilderTest, ParagraphTagSizesAndPaintsBorderBox) {
   const auto* p =
       static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
   EXPECT_EQ(p->box_style_.min_width_, 50);
+  EXPECT_EQ(p->paragraph_style_.GetDefaultStyle().GetBackgroundColor(), 0u);
+  EXPECT_EQ(static_cast<const LayoutText*>(p->GetFirstChild())
+                ->style_.GetBackgroundColor(),
+            0u);
   EXPECT_EQ(p->GetLayoutBox().border_rect_, RectF(11, 0, 99, 37));
   EXPECT_EQ(p->GetLayoutBox().content_rect_, RectF(7, 2, 51, 30));
   auto render = tree->BuildRenderTree();
@@ -1267,6 +1292,231 @@ TEST(MarkdownLayoutTreeBuilderTest,
   const auto* cell = static_cast<const LayoutTableCell*>(
       table->GetLastChild()->GetLastChild());
   EXPECT_EQ(cell->box_style_.padding_.bottom_, 8);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, NestedHeadingsAndCodeUseContainerMetrics) {
+  auto style = MakeStyle();
+  style.quote_.base_.font_size_ = 19;
+  style.quote_.base_.line_height_ = 41;
+  style.quote_.base_.text_align_ = MarkdownTextAlign::kRight;
+  style.quote_.base_.paragraph_space_ = 13;
+  style.ordered_list_.base_.font_size_ = 16;
+  style.ordered_list_.base_.line_height_ = 32;
+  style.ordered_list_.base_.text_align_ = MarkdownTextAlign::kCenter;
+  style.ordered_list_.base_.paragraph_space_ = 9;
+  style.h2_.base_.font_size_ = 22;
+  style.h2_.base_.color_ = 0xff112233;
+  style.h2_.base_.background_color_ = 0x80112233;
+  style.h2_.block_.padding_top_ = 5;
+  style.code_block_.base_.font_size_ = 15;
+  style.code_block_.base_.color_ = 0xff445566;
+  style.code_block_.base_.background_color_ = 0x80445566;
+  style.code_block_.block_.padding_top_ = 7;
+
+  MarkdownDomNode quote(Type::kQuote);
+  MarkdownDomList list(Type::kOrderedList);
+  MarkdownDomListItem item;
+  MarkdownDomHeader heading;
+  heading.SetHN(2);
+  MarkdownDomRawText title(Type::kRawText);
+  title.SetText("title");
+  heading.AppendChild(&title);
+  MarkdownDomCodeBlock code;
+  MarkdownDomRawText body(Type::kRawText);
+  body.SetText("body");
+  code.AppendChild(&body);
+  item.AppendChild(&heading);
+  item.AppendChild(&code);
+  list.AppendChild(&item);
+  quote.AppendChild(&list);
+
+  for (bool quoted : {false, true}) {
+    auto tree =
+        MarkdownLayoutTreeBuilder::Build(quoted ? &quote : &list, style);
+    const auto* group = tree->GetRoot()->GetFirstChild();
+    if (quoted) {
+      group = group->GetFirstChild();
+    }
+    const auto* entry = group->GetFirstChild();
+    ASSERT_EQ(entry->GetChildCount(), 2);
+    for (auto* node = entry->GetFirstChild(); node; node = node->GetNext()) {
+      const auto* p = static_cast<const LayoutParagraph*>(node);
+      const auto& metrics = p->paragraph_style_;
+      EXPECT_EQ(metrics.GetDefaultStyle().GetTextSize(), quoted ? 19 : 16);
+      EXPECT_EQ(metrics.GetLineHeightInPx(), quoted ? 41 : 32);
+      EXPECT_EQ(metrics.GetHorizontalAlign(),
+                quoted ? tttext::ParagraphHorizontalAlignment::kRight
+                       : tttext::ParagraphHorizontalAlignment::kCenter);
+      EXPECT_EQ(p->space_after_, quoted ? 13 : 9);
+      const bool is_code =
+          node->GetSyntaxType() == MarkdownSyntaxType::kCodeBlock;
+      EXPECT_EQ(p->box_style_.padding_.top_, is_code ? 7 : 5);
+      EXPECT_EQ(p->background_color_, is_code ? 0x80445566u : 0x80112233u);
+      const auto* run = static_cast<const LayoutText*>(p->GetFirstChild());
+      EXPECT_EQ(run->style_.GetBackgroundColor(), 0u);
+      EXPECT_EQ(run->style_.GetTextSize(), is_code ? 15 : 22);
+      EXPECT_EQ(run->style_.GetForegroundColor(),
+                is_code ? 0xff445566u : 0xff112233u);
+    }
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, BlockFillsPreserveInlineColorInheritance) {
+  auto style = MakeStyle();
+  style.normal_text_.base_.background_color_ = 0x80112233;
+  MarkdownStyleInitializer::InitialOtherStyleByNormalTextStyle(&style);
+  style.bold_.base_.background_color_ = 0x80abcdef;
+  style.h1_.base_.background_color_ = 0x80445566;
+  style.code_block_.base_.background_color_ = 0x80778899;
+  MarkdownParserDiscount parser;
+  auto* root =
+      parser.Parse("a [link](url) **bold**\n\n# Header\n\n```\nx\ny\n```");
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style);
+  ASSERT_EQ(tree->GetRoot()->GetChildCount(), 3);
+  auto context = CreateTestMarkdownSharedContext();
+  tree->Layout({300, 500, -1, context.get()});
+  auto render = tree->BuildRenderTree();
+  const auto* rendered = render->GetRoot()->GetFirstChild();
+  const auto* node = tree->GetRoot()->GetFirstChild();
+  ASSERT_EQ(static_cast<const LayoutParagraph*>(node)->links_.size(), 1u);
+  ASSERT_EQ(static_cast<const LayoutText*>(node->GetLastChild())->text_,
+            "bold");
+  for (auto color : {0x80112233u, 0x80445566u, 0x80778899u}) {
+    const auto* p = static_cast<const LayoutParagraph*>(node);
+    EXPECT_EQ(p->background_color_, color);
+    EXPECT_EQ(p->paragraph_style_.GetDefaultStyle().GetBackgroundColor(), 0u);
+    ASSERT_NE(rendered, nullptr);
+    ASSERT_EQ(rendered->GetType(), RenderNodeType::kBlock);
+    EXPECT_EQ(static_cast<const RenderBlock*>(rendered)->background_color_,
+              color);
+    EXPECT_EQ(rendered->GetRect(), p->GetLayoutBox().border_rect_);
+    for (auto* child = p->GetFirstChild(); child; child = child->GetNext()) {
+      const auto* run = static_cast<const LayoutText*>(child);
+      uint32_t expected = 0;
+      if (run->text_ == "link") {
+        expected = style.normal_text_.base_.background_color_;
+      } else if (run->text_ == "bold") {
+        expected = style.bold_.base_.background_color_;
+      }
+      EXPECT_EQ(run->style_.GetBackgroundColor(), expected);
+    }
+    rendered = rendered->GetNext();
+    node = node->GetNext();
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ScrollingCodeUsesNaturalWidthOrMaxWidth) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.code_block_.scroll_.scroll_x_ = true;
+  const char* text =
+      "```\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ\n```";
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse(text);
+  for (float max_width : {0.f, 140.f}) {
+    style.code_block_.block_.max_width_ = max_width;
+    MarkdownViewMeasurer measurer(context);
+    measurer.SetContent(text);
+    measurer.SetStyle(style);
+    const auto size = measurer.Measure(
+        {100, tttext::LayoutMode::kAtMost, 1000, tttext::LayoutMode::kAtMost});
+    auto page = measurer.GetDocument()->GetPage();
+    ASSERT_EQ(page->GetRegionCount(), 1u);
+    ASSERT_TRUE(page->GetRegion(0)->scroll_x_);
+
+    auto tree = MarkdownLayoutTreeBuilder::Build(source, style, context.get());
+    const auto& root = tree->Layout({100, 1000, -1, context.get()});
+    const auto* code =
+        static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+    const auto& box = code->GetLayoutBox();
+    EXPECT_FALSE(root.overflow_);
+    EXPECT_EQ(root.border_rect_, RectF::MakeWH(size.width_, size.height_));
+    EXPECT_EQ(box.line_count_, page->GetLineCount());
+    EXPECT_EQ(box.line_count_, max_width > 0 ? 6 : 1);
+    EXPECT_EQ(box.char_range_.end_, 52);
+    EXPECT_EQ(box.border_rect_.GetWidth(), 100);
+    EXPECT_EQ(box.content_rect_.GetWidth(),
+              max_width > 0 ? max_width : 52 * 14);
+    EXPECT_EQ(box.scroll_width_, page->GetRegionRect(0).GetWidth());
+    EXPECT_EQ(box.scroll_width_,
+              box.content_rect_.GetWidth() + code->HorizontalInsets());
+
+    auto render = tree->BuildRenderTree();
+    const auto* block =
+        static_cast<const RenderBlock*>(render->GetRoot()->GetFirstChild());
+    EXPECT_TRUE(block->scroll_x_);
+    EXPECT_EQ(block->viewport_rect_.GetWidth(), 100);
+    EXPECT_EQ(block->content_width_, box.scroll_width_);
+    EXPECT_EQ(block->GetFirstChild()->GetRect(), box.content_rect_);
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ScrollingCodeKeepsHardBreaksAndAlignment) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.code_block_.scroll_.scroll_x_ = true;
+  style.code_block_.base_.text_align_ = MarkdownTextAlign::kRight;
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse("```\nabc\nabcdefgh\n```\n\nend");
+  auto tree = MarkdownLayoutTreeBuilder::Build(source, style, context.get());
+  auto* code = static_cast<LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  const auto& root = tree->Layout({82, 500, 3, context.get()});
+  EXPECT_FALSE(root.overflow_);
+  EXPECT_EQ(root.line_count_, 3);
+  EXPECT_EQ(code->GetLayoutBox().line_count_, 2);
+  EXPECT_EQ(code->GetLayoutBox().scroll_width_, 138);
+  ASSERT_NE(code->GetFirstLine(), nullptr);
+  EXPECT_EQ(code->GetFirstLine()->GetLineLeft(), 70);
+  EXPECT_TRUE(
+      static_cast<const LayoutBlock*>(code->GetNext())->GetLayoutBox().placed_);
+
+  tree->Layout({200, 500, -1, context.get()});
+  EXPECT_EQ(code->GetLayoutBox().scroll_width_, 200);
+  EXPECT_EQ(code->GetFirstLine()->GetLineLeft(), 132);
+  code->scroll_x_ = false;
+  tree->Layout({82, 500, -1, context.get()});
+  EXPECT_EQ(code->GetLayoutBox().line_count_, 3);
+  EXPECT_EQ(code->GetLayoutBox().scroll_width_, 82);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ScrollingParagraphSizesViewsToViewport) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    std::vector<float> widths_;
+    std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id,
+                                                     float width,
+                                                     float height) override {
+      widths_.push_back(width);
+      return LoadImage(id, 18, 10, width, height, 0);
+    }
+  } loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree tree;
+  auto* p = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+  p->scroll_x_ = true;
+  p->box_style_.padding_ = {0, 5, 0, 3};
+  MarkdownLayoutTreeBuilder::AppendText(tree, p, "abcdefgh");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, p, LayoutPlaceholder::InlineView{"badge"});
+
+  for (float max_width : {0.f, 200.f}) {
+    loader.widths_.clear();
+    p->box_style_.max_width_ = max_width;
+    tree.Layout({80, 200, -1, context.get()});
+    EXPECT_EQ(loader.widths_, (std::vector<float>{72}));
+    EXPECT_EQ(p->GetLayoutBox().line_count_, 1);
+    EXPECT_GT(p->GetLayoutBox().scroll_width_, 80);
+  }
+
+  // Resolving start to the right edge must reuse the measured inline view.
+  loader.widths_.clear();
+  p->paragraph_style_.SetHorizontalAlign(
+      tttext::ParagraphHorizontalAlignment::kStart);
+  p->paragraph_style_.SetWriteDirection(tttext::WriteDirection::kRTL);
+  tree.Layout({80, 200, -1, context.get()});
+  EXPECT_EQ(loader.widths_, (std::vector<float>{72}));
+  EXPECT_EQ(p->GetLayoutBox().scroll_width_, 208);
 }
 
 }  // namespace
