@@ -6,8 +6,10 @@
 
 #include <algorithm>
 #include <cassert>
+#include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "discount/discount_lite/discount_markdown.h"
 #include "markdown/parser/embed/markdown_inline_node.h"
@@ -21,7 +23,6 @@ namespace {
 using discount::Line;
 using Syntax = MarkdownInlineSyntax;
 using Type = MarkdownDomType;
-using NodePool = std::vector<std::unique_ptr<MarkdownDomNode>>;
 
 std::string_view Text(const Line& line) {
   return {line.text.text, static_cast<size_t>(line.text.size)};
@@ -45,8 +46,8 @@ struct InlineSource {
 
 class DomBuilder {
  public:
-  DomBuilder(NodePool& nodes, std::string_view source, bool complete)
-      : nodes_(nodes),
+  DomBuilder(MarkdownDomTree& tree, std::string_view source, bool complete)
+      : tree_(tree),
         source_(source),
         chars_(embed::CalculateByteIndexToCharIndexMap(source)),
         complete_(complete) {}
@@ -60,14 +61,6 @@ class DomBuilder {
     int start;
     int end;
   };
-
-  template <typename T = MarkdownDomNode, typename... Args>
-  T* Make(Args&&... args) {
-    auto node = std::make_unique<T>(std::forward<Args>(args)...);
-    auto* result = node.get();
-    nodes_.push_back(std::move(node));
-    return result;
-  }
 
   Range SourceRange(int start, int end) const {
     return {chars_[start], chars_[end]};
@@ -83,7 +76,7 @@ class DomBuilder {
                      const InlineSource& source);
   MarkdownDomNode* MakeInline(const MarkdownInlineNode& node);
 
-  NodePool& nodes_;
+  MarkdownDomTree& tree_;
   std::string_view source_;
   const std::vector<int32_t> chars_;
   bool complete_;
@@ -95,7 +88,7 @@ class DomBuilder {
 
 MarkdownDomNode* DomBuilder::Build() {
   // Empty input and reference definitions alone produce no SOURCE callback.
-  auto* root = Make(Type::kSource);
+  auto* root = tree_.GetRoot();
   root->SetSourceRange({0, chars_.back()});
   auto* doc = discount::mkd_string(source_.data(),
                                    static_cast<int>(source_.size()), nullptr);
@@ -140,16 +133,16 @@ void DomBuilder::Start(int type, const Line& first) {
   MarkdownDomNode* node = nullptr;
   switch (type) {
     case discount::SOURCE:
-      node = nodes_.front().get();
+      node = tree_.GetRoot();
       break;
     case discount::QUOTE:
-      node = Make(Type::kQuote);
+      node = tree_.CreateNode(Type::kQuote);
       break;
     case discount::UL:
     case discount::OL: {
       const bool ordered = type == discount::OL;
-      auto* list = Make<MarkdownDomList>(ordered ? Type::kOrderedList
-                                                 : Type::kUnorderedList);
+      auto* list = tree_.CreateNode<MarkdownDomList>(
+          ordered ? Type::kOrderedList : Type::kUnorderedList);
       list->SetStart(ordered ? list_start_ : 0);
       list->SetDelimiter(ordered ? '.' : Text(first)[first.dle]);
       list->SetExtraLevel(extra_level_);
@@ -157,22 +150,22 @@ void DomBuilder::Start(int type, const Line& first) {
       break;
     }
     case discount::LISTITEM:
-      node = Make<MarkdownDomListItem>();
+      node = tree_.CreateNode<MarkdownDomListItem>();
       break;
     case discount::HR:
-      node = Make(Type::kSplit);
+      node = tree_.CreateNode(Type::kSplit);
       break;
     case discount::HDR: {
-      auto* header = Make<MarkdownDomHeader>();
+      auto* header = tree_.CreateNode<MarkdownDomHeader>();
       header->SetHN(heading_);
       node = header;
       break;
     }
     case discount::TABLE:
-      node = Make<MarkdownDomTable>();
+      node = tree_.CreateNode<MarkdownDomTable>();
       break;
     case discount::CODE:
-      node = Make<MarkdownDomCodeBlock>();
+      node = tree_.CreateNode<MarkdownDomCodeBlock>();
       break;
     case discount::MARKUP:
       // The inline parse distinguishes a paragraph from a display formula.
@@ -215,16 +208,14 @@ void DomBuilder::AddCode(MarkdownDomCodeBlock* code, const Line& first) {
       break;
     }
     if (previous != &first) {
-      auto* newline = Make(Type::kBreakLine);
+      auto* newline = tree_.AppendChild(code, Type::kBreakLine);
       const int offset = LineEnd(*previous);
       newline->SetSourceRange(SourceRange(offset, offset + 1));
-      code->AppendChild(newline);
     }
     if (line->text.size) {
-      auto* raw = Make<MarkdownDomRawText>(Type::kRawText);
+      auto* raw = tree_.AppendChild<MarkdownDomRawText>(code, Type::kRawText);
       raw->SetText(Text(*line));
       raw->SetSourceRange(SourceRange(line->markdown_offset, LineEnd(*line)));
-      code->AppendChild(raw);
     }
   }
 }
@@ -244,18 +235,16 @@ void DomBuilder::AddTable(MarkdownDomTable* table, const Line& first) {
       cells = embed::SplitTableRow(Trim(text));
       cells.resize(table->GetAligns().size(), text.substr(text.size()));
     }
-    auto* row = Make(Type::kTableRow);
+    auto* row = tree_.AppendChild(table, Type::kTableRow);
     row->SetSourceRange(SourceRange(line->markdown_offset, LineEnd(*line)));
-    table->AppendChild(row);
     for (size_t col = 0; col < cells.size(); ++col) {
       const auto value = cells[col];
       const int start =
           line->markdown_offset + static_cast<int>(value.data() - text.data());
-      auto* cell = Make<MarkdownDomTableCell>();
+      auto* cell = tree_.AppendChild<MarkdownDomTableCell>(row);
       cell->SetHeader(header);
       cell->SetAlign(table->GetAligns()[col]);
       cell->SetSourceRange(SourceRange(start, start + value.size()));
-      row->AppendChild(cell);
       auto inlines = MarkdownInlineSyntaxParser::Parse(value, complete_);
       AppendInlines(cell, *inlines, {value, start});
     }
@@ -326,45 +315,45 @@ void DomBuilder::AppendInlines(MarkdownDomNode* parent,
 MarkdownDomNode* DomBuilder::MakeInline(const MarkdownInlineNode& node) {
   switch (node.GetSyntax()) {
     case Syntax::kNone:
-      return Make(Type::kParagraph);
+      return tree_.CreateNode(Type::kParagraph);
     case Syntax::kRawText:
     case Syntax::kHtmlEntity: {
       const bool entity = node.GetSyntax() == Syntax::kHtmlEntity;
-      auto* text =
-          Make<MarkdownDomRawText>(entity ? Type::kHtmlEntity : Type::kRawText);
+      auto* text = tree_.CreateNode<MarkdownDomRawText>(
+          entity ? Type::kHtmlEntity : Type::kRawText);
       text->SetText(
           entity ? static_cast<const MarkdownHtmlEntityNode&>(node).GetEntity()
                  : node.GetText());
       return text;
     }
     case Syntax::kBold:
-      return Make(Type::kBold);
+      return tree_.CreateNode(Type::kBold);
     case Syntax::kItalic:
-      return Make(Type::kItalic);
+      return tree_.CreateNode(Type::kItalic);
     case Syntax::kBoldItalic:
-      return Make(Type::kBoldItalic);
+      return tree_.CreateNode(Type::kBoldItalic);
     case Syntax::kDelete:
-      return Make(Type::kDelete);
+      return tree_.CreateNode(Type::kDelete);
     case Syntax::kInlineCode:
-      return Make(Type::kInlineCode);
+      return tree_.CreateNode(Type::kInlineCode);
     case Syntax::kDoubleSquareBrackets:
-      return Make(Type::kDoubleBracket);
+      return tree_.CreateNode(Type::kDoubleBracket);
     case Syntax::kDoubleBraces:
-      return Make(Type::kDoubleBraces);
+      return tree_.CreateNode(Type::kDoubleBraces);
     case Syntax::kEscape:
-      return Make(Type::kEscape);
+      return tree_.CreateNode(Type::kEscape);
     case Syntax::kBreakLine:
-      return Make(Type::kBreakLine);
+      return tree_.CreateNode(Type::kBreakLine);
     case Syntax::kLink: {
       const auto& link = static_cast<const MarkdownLinkNode&>(node);
-      auto* dom = Make<MarkdownDomLink>();
+      auto* dom = tree_.CreateNode<MarkdownDomLink>();
       dom->SetUrl(link.GetLink());
       dom->SetTitle(link.GetDescription());
       return dom;
     }
     case Syntax::kImg: {
       const auto& image = static_cast<const MarkdownImageNode&>(node);
-      auto* dom = Make<MarkdownDomImage>();
+      auto* dom = tree_.CreateNode<MarkdownDomImage>();
       dom->SetUrl(image.GetUrl());
       dom->SetAltText(image.GetAltText());
       dom->SetCaption(image.GetCaption());
@@ -374,7 +363,7 @@ MarkdownDomNode* DomBuilder::MakeInline(const MarkdownInlineNode& node) {
     }
     case Syntax::kInlineHtml: {
       const auto& html = static_cast<const MarkdownInlineHtmlTag&>(node);
-      auto* dom = Make<MarkdownDomHtmlNode>();
+      auto* dom = tree_.CreateNode<MarkdownDomHtmlNode>();
       dom->SetTag(html.GetTag());
       for (const auto& attr : html.GetAttributes()) {
         dom->AddAttribute(attr.name, attr.value);
@@ -382,7 +371,7 @@ MarkdownDomNode* DomBuilder::MakeInline(const MarkdownInlineNode& node) {
       return dom;
     }
     case Syntax::kFormula: {
-      auto* formula = Make<MarkdownDomFormula>();
+      auto* formula = tree_.CreateNode<MarkdownDomFormula>();
       formula->SetText(
           static_cast<const MarkdownFormulaNode&>(node).GetFormula());
       return formula;
@@ -393,8 +382,8 @@ MarkdownDomNode* DomBuilder::MakeInline(const MarkdownInlineNode& node) {
 }  // namespace
 
 MarkdownDomNode* MarkdownParserDiscount::Parse(std::string_view source, void*) {
-  nodes_.clear();
-  return DomBuilder(nodes_, source, enable_syntax_completion_).Build();
+  tree_ = std::make_unique<MarkdownDomTree>();
+  return DomBuilder(*tree_, source, enable_syntax_completion_).Build();
 }
 
 }  // namespace serval::markdown

@@ -4,14 +4,18 @@
 
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_PARSER_MARKDOWN_DOM_NODE_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_PARSER_MARKDOWN_DOM_NODE_H_
+
+#include <cstddef>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-#include "markdown/utils/markdown_node.h"
 
 #include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_definition.h"
+#include "markdown/utils/markdown_node.h"
+
 namespace serval::markdown {
 enum class MarkdownDomType : uint8_t {
   kUndefined,
@@ -226,5 +230,37 @@ class MarkdownDomPlaceHolder final : public MarkdownDomNode {
  protected:
   void* ud_{nullptr};
 };
+
+// The tree owns every node it creates, including detached nodes. Links are
+// non-owning, so node addresses stay stable and destruction is non-recursive.
+class L_EXPORT MarkdownDomTree {
+ public:
+  MarkdownDomTree() { CreateNode(MarkdownDomType::kSource); }
+  MarkdownDomTree(const MarkdownDomTree&) = delete;
+  MarkdownDomTree& operator=(const MarkdownDomTree&) = delete;
+
+  MarkdownDomNode* GetRoot() { return nodes_.front().get(); }
+  const MarkdownDomNode* GetRoot() const { return nodes_.front().get(); }
+  size_t GetNodeCount() const { return nodes_.size(); }
+
+  template <typename T = MarkdownDomNode, typename... Args>
+  T* CreateNode(Args&&... args) {
+    auto node = std::make_unique<T>(std::forward<Args>(args)...);
+    auto* result = node.get();
+    nodes_.push_back(std::move(node));
+    return result;
+  }
+
+  template <typename T = MarkdownDomNode, typename... Args>
+  T* AppendChild(MarkdownDomNode* parent, Args&&... args) {
+    auto* child = CreateNode<T>(std::forward<Args>(args)...);
+    parent->AppendChild(child);
+    return child;
+  }
+
+ private:
+  std::vector<std::unique_ptr<MarkdownDomNode>> nodes_;
+};
+
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_PARSER_MARKDOWN_DOM_NODE_H_

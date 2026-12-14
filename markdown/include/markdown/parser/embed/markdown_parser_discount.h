@@ -7,7 +7,6 @@
 
 #include <memory>
 #include <string_view>
-#include <vector>
 
 #include "markdown/parser/markdown_dom_node.h"
 #include "markdown/parser/markdown_parser.h"
@@ -25,7 +24,7 @@ class L_EXPORT MarkdownParserDiscount final : public MarkdownParser {
 
  private:
   bool enable_syntax_completion_;
-  std::vector<std::unique_ptr<MarkdownDomNode>> nodes_;
+  std::unique_ptr<MarkdownDomTree> tree_;
 };
 
 }  // namespace serval::markdown
