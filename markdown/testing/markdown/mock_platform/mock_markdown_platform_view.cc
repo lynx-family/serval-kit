@@ -45,8 +45,7 @@ void MockMarkdownPlatformView::Align(float left, float top) {
   align_position_ = {left, top};
 }
 
-void MockMarkdownPlatformView::Draw(tttext::ICanvasHelper* canvas, float x,
-                                    float y) {
+void MockMarkdownPlatformView::Draw(MarkdownCanvas* canvas, float x, float y) {
   needs_draw_ = false;
 }
 
@@ -86,8 +85,7 @@ void MockMarkdownCustomView::Align(float left, float top) {
   }
 }
 
-void MockMarkdownCustomView::Draw(tttext::ICanvasHelper* canvas, float x,
-                                  float y) {
+void MockMarkdownCustomView::Draw(MarkdownCanvas* canvas, float x, float y) {
   MockMarkdownPlatformView::Draw(canvas, x, y);
   reinterpret_cast<MockMarkdownCanvas*>(canvas)->BeginViewDraw(
       view_id_, view_name_.c_str());
@@ -107,7 +105,7 @@ MeasureResult MockMarkdownCustomView::OnMeasure(MeasureSpec spec) {
   return result;
 }
 
-void MockInlineView::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
+void MockInlineView::Draw(MarkdownCanvas* canvas, float x, float y) {
   static_cast<MockMarkdownCanvas*>(canvas)->DrawView(id_.c_str(), x, y,
                                                      x + width_, y + height_);
 }
@@ -244,8 +242,7 @@ MeasureResult MockMarkdownMainView::OnMeasure(MeasureSpec spec) {
   return MockMarkdownCustomView::OnMeasure(spec);
 }
 
-void MockMarkdownMainView::Draw(tttext::ICanvasHelper* canvas, float x,
-                                float y) {
+void MockMarkdownMainView::Draw(MarkdownCanvas* canvas, float x, float y) {
   if (!needs_draw_)
     return;
   MockMarkdownCustomView::Draw(canvas, x, y);

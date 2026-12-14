@@ -27,9 +27,9 @@ std::shared_ptr<MarkdownDocument> CreateDocumentWithQuoteBorder(
       "paragraph after quote\n\n"
       "another paragraph after quote");
   measurer.Measure({.width_ = 240,
-                    .width_mode_ = tttext::LayoutMode::kDefinite,
+                    .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
                     .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
-                    .height_mode_ = tttext::LayoutMode::kIndefinite});
+                    .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE});
   return measurer.GetDocument();
 }
 
@@ -134,8 +134,7 @@ TEST(MarkdownViewRendererTest, VisibleRenderRectUsesTableViewportWidth) {
   measurer.SetContent(
       "| first | second | third |\n| --- | --- | --- |\n"
       "| content | content | content |\n");
-  measurer.Measure(
-      {.width_ = 200, .width_mode_ = tttext::LayoutMode::kDefinite});
+  measurer.Measure({.width_ = 200, .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
   MockMarkdownMainView main_view(context);
   MarkdownViewRenderer renderer;
   renderer.SetViewContainerHandle(&main_view);
@@ -154,8 +153,7 @@ TEST(MarkdownViewRendererTest, VisibleRenderRectUsesRenderedDocument) {
   auto context = CreateTestMarkdownSharedContext();
   MarkdownViewMeasurer measurer(context);
   measurer.SetContent("first paragraph\n\nsecond paragraph");
-  measurer.Measure(
-      {.width_ = 240, .width_mode_ = tttext::LayoutMode::kDefinite});
+  measurer.Measure({.width_ = 240, .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
   auto rendered_document = measurer.GetDocument();
   MockMarkdownMainView main_view(context);
   MarkdownViewRenderer renderer;
@@ -163,8 +161,7 @@ TEST(MarkdownViewRendererTest, VisibleRenderRectUsesRenderedDocument) {
   renderer.SetDocument(rendered_document);
   const auto rendered_rect = renderer.GetVisibleRenderRect();
 
-  measurer.Measure(
-      {.width_ = 120, .width_mode_ = tttext::LayoutMode::kDefinite});
+  measurer.Measure({.width_ = 120, .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
   ASSERT_NE(rendered_document, measurer.GetDocument());
   EXPECT_EQ(renderer.GetVisibleRenderRect(), rendered_rect);
 
@@ -219,8 +216,7 @@ TEST(MarkdownViewRendererTest, PublishesCustomTruncationBoundsWithoutAlign) {
   measurer.SetStyle(style);
   measurer.SetContent("first paragraph\n\nsecond paragraph\n\nthird paragraph");
   measurer.SetTextMaxLines(2);
-  measurer.Measure(
-      {.width_ = 300, .width_mode_ = tttext::LayoutMode::kDefinite});
+  measurer.Measure({.width_ = 300, .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
 
   auto document = measurer.GetDocument();
   auto truncation = std::static_pointer_cast<MockInlineView>(

@@ -29,7 +29,7 @@ class L_EXPORT MarkdownSelectionHandle final : public MarkdownDrawable {
         handle_shape_(shape),
         text_height_(0) {}
   ~MarkdownSelectionHandle() override = default;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
   void SetSize(float size) { size_ = size; }
   void SetColor(uint32_t color) { color_ = color; }
   void SetTextHeight(float height) { text_height_ = height; }
@@ -55,7 +55,7 @@ class L_EXPORT MarkdownSelectionHighlight final : public MarkdownDrawable {
   MarkdownSelectionHighlight() = default;
   ~MarkdownSelectionHighlight() override = default;
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
   void SetRects(const std::vector<RectF>& rects) {
     selection_rects_ = rects;

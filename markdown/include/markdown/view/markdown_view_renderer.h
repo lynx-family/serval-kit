@@ -21,7 +21,7 @@ class MarkdownViewRenderer {
       : main_view_(main_view) {}
   ~MarkdownViewRenderer() = default;
 
-  void Draw(tttext::ICanvasHelper* canvas, float left, float top) const;
+  void Draw(MarkdownCanvas* canvas, float left, float top) const;
   void SetDocument(std::shared_ptr<MarkdownDocument> document);
   const std::shared_ptr<MarkdownDocument>& GetDocument() const;
   // Render-thread viewport: the rendered page bounds intersected with the

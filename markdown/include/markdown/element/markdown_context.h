@@ -37,12 +37,11 @@ class MarkdownContext {
     return harmony_shaper_force_low_api_;
   }
 
-  tttext::TextLayout* GetTextLayout() const {
+  MarkdownTextEngine GetTextLayout() const {
     return platform_ == nullptr ? nullptr : platform_->GetTextLayout();
   }
 
-  MarkdownCanvasExtend* GetMarkdownCanvasExtend(
-      tttext::ICanvasHelper* canvas) const {
+  MarkdownCanvasExtend* GetMarkdownCanvasExtend(MarkdownCanvas* canvas) const {
     return platform_ == nullptr ? nullptr
                                 : platform_->GetMarkdownCanvasExtend(canvas);
   }

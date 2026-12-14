@@ -287,13 +287,8 @@ public final class MarkdownMeasurer {
   IMarkdownViewHandle loadInlineView(String id) {
     return mLoader == null ? null : mLoader.loadInlineView(id);
   }
-  long loadFont(String family, int weight, int style) {
-    if (mLoader == null)
-      return 0;
-    Typeface typeface = mLoader.loadFont(family, weight, style);
-    return typeface == null
-        ? 0
-        : mResourceManager.add(typeface, family, weight, style).mIndex;
+  Typeface loadFont(String family, int weight, int style) {
+    return mLoader == null ? null : mLoader.loadFont(family, weight, style);
   }
   void onParseEnd() {
     if (mEventListener != null)

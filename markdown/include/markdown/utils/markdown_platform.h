@@ -10,19 +10,15 @@ class MarkdownCanvasExtend;
 class MarkdownPlatform {
  public:
   virtual ~MarkdownPlatform() = default;
-  virtual tttext::TextLayout* GetTextLayout() = 0;
-  static float GetMdLayoutRegionWidth(tttext::LayoutRegion* region) {
-    return region->GetWidthMode() == tttext::LayoutMode::kDefinite
-               ? region->GetPageWidth()
-               : region->GetLayoutedWidth();
+  virtual MarkdownTextEngine GetTextLayout() = 0;
+  static float GetMdLayoutRegionWidth(const MarkdownTextRegion* region) {
+    return region ? region->Width() : 0;
   }
-  static float GetMdLayoutRegionHeight(tttext::LayoutRegion* region) {
-    return region->GetHeightMode() == tttext::LayoutMode::kDefinite
-               ? region->GetPageHeight()
-               : region->GetLayoutedHeight();
+  static float GetMdLayoutRegionHeight(const MarkdownTextRegion* region) {
+    return region ? region->Height() : 0;
   }
   virtual MarkdownCanvasExtend* GetMarkdownCanvasExtend(
-      tttext::ICanvasHelper* /*canvas*/) {
+      MarkdownCanvas* /*canvas*/) {
     return nullptr;
   }
 };

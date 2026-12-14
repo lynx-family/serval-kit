@@ -46,4 +46,5 @@ target_link_libraries(serval_markdown_skity_demo PUBLIC
         markdown
         lynxtextra
         skity
+        skity::capi
 )

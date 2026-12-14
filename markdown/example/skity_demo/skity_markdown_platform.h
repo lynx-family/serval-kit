@@ -5,8 +5,6 @@
 #ifndef MARKDOWN_EXAMPLE_SKITY_DEMO_SKITY_MARKDOWN_PLATFORM_H_
 #define MARKDOWN_EXAMPLE_SKITY_DEMO_SKITY_MARKDOWN_PLATFORM_H_
 
-#include <textra/fontmgr_collection.h>
-
 #include <filesystem>
 #include <memory>
 
@@ -21,19 +19,15 @@ class SkityMarkdownPlatform final : public MarkdownPlatform {
   explicit SkityMarkdownPlatform(std::filesystem::path font_root);
   ~SkityMarkdownPlatform() override = default;
 
-  tttext::TextLayout* GetTextLayout() override;
+  MarkdownTextEngine GetTextLayout() override;
   MarkdownCanvasExtend* GetMarkdownCanvasExtend(
-      tttext::ICanvasHelper* canvas) override;
+      MarkdownCanvas* canvas) override;
 
   SkityDemoFontManager* GetFontManager() const;
 
  private:
-  static tttext::FontmgrCollection MakeFontCollection(
-      const std::shared_ptr<SkityDemoFontManager>& font_manager);
-
   std::shared_ptr<SkityDemoFontManager> font_manager_;
-  tttext::FontmgrCollection font_collection_;
-  tttext::TextLayout text_layout_;
+  MarkdownTextEngine text_layout_;
 };
 
 }  // namespace serval::markdown::example

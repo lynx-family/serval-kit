@@ -15,7 +15,6 @@
 namespace serval::markdown {
 
 void MarkdownDrawer::DrawPage(const serval::markdown::MarkdownPage& page) {
-  tttext::LayoutDrawer drawer(canvas_);
   canvas_->Save();
   canvas_->ClipRect(0, 0, std::min(page.GetLayoutWidth(), page.max_width_),
                     std::min(page.GetLayoutHeight(), page.max_height_), true);
@@ -48,7 +47,7 @@ void MarkdownDrawer::DrawPage(const serval::markdown::MarkdownPage& page) {
     if (region->border_ != nullptr) {
       DrawBorder(*region->border_);
     }
-    DrawRegion(*region, &drawer);
+    DrawRegion(*region);
     canvas_->Restore();
     if (terminated_) {
       break;
@@ -66,7 +65,6 @@ void MarkdownDrawer::DrawRegion(const MarkdownPage& page,
                                 uint32_t region_index) {
   if (region_index >= page.regions_.size())
     return;
-  tttext::LayoutDrawer drawer(canvas_);
   canvas_->Save();
   const auto* region = page.regions_[region_index].get();
   auto region_rect = page.GetRegionRect(region_index);
@@ -96,7 +94,7 @@ void MarkdownDrawer::DrawRegion(const MarkdownPage& page,
   if (region->border_ != nullptr) {
     DrawBorder(*region->border_);
   }
-  DrawRegion(*region, &drawer);
+  DrawRegion(*region);
   canvas_->Restore();
   for (const auto& attachment : attachments) {
     if (attachment->attachment_layer_ == AttachmentLayer::kForeGround) {
@@ -196,8 +194,7 @@ void MarkdownDrawer::DrawBorder(
 }
 
 void MarkdownDrawer::DrawRegion(
-    const serval::markdown::MarkdownPageRegion& region,
-    tttext::LayoutDrawer* drawer) {
+    const serval::markdown::MarkdownPageRegion& region) {
   if (terminated_) {
     return;
   }
@@ -207,11 +204,11 @@ void MarkdownDrawer::DrawRegion(
   if (type == MarkdownElementType::kParagraph) {
     auto* para_region =
         reinterpret_cast<const MarkdownPageParagraphRegion*>(&region);
-    DrawTextRegion(para_region->region_.get(), drawer);
+    DrawTextRegion(para_region->region_.get());
   } else if (type == MarkdownElementType::kTable) {
     auto* table_region =
         reinterpret_cast<const MarkdownPageTableRegion*>(&region);
-    DrawTable(*table_region->table_, *table_region->element_, drawer,
+    DrawTable(*table_region->table_, *table_region->element_,
               table_region->table_->GetRowCount());
   }
   canvas_->Restore();
@@ -345,8 +342,7 @@ void MarkdownDrawer::DrawCellBackground(const MarkdownTableRegion& table,
 
 void MarkdownDrawer::DrawTable(
     const serval::markdown::MarkdownTableRegion& table,
-    const MarkdownElement& element, tttext::LayoutDrawer* drawer,
-    int32_t row_count) {
+    const MarkdownElement& element, int32_t row_count) {
   if (table.Empty() || terminated_) {
     return;
   }
@@ -378,7 +374,7 @@ void MarkdownDrawer::DrawTable(
       canvas_->Translate(cell.cell_rect_.GetLeft() + cell.region_offset_.x_,
                          cell.cell_rect_.GetTop() + cell.region_offset_.y_);
       if (cell.region_ != nullptr) {
-        DrawTextRegion(cell.region_.get(), drawer);
+        DrawTextRegion(cell.region_.get());
       }
       canvas_->Restore();
     }
@@ -386,10 +382,9 @@ void MarkdownDrawer::DrawTable(
   canvas_->Restore();
 }
 
-void MarkdownDrawer::DrawTextRegion(tttext::LayoutRegion* page,
-                                    tttext::LayoutDrawer* drawer) {
+void MarkdownDrawer::DrawTextRegion(MarkdownTextRegion* page) {
   if (page != nullptr) {
-    drawer->DrawLayoutPage(page);
+    canvas_->DrawRegion(page->get());
   }
 }
 

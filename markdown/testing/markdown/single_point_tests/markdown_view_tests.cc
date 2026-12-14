@@ -37,9 +37,9 @@ class CountingMarkdownEventListener : public MarkdownEventListener {
 MeasureSpec MakeMeasureSpec() {
   return {
       .width_ = 200,
-      .width_mode_ = tttext::LayoutMode::kDefinite,
+      .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
       .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
-      .height_mode_ = tttext::LayoutMode::kIndefinite,
+      .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE,
   };
 }
 
@@ -463,9 +463,9 @@ TEST(MarkdownViewTest, SelectionChangeRequestsSubviewDrawWithoutMeasure) {
   view->SetContent("selectable text");
   view->SetEnableSelection(true);
   main_view.Measure({.width_ = 200,
-                     .width_mode_ = tttext::LayoutMode::kDefinite,
+                     .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
                      .height_ = 200,
-                     .height_mode_ = tttext::LayoutMode::kAtMost});
+                     .height_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST});
   main_view.Align(0, 0);
   main_view.OnVSync(0);
   size_t selection_view_count = 0;

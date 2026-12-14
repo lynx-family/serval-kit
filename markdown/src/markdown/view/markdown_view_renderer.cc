@@ -24,7 +24,7 @@ constexpr size_t kRegionViewPoolCapacity = 16;
 class MarkdownRegionPlaceholderDrawable final : public MarkdownDrawable {
  public:
   ~MarkdownRegionPlaceholderDrawable() override = default;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {}
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {}
 
  private:
   MeasureResult OnMeasure(MeasureSpec spec) override { return {}; }
@@ -42,7 +42,7 @@ class MarkdownRegionDrawable final : public MarkdownDrawable {
         animation_step_(animation_step) {}
   ~MarkdownRegionDrawable() override = default;
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {
     if (document_ == nullptr || canvas == nullptr) {
       return;
     }
@@ -102,7 +102,7 @@ class MarkdownBorderDrawable final : public MarkdownDrawable {
       : document_(std::move(document)), border_index_(border_index) {}
   ~MarkdownBorderDrawable() override = default;
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {
     if (document_ == nullptr || canvas == nullptr) {
       return;
     }
@@ -639,7 +639,7 @@ void MarkdownViewRenderer::OnNextFrame() {
   UpdateRegionViewsByViewRect();
 }
 
-void MarkdownViewRenderer::Draw(tttext::ICanvasHelper* canvas, float left,
+void MarkdownViewRenderer::Draw(MarkdownCanvas* canvas, float left,
                                 float top) const {
   if (document_ == nullptr) {
     return;

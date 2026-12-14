@@ -17,8 +17,7 @@ namespace serval::markdown {
 MarkdownLayout::MarkdownLayout(MarkdownDocument* document)
     : document_(document),
       context_(document == nullptr ? nullptr : document->GetContextPtr()) {
-  text_context_.SetHarmonyShaperForceLowAPI(
-      context_ == nullptr || context_->IsHarmonyShaperForceLowAPI());
+  serval::text::CreateHandle(text_context_, textra_text_context_create);
 }
 std::pair<float, float> MarkdownLayout::Layout(float width, float height,
                                                int text_max_lines) {
@@ -57,7 +56,7 @@ std::pair<float, float> MarkdownLayout::Layout(float width, float height,
         width, height);
     if (custom_typewriter_cursor != nullptr) {
       custom_typewriter_cursor->Measure(
-          {.width_ = width, .width_mode_ = tttext::LayoutMode::kAtMost});
+          {.width_ = width, .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST});
       page_->SetCustomTypewriterCursor(std::move(custom_typewriter_cursor));
     }
   }
@@ -232,7 +231,7 @@ std::unique_ptr<MarkdownPageRegion> MarkdownLayout::LayoutElement(
   if (paragraph.ScrollX()) {
     region_width = paragraph.GetBlockStyle().max_width_ > 0
                        ? paragraph.GetBlockStyle().max_width_
-                       : std::numeric_limits<float>::max();
+                       : TEXTRA_LAYOUT_MAX_EXTENT;
   }
   float region_bottom = 0;
   float region_right = 0;
@@ -241,13 +240,14 @@ std::unique_ptr<MarkdownPageRegion> MarkdownLayout::LayoutElement(
     auto* para_element = static_cast<MarkdownParagraphElement*>(&paragraph);
     document_->MeasureParagraphDelegates(*para_element, delegate_width,
                                          page_->GetMaxHeight());
-    const auto horizontal_align =
-        para_element->GetParagraph()->GetParagraphStyle().GetHorizontalAlign();
-    auto width_mode =
-        (horizontal_align == tttext::ParagraphHorizontalAlignment::kLeft ||
-         horizontal_align == tttext::ParagraphHorizontalAlignment::kStart)
-            ? tttext::LayoutMode::kAtMost
-            : tttext::LayoutMode::kDefinite;
+    textra_horizontal_alignment_t horizontal_align =
+        TEXTRA_HORIZONTAL_ALIGNMENT_LEFT;
+    textra_paragraph_style_get_horizontal_alignment(
+        para_element->GetParagraph()->style(), &horizontal_align);
+    auto width_mode = (horizontal_align == TEXTRA_HORIZONTAL_ALIGNMENT_LEFT ||
+                       horizontal_align == TEXTRA_HORIZONTAL_ALIGNMENT_START)
+                          ? TEXTRA_LAYOUT_MODE_AT_MOST
+                          : TEXTRA_LAYOUT_MODE_DEFINITE;
     auto region = LayoutParagraph(context_, para_element->GetParagraph(),
                                   region_width, width_mode, region_max_height,
                                   max_lines, paragraph.GetTextOverflow(),
@@ -256,24 +256,21 @@ std::unique_ptr<MarkdownPageRegion> MarkdownLayout::LayoutElement(
       if (para_element->GetLastLineAlign() != MarkdownTextAlign::kUndefined) {
         const auto align = MarkdownParserEmbed::ConvertTextAlign(
             para_element->GetLastLineAlign());
-        for (uint32_t i = 0; i < region->GetLineCount(); i++) {
-          auto* line = region->GetLine(i);
-          if (line->IsLastLineOfParagraph()) {
-            line->ModifyHorizontalAlignment(align);
-          }
+        for (uint32_t i = 0; i < region->LineCount(); i++) {
+          if (region->Line(i).last_line_in_paragraph)
+            textra_text_line_set_horizontal_alignment(region->get(), i, align);
         }
       }
       region_bottom =
           region_top + MarkdownPlatform::GetMdLayoutRegionHeight(region.get());
       region_right =
           region_left + MarkdownPlatform::GetMdLayoutRegionWidth(region.get());
-      page_->line_count_ += region->GetLineCount();
+      page_->line_count_ += region->LineCount();
       if (max_lines > 0 &&
-          (static_cast<int32_t>(region->GetLineCount()) > max_lines)) {
+          (static_cast<int32_t>(region->LineCount()) > max_lines)) {
         page_->full_filled_ = true;
         if (paragraph.GetTextOverflow() == MarkdownTextOverflow::kClip) {
-          region_bottom =
-              region_top + region->GetLine(max_lines - 1)->GetLineBottom();
+          region_bottom = region_top + region->Line(max_lines - 1).bottom;
         }
       }
       auto para_region = std::make_unique<MarkdownPageParagraphRegion>();
@@ -323,7 +320,7 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
   auto table_region = std::make_unique<MarkdownTableRegion>(rows, columns);
   float cell_max_width = table->cell_block_style_.max_width_;
   if (cell_max_width <= 0) {
-    cell_max_width = std::numeric_limits<float>::max();
+    cell_max_width = TEXTRA_LAYOUT_MAX_EXTENT;
   }
   const float cell_width = std::min(delegate_width, cell_max_width);
   // pre-layout
@@ -338,9 +335,9 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
           row, column,
           MarkdownTableRegionCell{
               LayoutParagraph(context, cell.GetParagraph(), width,
-                              tttext::LayoutMode::kAtMost,
-                              std::numeric_limits<float>::max(), -1, overflow,
-                              nullptr, false),
+                              TEXTRA_LAYOUT_MODE_AT_MOST,
+                              TEXTRA_LAYOUT_MAX_EXTENT, -1, overflow, nullptr,
+                              false),
               {},
               {}});
     }
@@ -374,7 +371,7 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
       rest_width -= column_max_width[large_column_start_index];
     }
   }
-  float max_region_width = std::numeric_limits<float>::max();
+  float max_region_width = TEXTRA_LAYOUT_MAX_EXTENT;
   if (large_column_start_index < column_max_width.size()) {
     max_region_width =
         rest_width / (column_max_width.size() - large_column_start_index);
@@ -409,10 +406,10 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
         document_->MeasureParagraphDelegates(*content.element_, column_width,
                                              page_->GetMaxHeight());
       }
-      cell.region_ = LayoutParagraph(
-          context, content.GetParagraph(), column_width,
-          tttext::LayoutMode::kDefinite, std::numeric_limits<float>::max(), -1,
-          overflow, nullptr, false);
+      cell.region_ =
+          LayoutParagraph(context, content.GetParagraph(), column_width,
+                          TEXTRA_LAYOUT_MODE_DEFINITE, TEXTRA_LAYOUT_MAX_EXTENT,
+                          -1, overflow, nullptr, false);
     }
   }
 
@@ -434,10 +431,9 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
           column_width + cell_block.padding_left_ + cell_block.padding_right_,
           row_height + cell_block.padding_top_ + cell_block.padding_bottom_);
       float x_offset = 0;
-      if (content.alignment_ == tttext::ParagraphHorizontalAlignment::kCenter) {
+      if (content.alignment_ == TEXTRA_HORIZONTAL_ALIGNMENT_CENTER) {
         x_offset = (column_width - cell.GetRegionWidth()) / 2;
-      } else if (content.alignment_ ==
-                 tttext::ParagraphHorizontalAlignment::kRight) {
+      } else if (content.alignment_ == TEXTRA_HORIZONTAL_ALIGNMENT_RIGHT) {
         x_offset = (column_width - cell.GetRegionWidth());
       }
       float y_offset = 0;
@@ -467,73 +463,81 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
   return table_region;
 }
 
-std::unique_ptr<tttext::LayoutRegion> MarkdownLayout::LayoutParagraph(
-    MarkdownContext* context, tttext::Paragraph* paragraph, float width,
-    tttext::LayoutMode width_mode, float height, int max_lines,
+std::unique_ptr<MarkdownTextRegion> MarkdownLayout::LayoutParagraph(
+    MarkdownContext* context, MarkdownTextParagraph* paragraph, float width,
+    textra_layout_mode_t width_mode, float height, int max_lines,
     MarkdownTextOverflow overflow, bool* full_filled, bool last) {
-  if (context == nullptr || paragraph == nullptr ||
-      paragraph->GetCharCount() == 0) {
+  if (!context || !paragraph || paragraph->CharCount() == 0 || max_lines == 0)
     return nullptr;
-  }
-  auto* text_layout = context->GetTextLayout();
-  if (text_layout == nullptr) {
-    return nullptr;
-  }
-  text_context_.Reset();
-  text_context_.SetHarmonyShaperForceLowAPI(
-      context->IsHarmonyShaperForceLowAPI());
-  text_context_.SetLastLineCanOverflow(overflow == MarkdownTextOverflow::kClip);
-  auto region = std::make_unique<tttext::LayoutRegion>(
-      width, height, width_mode, tttext::LayoutMode::kAtMost);
-  uint32_t current_para_max_lines =
-      static_cast<int>(paragraph->GetParagraphStyle().GetMaxLines());
-  if (max_lines >= 0 &&
-      static_cast<uint32_t>(max_lines) < current_para_max_lines) {
-    paragraph->GetParagraphStyle().SetMaxLines(max_lines);
-  }
-  tttext::LayoutResult result =
-      text_layout->LayoutEx(paragraph, region.get(), text_context_);
-  paragraph->GetParagraphStyle().SetMaxLines(current_para_max_lines);
-  bool para_full_layout = true;
-  if (result == tttext::LayoutResult::kBreakPage &&
-      paragraph->GetCharCount() > 0 && !region->IsEmpty()) {
-    auto last_line = region->GetLine(region->GetLineCount() - 1);
-    if (last_line->GetParagraph() != paragraph ||
-        last_line->GetEndCharPos() < paragraph->GetCharCount()) {
-      para_full_layout = false;
-    }
-  }
-  if (result == tttext::LayoutResult::kBreakPage &&
-      region->GetLineCount() < current_para_max_lines) {
-    if (!para_full_layout || !last) {
-      if (full_filled != nullptr) {
-        *full_filled = true;
-      }
-    }
-    if (!last && region->GetLineCount() > 0 && para_full_layout) {
-      auto* line = region->GetLine(region->GetLineCount() - 1);
-      line->StripByEllipsis(nullptr);
-      region->UpdateLayoutedSize(line, text_context_);
-    }
-  }
-  if (region->GetLineCount() == 0 ||
-      (MarkdownPlatform::GetMdLayoutRegionHeight(region.get()) > height &&
-       overflow == MarkdownTextOverflow::kEllipsis)) {
-    if (full_filled != nullptr) {
+  auto engine = context->GetTextLayout();
+  if (!engine || paragraph->PrepareLayout() != TEXTRA_STATUS_OK) {
+    if (full_filled)
       *full_filled = true;
-    }
     return nullptr;
-  } else {
-    return region;
   }
+  textra_text_context_reset(text_context_.get());
+  textra_text_context_set_feature(
+      text_context_.get(), TEXTRA_FEATURE_HARMONY_SHAPER_FORCE_LOW_API,
+      context && context->IsHarmonyShaperForceLowAPI());
+  textra_text_context_set_feature(text_context_.get(),
+                                  TEXTRA_FEATURE_LAST_LINE_CAN_OVERFLOW,
+                                  overflow == MarkdownTextOverflow::kClip);
+  auto region = std::make_unique<MarkdownTextRegion>();
+  region->engine = std::move(engine);
+  region->paragraph = paragraph;
+  region->width = std::clamp(width, 0.f, TEXTRA_LAYOUT_MAX_EXTENT);
+  region->height = std::clamp(height, 0.f, TEXTRA_LAYOUT_MAX_EXTENT);
+  region->width_mode = width_mode;
+  region->height_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
+  textra_layout_region_options_t options{};
+  options.struct_size = sizeof(options);
+  options.width = region->width;
+  options.height = region->height;
+  options.width_mode = region->width_mode;
+  options.height_mode = region->height_mode;
+  options.max_lines = max_lines > 0 ? max_lines : 0;
+  auto status = serval::text::CreateHandle(
+      region->handle, textra_layout_region_create, &options);
+  textra_layout_flow_t flow = TEXTRA_LAYOUT_FLOW_NORMAL;
+  if (status == TEXTRA_STATUS_OK)
+    status = paragraph->Layout(region->engine, region->get(),
+                               text_context_.get(), &flow);
+  if (status != TEXTRA_STATUS_OK) {
+    if (full_filled)
+      *full_filled = true;
+    return nullptr;
+  }
+  uint32_t configured_max_lines = 0;
+  textra_paragraph_style_get_max_lines(paragraph->style(),
+                                       &configured_max_lines);
+  const auto line_count = region->LineCount();
+  const bool break_page = flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION;
+  const bool para_full_layout =
+      !break_page ||
+      (line_count != 0 &&
+       region->Line(line_count - 1).end_char >= paragraph->CharCount());
+  if (break_page &&
+      (configured_max_lines == 0 || line_count < configured_max_lines)) {
+    if ((!para_full_layout || !last) && full_filled)
+      *full_filled = true;
+    if (!last && line_count > 0 && para_full_layout)
+      textra_layout_region_apply_ellipsis(region->get(), line_count - 1);
+  }
+  if (line_count == 0 || (region->Height() > height &&
+                          overflow == MarkdownTextOverflow::kEllipsis)) {
+    if (full_filled)
+      *full_filled = true;
+    return nullptr;
+  }
+  return region;
 }
 
 std::pair<float, float> MarkdownLayout::MeasureParagraph(
-    MarkdownContext* context, tttext::Paragraph* paragraph_ptr, float width,
+    MarkdownContext* context, MarkdownTextParagraph* paragraph_ptr, float width,
     float height, int max_lines) {
   MarkdownLayout layout(nullptr);
   auto region = layout.LayoutParagraph(
-      context, paragraph_ptr, width, tttext::LayoutMode::kAtMost, height,
+      context, paragraph_ptr, width, TEXTRA_LAYOUT_MODE_AT_MOST, height,
       max_lines, MarkdownTextOverflow::kClip, nullptr, false);
   return {MarkdownPlatform::GetMdLayoutRegionWidth(region.get()),
           MarkdownPlatform::GetMdLayoutRegionHeight(region.get())};
@@ -544,14 +548,11 @@ void MarkdownLayout::ForceAppendEllipsis(MarkdownPageRegion* region) {
     if (region->element_->GetType() == MarkdownElementType::kParagraph) {
       auto* para_region =
           reinterpret_cast<MarkdownPageParagraphRegion*>(region);
-      if (para_region->region_->GetLineCount() != 0) {
+      if (para_region->region_->LineCount() != 0) {
         auto width_before = MarkdownPlatform::GetMdLayoutRegionWidth(
             para_region->region_.get());
-        auto* last_line = para_region->region_->GetLine(
-            para_region->region_->GetLineCount() - 1);
-        last_line->StripByEllipsis(nullptr);
-        text_context_.Reset();
-        para_region->region_->UpdateLayoutedSize(last_line, text_context_);
+        textra_layout_region_apply_ellipsis(
+            para_region->region_->get(), para_region->region_->LineCount() - 1);
         auto width_delta = MarkdownPlatform::GetMdLayoutRegionWidth(
                                para_region->region_.get()) -
                            width_before;

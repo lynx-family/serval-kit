@@ -17,8 +17,7 @@
 namespace serval::markdown {
 class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
  public:
-  MarkdownCharTypewriterDrawer(MarkdownContext* context,
-                               tttext::ICanvasHelper* canvas,
+  MarkdownCharTypewriterDrawer(MarkdownContext* context, MarkdownCanvas* canvas,
                                int32_t max_char_count,
                                MarkdownResourceLoader* loader,
                                const MarkdownTypewriterCursorStyle& style,
@@ -39,17 +38,15 @@ class MarkdownCharTypewriterDrawer : public MarkdownDrawer {
  protected:
   std::unique_ptr<MarkdownDrawable> CreateEllipsis(float text_size,
                                                    uint32_t color);
-  PointF CalculateCursorPosition(tttext::TextLine* cursor_line,
+  PointF CalculateCursorPosition(const MarkdownLineMetrics* cursor_line,
                                  PointF cursor_position, PointF region_offset,
                                  const MarkdownDrawable* cursor,
                                  float page_width, MarkdownVerticalAlign align);
   void DrawTypewriterCursor();
 
-  void DrawTextRegion(tttext::LayoutRegion* page,
-                      tttext::LayoutDrawer* drawer) override;
+  void DrawTextRegion(MarkdownTextRegion* page) override;
   void DrawTable(const MarkdownTableRegion& table,
-                 const MarkdownElement& element, tttext::LayoutDrawer* drawer,
-                 int32_t row_count) override;
+                 const MarkdownElement& element, int32_t row_count) override;
 
   MarkdownDrawable* LoadTypewriterCursor(float size, uint32_t color);
   int32_t GetAttachmentMaxCharCount(const MarkdownPage& page) const override;

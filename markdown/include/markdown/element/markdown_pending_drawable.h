@@ -20,7 +20,7 @@ class MarkdownParagraphElement;
 
 struct MarkdownEmbedImageOptions {
   std::string caption;
-  tttext::RulerType line_height_rule;
+  textra_line_height_rule_t line_height_rule;
   std::shared_ptr<MarkdownParagraphElement> alt_paragraph;
 };
 
@@ -29,7 +29,7 @@ struct MarkdownImageRequest {
   size_t alt_index;
   float width;
   float height;
-  tttext::Style text_style;
+  serval::text::Style text_style;
   std::optional<MarkdownEmbedImageOptions> embed;
 };
 
@@ -44,7 +44,7 @@ struct MarkdownFormulaRequest {
   size_t alt_index;
   size_t delimiter_size;
   bool display;
-  tttext::Style text_style;
+  serval::text::Style text_style;
 };
 
 struct MarkdownReplacementRequest {
@@ -67,7 +67,7 @@ class MarkdownRunPlaceholder final : public MarkdownDrawable {
                          float list_marker_width = 0)
       : pending_(PendingLoad{document, paragraph, std::move(request)}),
         list_marker_width_(list_marker_width) {}
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  protected:
   MeasureResult OnMeasure(MeasureSpec spec) override;

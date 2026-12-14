@@ -205,7 +205,7 @@ MeasureResult HarmonyView::MeasureNode(ArkUI_NodeHandle node,
 void HarmonyView::Align(float left, float top) {
   Layout(left, top);
 }
-void HarmonyView::Draw(tttext::ICanvasHelper* canvas, float x, float y) {}
+void HarmonyView::Draw(MarkdownCanvas* canvas, float x, float y) {}
 void HarmonyView::OnSetBounds(RectF bounds) {
   // Apply actual geometry in px, including custom nodes created after layout.
   // NODE_SIZE only sets a layout property and requires another measure pass.
@@ -289,7 +289,7 @@ void HarmonyCustomView::OnMeasure(ArkUI_LayoutConstraint* constraint) {
   auto max_width = OH_ArkUI_LayoutConstraint_GetMaxWidth(constraint);
   auto max_height = OH_ArkUI_LayoutConstraint_GetMaxHeight(constraint);
   MeasureSpec spec{.width_ = static_cast<float>(max_width),
-                   .width_mode_ = tttext::LayoutMode::kAtMost,
+                   .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
                    .height_ = static_cast<float>(max_height)};
   auto size = MeasureDrawable(spec);
   if (size.width_ > 1e5f || size.height_ > 1e5f || size.width_ == 0 ||

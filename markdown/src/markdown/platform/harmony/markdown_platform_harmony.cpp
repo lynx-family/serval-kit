@@ -7,35 +7,17 @@
 #include <memory>
 
 #include "markdown/platform/harmony/internal/harmony_markdown_canvas.h"
-#include "textra/fontmgr_collection.h"
-#include "textra/platform_helper.h"
 namespace serval::markdown {
 namespace {
-class TextLayoutManager {
- public:
-  TextLayoutManager()
-      : font_collection_(tttext::PlatformHelper::CreateFontManager(
-            tttext::RenderingBackend::kOHOS)),
-        text_layout_(std::make_unique<tttext::TextLayout>(
-            &font_collection_, tttext::RenderingBackend::kOHOS)) {}
-  ~TextLayoutManager() = default;
-
-  tttext::TextLayout* GetTextLayout() { return text_layout_.get(); }
-
- private:
-  tttext::FontmgrCollection font_collection_;
-  std::unique_ptr<tttext::TextLayout> text_layout_;
-};
-
 class HarmonyMarkdownPlatform final : public MarkdownPlatform {
  public:
-  tttext::TextLayout* GetTextLayout() override {
-    thread_local TextLayoutManager manager;
-    return manager.GetTextLayout();
+  MarkdownTextEngine GetTextLayout() override {
+    thread_local auto engine = CreateNativeMarkdownEngine();
+    return engine;
   }
 
   MarkdownCanvasExtend* GetMarkdownCanvasExtend(
-      tttext::ICanvasHelper* canvas) override {
+      MarkdownCanvas* canvas) override {
     return static_cast<HarmonyMarkdownCanvas*>(canvas);
   }
 };

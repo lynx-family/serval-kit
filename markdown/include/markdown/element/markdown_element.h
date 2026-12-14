@@ -94,7 +94,7 @@ class MarkdownElement {
   void SetLastLineAlign(MarkdownTextAlign align) { last_line_align_ = align; }
 
   size_t AddShapeRunAltText(uint32_t offset_in_element, std::string_view text);
-  void AppendParagraphText(const tttext::Paragraph& paragraph,
+  void AppendParagraphText(const MarkdownTextParagraph& paragraph,
                            uint32_t paragraph_offset_in_element, uint32_t start,
                            uint32_t end, std::string& content) const;
   const std::vector<MarkdownShapeRunAltText>& GetShapeRunAltTexts() const {

@@ -196,9 +196,9 @@ class MarkdownMeasureHostIOS final
   }
   const auto result = native_view_->Measure(
       {.width_ = static_cast<float>(width),
-       .width_mode_ = static_cast<tttext::LayoutMode>(widthMode),
+       .width_mode_ = static_cast<textra_layout_mode_t>(widthMode),
        .height_ = static_cast<float>(height),
-       .height_mode_ = static_cast<tttext::LayoutMode>(heightMode)});
+       .height_mode_ = static_cast<textra_layout_mode_t>(heightMode)});
   return {
       .width = result.width_,
       .height = result.height_,
@@ -372,9 +372,9 @@ class MarkdownMeasureHostIOS final
   measurer.SetTextMaxLines(ConvertMaxLines(maxLines));
   serval::markdown::MeasureSpec spec{
       .width_ = static_cast<float>(maxWidth),
-      .width_mode_ = tttext::LayoutMode::kAtMost,
+      .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
       .height_ = serval::markdown::MeasureSpec::LAYOUT_MAX_SIZE,
-      .height_mode_ = tttext::LayoutMode::kIndefinite,
+      .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE,
   };
   const auto result = measurer.Measure(spec);
   return [[MarkdownMeasureResult alloc]

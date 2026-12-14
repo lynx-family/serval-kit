@@ -56,7 +56,7 @@ class MarkdownPlatformView : public MarkdownDrawable {
   virtual void RequestDraw() = 0;
 
   void Align(float left, float top) override = 0;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override = 0;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override = 0;
 
   // Render-thread API. Updating a native view must not re-enter measure/align.
   void SetBounds(RectF bounds) final {

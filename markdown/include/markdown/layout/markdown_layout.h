@@ -24,10 +24,9 @@ class L_EXPORT MarkdownLayout {
   void SetPaddings(Paddings paddings);
   std::pair<float, float> Layout(float width, float height, int text_max_lines);
 
-  static std::pair<float, float> MeasureParagraph(MarkdownContext* context,
-                                                  tttext::Paragraph* paragraph,
-                                                  float width, float height,
-                                                  int max_lines);
+  static std::pair<float, float> MeasureParagraph(
+      MarkdownContext* context, MarkdownTextParagraph* paragraph, float width,
+      float height, int max_lines);
 
  private:
   void Layout(const std::shared_ptr<MarkdownElement>& paragraph, int max_lines,
@@ -48,9 +47,9 @@ class L_EXPORT MarkdownLayout {
       MarkdownContext* context, MarkdownTable* table, float width, float height,
       float min_width, float delegate_width, int max_lines,
       MarkdownTextOverflow overflow, bool* full_filled);
-  std::unique_ptr<tttext::LayoutRegion> LayoutParagraph(
-      MarkdownContext* context, tttext::Paragraph* paragraph, float width,
-      tttext::LayoutMode width_mode, float height, int max_lines,
+  std::unique_ptr<MarkdownTextRegion> LayoutParagraph(
+      MarkdownContext* context, MarkdownTextParagraph* paragraph, float width,
+      textra_layout_mode_t width_mode, float height, int max_lines,
       MarkdownTextOverflow overflow, bool* full_filled, bool last);
 
  private:
@@ -62,7 +61,7 @@ class L_EXPORT MarkdownLayout {
   MarkdownDocument* document_{nullptr};
   MarkdownContext* context_{nullptr};
   std::shared_ptr<MarkdownPage> page_{nullptr};
-  tttext::TTTextContext text_context_{};
+  serval::text::Context text_context_;
 };
 }  // namespace serval::markdown
 #endif  // MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_H_

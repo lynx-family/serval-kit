@@ -17,7 +17,7 @@
 namespace serval::markdown {
 
 struct MarkdownSelectionRegion {
-  tttext::LayoutRegion* region_;
+  MarkdownTextRegion* region_;
   int32_t char_pos_offset_;
   int32_t char_count_;
   PointF offset_;
@@ -87,9 +87,8 @@ class L_EXPORT MarkdownSelection {
          (region->scroll_x_ ? region->scroll_x_offset_ : 0.f);
     if (region->element_->GetType() == MarkdownElementType::kParagraph) {
       return GetCharPosInLineByX(
-          reinterpret_cast<MarkdownPageParagraphRegion*>(region)
-              ->region_->GetLine(line_index),
-          x);
+          reinterpret_cast<MarkdownPageParagraphRegion*>(region)->region_.get(),
+          line_index, x);
     } else if (region->element_->GetType() == MarkdownElementType::kTable) {
       return FindTableColumnIndex(
           reinterpret_cast<MarkdownPageTableRegion*>(region)->table_.get(), x);
@@ -114,17 +113,22 @@ class L_EXPORT MarkdownSelection {
     }
     auto line_index = FindRegionLineIndex(cell.region_.get(), pos.y_);
     auto char_index =
-        GetCharPosInLineByX(cell.region_->GetLine(line_index), pos.x_);
+        GetCharPosInLineByX(cell.region_.get(), line_index, pos.x_);
     return {line_index, char_index};
   }
-  static int GetCharPosInLineByX(tttext::TextLine* line, float x) {
-    if (line == nullptr || line->GetCharCount() == 0) {
+  static int GetCharPosInLineByX(MarkdownTextRegion* region, uint32_t index,
+                                 float x) {
+    uint32_t position = 0;
+    if (!region || textra_text_line_hit_test(region->get(), index, x,
+                                             &position) != TEXTRA_STATUS_OK)
       return 0;
-    }
-    return std::clamp(static_cast<int>(line->GetCharPosByCoordinateX(x)), 0,
-                      static_cast<int>(line->GetCharCount() - 1));
+    const auto line = region->Line(index);
+    if (line.end_char <= line.start_char)
+      return 0;
+    return std::clamp(static_cast<int>(position - line.start_char), 0,
+                      static_cast<int>(line.end_char - line.start_char - 1));
   }
-  static int FindRegionLineIndex(tttext::LayoutRegion* region, float y);
+  static int FindRegionLineIndex(MarkdownTextRegion* region, float y);
   static int FindTableRowIndex(MarkdownTableRegion* table, float y);
   static int FindTableColumnIndex(MarkdownTableRegion* table, float x);
 
@@ -135,9 +139,9 @@ class L_EXPORT MarkdownSelection {
                                                   PointF offset, RectType type,
                                                   RectCoordinate coordinate);
   static void GetLayoutRegionSelectionRectByCharPos(
-      tttext::LayoutRegion* region, int32_t char_pos_start,
-      int32_t char_pos_end, std::vector<RectF>* rect_ptr, PointF offset,
-      RectType type, RectCoordinate coordinate, RectF clip_rect);
+      MarkdownTextRegion* region, int32_t char_pos_start, int32_t char_pos_end,
+      std::vector<RectF>* rect_ptr, PointF offset, RectType type,
+      RectCoordinate coordinate, RectF clip_rect);
   static void GetTableSelectionRectByCharPos(
       MarkdownTable* table, MarkdownTableRegion* region, int32_t char_pos_start,
       int32_t char_pos_end, std::vector<RectF>* rect_ptr, PointF offset,
@@ -147,20 +151,17 @@ class L_EXPORT MarkdownSelection {
                                             int32_t char_pos_start,
                                             int32_t char_pos_end,
                                             std::string* content);
-  static void GetLayoutRegionContentByCharPos(tttext::LayoutRegion* region,
-                                              int32_t char_pos_start,
-                                              int32_t char_pos_end,
-                                              std::string* content,
-                                              const MarkdownElement& element,
-                                              int32_t offset_in_element,
-                                              bool need_add_space);
+  static void GetLayoutRegionContentByCharPos(
+      MarkdownTextRegion* region, int32_t char_pos_start, int32_t char_pos_end,
+      std::string* content, const MarkdownElement& element,
+      int32_t offset_in_element, bool need_add_space);
   static void GetTableContentByCharPos(const MarkdownTableElement& element,
                                        MarkdownTableRegion* region,
                                        int32_t char_pos_start,
                                        int32_t char_pos_end,
                                        std::string* content);
 
-  static Range GetSentenceOfChar(tttext::Paragraph* paragraph,
+  static Range GetSentenceOfChar(MarkdownTextParagraph* paragraph,
                                  int32_t char_pos);
   static RectF ClipRect(RectF origin, RectF clip) {
     float left = std::max(origin.GetLeft(), clip.GetLeft());

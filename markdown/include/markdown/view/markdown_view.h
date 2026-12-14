@@ -131,7 +131,7 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
   int32_t CharOffsetToSourceOffset(int32_t char_offset) const;
   int32_t SourceOffsetToCharOffset(int32_t source_offset) const;
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
   void Align(float x, float y) override;
 
   float GetMeasureWidth() const { return measurer_.GetMeasuredSize().width_; }

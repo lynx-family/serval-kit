@@ -47,7 +47,8 @@ class AndroidMarkdownMeasurer : public MarkdownResourceLoader,
   std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id_selector,
                                                    float max_width,
                                                    float max_height) override;
-  void* LoadFont(const char* family, MarkdownFontWeight weight) override;
+  serval::text::FontDescriptor LoadFont(const char* family,
+                                        MarkdownFontWeight weight) override;
   std::shared_ptr<MarkdownDrawable> LoadFormula(const char* formula,
                                                 float font_size, uint32_t color,
                                                 float max_width,
@@ -78,7 +79,7 @@ class AndroidMarkdownMeasurer : public MarkdownResourceLoader,
   int LoadImage(const char* source);
   SizeF GetImageSize(int32_t id);
   std::shared_ptr<AndroidMarkdownView> LoadInlineView(const char* id);
-  int64_t LoadFont(const char* family, int32_t weight, int32_t style);
+  jobject LoadFont(const char* family, int32_t weight, int32_t style);
 
   std::shared_ptr<MarkdownView> view_;
   android::ScopedWeakGlobalJavaRef<jobject> measurer_ref_;
