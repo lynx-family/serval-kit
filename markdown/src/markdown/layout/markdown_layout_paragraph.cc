@@ -75,8 +75,11 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
                                      text_context);
   style.SetMaxLines(max_lines);
   const auto lines = region_->GetLineCount();
-  const auto char_count =
-      lines ? region_->GetLine(lines - 1)->GetEndCharPos() : 0;
+  auto* last_line = lines ? region_->GetLine(lines - 1) : nullptr;
+  if (last_line && last_line_alignment_) {
+    last_line->ModifyHorizontalAlignment(*last_line_alignment_);
+  }
+  const auto char_count = last_line ? last_line->GetEndCharPos() : 0;
   const bool overflow =
       region_->DidExceedMaxLines() ||
       (region_->IsFullFilled() &&

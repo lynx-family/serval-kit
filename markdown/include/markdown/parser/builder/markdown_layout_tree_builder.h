@@ -66,6 +66,8 @@ class L_EXPORT MarkdownLayoutTreeBuilder {
   tttext::ParagraphStyle ParagraphStyle(
       const MarkdownBaseStylePart& base) const;
   void ApplyParagraphStyle(const MarkdownBaseStylePart& base,
+                           LayoutParagraph& paragraph) const;
+  void ApplyParagraphStyle(const MarkdownBaseStylePart& base,
                            tttext::ParagraphStyle& paragraph) const;
   void ApplyTextStyle(const MarkdownBaseStylePart& base,
                       tttext::Style& text) const;

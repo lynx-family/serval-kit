@@ -6,6 +6,7 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_PARAGRAPH_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,7 @@ class LayoutParagraph : public LayoutBlock {
         paragraph_style_(style) {}
 
   tttext::ParagraphStyle paragraph_style_;
+  std::optional<tttext::ParagraphHorizontalAlignment> last_line_alignment_;
   // Resolved [start, end) character offsets within this paragraph.
   struct Link {
     Range range_;

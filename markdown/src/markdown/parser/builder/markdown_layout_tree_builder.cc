@@ -295,7 +295,7 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
     SetBox(paragraph, style_.normal_text_.block_);
   }
   paragraph->SetSourceRange(node.GetSourceRange());
-  ApplyParagraphStyle(*base, paragraph->paragraph_style_);
+  ApplyParagraphStyle(*base, *paragraph);
   paragraph->space_after_ = std::max(0.f, base->paragraph_space_);
 
   const auto* only_child =
@@ -329,8 +329,8 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
 void MarkdownLayoutTreeBuilder::BuildBlockPlaceholder(
     LayoutBlock* parent, MarkdownDomNode& node,
     const MarkdownBaseStylePart& base) {
-  auto* paragraph =
-      tree_.AppendChild<LayoutParagraph>(parent, ParagraphStyle(base));
+  auto* paragraph = tree_.AppendChild<LayoutParagraph>(parent);
+  ApplyParagraphStyle(base, *paragraph);
   paragraph->SetSourceRange(node.GetSourceRange());
   MarkdownLayoutInlineBuilder inlines(*this, paragraph);
   inlines.AppendFormulaOrReplacement(
@@ -364,6 +364,15 @@ tttext::ParagraphStyle MarkdownLayoutTreeBuilder::ParagraphStyle(
   tttext::ParagraphStyle paragraph;
   ApplyParagraphStyle(base, paragraph);
   return paragraph;
+}
+
+void MarkdownLayoutTreeBuilder::ApplyParagraphStyle(
+    const MarkdownBaseStylePart& base, LayoutParagraph& paragraph) const {
+  ApplyParagraphStyle(base, paragraph.paragraph_style_);
+  if (base.last_line_alignment_ != MarkdownTextAlign::kUndefined) {
+    paragraph.last_line_alignment_ =
+        MarkdownParserEmbed::ConvertTextAlign(base.last_line_alignment_);
+  }
 }
 
 void MarkdownLayoutTreeBuilder::ApplyParagraphStyle(
@@ -410,7 +419,7 @@ void MarkdownLayoutTreeBuilder::ApplyStandaloneStyle(
     LayoutParagraph& paragraph, const MarkdownBaseStylePart& base,
     const MarkdownBlockStylePart& block, const MarkdownBorderStylePart& border,
     const MarkdownBackgroundStylePart& background) const {
-  ApplyParagraphStyle(base, paragraph.paragraph_style_);
+  ApplyParagraphStyle(base, paragraph);
   if (base.paragraph_space_ >= 0) {
     paragraph.space_after_ = base.paragraph_space_;
   }

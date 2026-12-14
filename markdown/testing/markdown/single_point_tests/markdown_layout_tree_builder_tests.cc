@@ -911,5 +911,62 @@ TEST(MarkdownLayoutTreeBuilderTest, ReadsPunctuationBreaksOnEachLayout) {
   }
 }
 
+TEST(MarkdownLayoutTreeBuilderTest, AlignsLastVisibleLineOfJustifiedParagraph) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  auto& base = style.normal_text_.base_;
+  base.font_size_ = 10;
+  base.line_height_ = 12;
+  base.text_align_ = MarkdownTextAlign::kJustify;
+  base.last_line_alignment_ = MarkdownTextAlign::kRight;
+  MarkdownParserDiscount parser;
+  auto tree =
+      MarkdownLayoutTreeBuilder::Build(parser.Parse("甲**乙**丙丁"), style);
+  tree->Layout({35, 100, -1, context.get()});
+  auto render = tree->BuildRenderTree();
+  const auto* region =
+      static_cast<const RenderParagraph*>(render->GetNode(1))->GetRegion();
+  ASSERT_EQ(region->GetLineCount(), 2u);
+  EXPECT_FLOAT_EQ(region->GetLine(0)->GetLineLeft(), 0);
+  EXPECT_FLOAT_EQ(region->GetLine(0)->GetLineRight(), 35);
+  EXPECT_FLOAT_EQ(region->GetLine(1)->GetLineRight(), 35);
+
+  tree->Layout({60, 100, -1, context.get()});
+  const auto* paragraph =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  ASSERT_EQ(paragraph->GetLayoutBox().line_count_, 1);
+  EXPECT_FLOAT_EQ(paragraph->GetFirstLine()->GetLineLeft(), 20);
+  EXPECT_FLOAT_EQ(paragraph->GetFirstLine()->GetLineRight(), 60);
+  EXPECT_FLOAT_EQ(region->GetLine(1)->GetLineRight(), 35);
+
+  tree->Layout({35, 100, 1, context.get()});
+  ASSERT_EQ(paragraph->GetLayoutBox().line_count_, 1);
+  EXPECT_TRUE(paragraph->GetLayoutBox().overflow_);
+  EXPECT_GT(paragraph->GetFirstLine()->GetLineLeft(), 0);
+  EXPECT_FLOAT_EQ(paragraph->GetFirstLine()->GetLineRight(), 35);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest,
+     StandaloneParagraphInheritsLastLineAlignment) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.normal_text_.base_.last_line_alignment_ = MarkdownTextAlign::kEnd;
+  auto& card = style.span_styles_["card"];
+  MarkdownStyleInitializer::InitializeSpanStyle(&card);
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("<p class='card'>Hi</p>");
+  for (const auto& [align, offset] :
+       {std::pair{MarkdownTextAlign::kUndefined, 1.f},
+        std::pair{MarkdownTextAlign::kCenter, 0.5f}}) {
+    card.base_.last_line_alignment_ = align;
+    auto tree = MarkdownLayoutTreeBuilder::Build(root, style);
+    tree->Layout({100, 100, -1, context.get()});
+    const auto* paragraph =
+        static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+    const auto* line = paragraph->GetFirstLine();
+    EXPECT_FLOAT_EQ(line->GetLineLeft(), (100 - line->GetLineWidth()) * offset);
+  }
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing
