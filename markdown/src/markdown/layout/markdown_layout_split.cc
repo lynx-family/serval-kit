@@ -9,8 +9,7 @@
 namespace serval::markdown {
 
 LayoutContent LayoutSplit::MeasureContent(const LayoutConstraints& limits) {
-  if (line_style_.line_type_ == MarkdownLineType::kNone ||
-      line_style_.width_ <= 0) {
+  if (!line_style_.IsEnabled()) {
     return {};
   }
   // A separator occupies its full stroke width or is omitted at truncation.

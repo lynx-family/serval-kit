@@ -40,8 +40,7 @@ RenderBlock::RenderBlock(const RectF& rect, const LayoutBlock& source)
 }
 
 bool RenderBlock::CanDrawLine(float length, const MarkdownLineStylePart& line) {
-  return line.line_type_ != MarkdownLineType::kNone && line.width_ > 0 &&
-         length > 2 * LineInset(line);
+  return line.IsEnabled() && length > 2 * LineInset(line);
 }
 
 void RenderBlock::AddLineAttachment(PointF start, PointF end,

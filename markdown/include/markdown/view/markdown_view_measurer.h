@@ -77,7 +77,6 @@ class MarkdownViewMeasurer {
   int32_t content_start_{0};
   int32_t content_end_{std::numeric_limits<int32_t>::max()};
   bool enable_syntax_completion_{false};
-  bool trim_paragraph_spaces_{false};
 
   std::string parser_type_{};
   void* parser_ud_{nullptr};

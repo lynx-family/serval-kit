@@ -50,6 +50,7 @@ class LayoutNode : private MarkdownNode {
   const LayoutNode* GetParent() const {
     return static_cast<const LayoutNode*>(parent_);
   }
+  LayoutNode* GetPrevious() { return static_cast<LayoutNode*>(previous_); }
   const LayoutNode* GetPrevious() const {
     return static_cast<const LayoutNode*>(previous_);
   }
@@ -61,6 +62,7 @@ class LayoutNode : private MarkdownNode {
   const LayoutNode* GetFirstChild() const {
     return static_cast<const LayoutNode*>(first_child_);
   }
+  LayoutNode* GetLastChild() { return static_cast<LayoutNode*>(last_child_); }
   const LayoutNode* GetLastChild() const {
     return static_cast<const LayoutNode*>(last_child_);
   }

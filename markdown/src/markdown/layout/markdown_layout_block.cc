@@ -49,12 +49,15 @@ void LayoutBlock::ApplyRenderStyle(RenderBlock& block) const {
   block.scroll_x_ = scroll_x_;
 }
 
-bool LayoutBlock::NeedsRenderBlock() const {
+bool LayoutBlock::HasBoxDecoration() const {
   const auto& border = box_style_.border_width_;
+  return background_color_ || background_drawable_ || border.top_ ||
+         border.right_ || border.bottom_ || border.left_;
+}
+
+bool LayoutBlock::NeedsRenderBlock() const {
   // Transparent boxes still clip their children to rounded corners.
-  return scroll_x_ || background_color_ || background_drawable_ ||
-         box_style_.border_radius_ > 0 || border.top_ || border.right_ ||
-         border.bottom_ || border.left_;
+  return scroll_x_ || box_style_.border_radius_ > 0 || HasBoxDecoration();
 }
 
 RenderBlock* LayoutBlock::AppendRenderNode(MarkdownRenderTree& tree,

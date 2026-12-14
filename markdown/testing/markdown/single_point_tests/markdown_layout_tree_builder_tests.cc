@@ -1086,5 +1086,188 @@ TEST(MarkdownLayoutTreeBuilderTest, ReadsRootStyleAndOverridesOnlyPadding) {
   }
 }
 
+TEST(MarkdownLayoutTreeBuilderTest, TrimsOnlyOuterParagraphEdgesAtBuildTime) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownViewMeasurer measurer(context);
+  auto style = MakeStyle();
+  style.root_.SetPaddings({1, 7, 2, 9});
+  auto& block = style.normal_text_.block_;
+  block.margin_top_ = 3;
+  block.margin_bottom_ = 5;
+  block.padding_top_ = 4;
+  block.padding_bottom_ = 6;
+  block.margin_left_ = 8;
+  block.padding_right_ = 10;
+  style.normal_text_.base_.paragraph_space_ = 12;
+  measurer.SetStyle(style);
+  const char* text = "a\n\nb\n\nc";
+  measurer.SetContent(text);
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse(text);
+  for (bool trim : {false, true, false}) {
+    measurer.SetTrimParagraphSpaces(trim);
+    const auto size = measurer.Measure({});
+    auto tree = MarkdownLayoutTreeBuilder::Build(source, style, context.get());
+    auto* root = tree->GetRoot();
+    ASSERT_EQ(root->GetChildCount(), 3);
+    const auto* first = static_cast<const LayoutBlock*>(root->GetFirstChild());
+    const auto* middle = static_cast<const LayoutBlock*>(first->GetNext());
+    const auto* last = static_cast<const LayoutBlock*>(root->GetLastChild());
+    EXPECT_EQ(first->box_style_.margin_.top_, trim ? 0 : 3);
+    EXPECT_EQ(first->box_style_.padding_.top_, trim ? 0 : 4);
+    EXPECT_EQ(last->box_style_.margin_.bottom_, trim ? 0 : 5);
+    EXPECT_EQ(last->box_style_.padding_.bottom_, trim ? 0 : 6);
+    EXPECT_EQ(last->space_after_, trim ? 0 : 12);
+    for (const auto* p : {first, middle}) {
+      EXPECT_EQ(p->box_style_.margin_.bottom_, 5);
+      EXPECT_EQ(p->box_style_.padding_.bottom_, 6);
+      EXPECT_EQ(p->space_after_, 12);
+    }
+    for (const auto* p : {middle, last}) {
+      EXPECT_EQ(p->box_style_.margin_.top_, 3);
+      EXPECT_EQ(p->box_style_.padding_.top_, 4);
+    }
+    EXPECT_EQ(first->box_style_.margin_.left_, 8);
+    EXPECT_EQ(last->box_style_.padding_.right_, 10);
+    const auto& box = tree->Layout({300, 300, -1, context.get()});
+    EXPECT_EQ(box.border_rect_.GetHeight(), size.height_);
+    EXPECT_EQ(box.content_rect_.GetTop(), 7);
+    EXPECT_EQ(box.border_rect_.GetHeight() - box.content_rect_.GetBottom(), 9);
+    auto render = tree->BuildRenderTree();
+    auto page = measurer.GetDocument()->GetPage();
+    for (int i = 0; i < 3; ++i) {
+      EXPECT_EQ(render->GetNode(i + 1)->GetRect(), page->GetRegionRect(i));
+    }
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, TrimsPastEmptyBlocksWithoutTrimmingText) {
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetTrimParagraphSpaces(true);
+  auto style = MakeStyle();
+  auto& block = style.quote_.block_;
+  block.margin_top_ = 3;
+  block.margin_bottom_ = 4;
+  block.padding_top_ = 5;
+  block.padding_bottom_ = 6;
+  style.quote_border_line_.line_.width_ = 0;
+  style.normal_text_.block_ = block;
+  style.split_.block_ = block;
+  style.split_.border_.border_type_ = MarkdownBorderType::kNone;
+  MarkdownDomNode source(Type::kSource);
+  MarkdownDomNode empty(Type::kParagraph);
+  MarkdownDomNode quote(Type::kQuote);
+  MarkdownDomCodeBlock code;
+  MarkdownDomRawText text(Type::kRawText);
+  text.SetText("  a  ");
+  code.AppendChild(&text);
+  quote.AppendChild(&code);
+  MarkdownDomNode tail(Type::kQuote);
+  MarkdownDomNode split(Type::kSplit);
+  tail.AppendChild(&split);
+  source.AppendChild(&empty);
+  source.AppendChild(&quote);
+  source.AppendChild(&tail);
+
+  auto tree = MarkdownLayoutTreeBuilder::Build(&source, style, context.get());
+  ASSERT_EQ(tree->GetNodeCount(), 7u);
+  for (size_t i = 1; i < tree->GetNodeCount(); ++i) {
+    const auto* node = tree->GetNode(i);
+    if (node->IsInline()) {
+      EXPECT_EQ(static_cast<const LayoutText*>(node)->text_, "  a  ");
+      continue;
+    }
+    const auto* item = static_cast<const LayoutBlock*>(node);
+    EXPECT_EQ(item->box_style_.margin_.top_, 0);
+    EXPECT_EQ(item->box_style_.margin_.bottom_, 0);
+    EXPECT_EQ(item->box_style_.padding_.top_, 0);
+    EXPECT_EQ(item->box_style_.padding_.bottom_, 0);
+    EXPECT_EQ(item->space_after_, 0);
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, StopsAtQuoteDecorationOrListMarker) {
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetTrimParagraphSpaces(true);
+  auto style = MakeStyle();
+  style.quote_.block_.padding_top_ = 5;
+  style.quote_.block_.padding_bottom_ = 7;
+  style.unordered_list_.block_ = style.quote_.block_;
+  style.list_item_.block_ = style.quote_.block_;
+  style.h1_.block_ = style.quote_.block_;
+  MarkdownDomNode quote(Type::kQuote);
+  MarkdownDomList list(Type::kUnorderedList);
+  MarkdownDomListItem item;
+  MarkdownDomHeader heading;
+  heading.SetHN(1);
+  MarkdownDomRawText text(Type::kRawText);
+  text.SetText("a");
+  heading.AppendChild(&text);
+  item.AppendChild(&heading);
+  list.AppendChild(&item);
+  quote.AppendChild(&list);
+  enum class Decoration { kLine, kBackground, kBullet, kNone };
+  for (auto decoration : {Decoration::kLine, Decoration::kBackground,
+                          Decoration::kBullet, Decoration::kNone}) {
+    style.quote_border_line_.line_.width_ =
+        decoration == Decoration::kLine ? 2 : 0;
+    style.quote_.base_.background_color_ =
+        decoration == Decoration::kBackground ? 0xff123456 : 0;
+    style.unordered_list_marker_.size_.width_ =
+        decoration == Decoration::kNone ? 0 : 4;
+    auto tree = MarkdownLayoutTreeBuilder::Build(&quote, style, context.get());
+    const auto* q =
+        static_cast<const LayoutQuote*>(tree->GetRoot()->GetFirstChild());
+    const auto* group = static_cast<const LayoutBlock*>(q->GetFirstChild());
+    const auto* entry = static_cast<const LayoutBlock*>(group->GetFirstChild());
+    const auto* title =
+        static_cast<const LayoutParagraph*>(entry->GetFirstChild());
+    EXPECT_EQ(q->box_style_.padding_.top_, 0);
+    EXPECT_EQ(q->box_style_.padding_.bottom_, 0);
+    const bool draws_quote = decoration == Decoration::kLine ||
+                             decoration == Decoration::kBackground;
+    for (const auto* node : {group, entry}) {
+      EXPECT_EQ(node->box_style_.padding_.top_, draws_quote ? 5 : 0);
+      EXPECT_EQ(node->box_style_.padding_.bottom_, draws_quote ? 7 : 0);
+    }
+    EXPECT_EQ(entry->space_after_,
+              draws_quote ? style.quote_.base_.paragraph_space_ : 0);
+    EXPECT_EQ(title->box_style_.padding_.top_,
+              decoration == Decoration::kNone ? 0 : 5);
+    EXPECT_EQ(title->box_style_.padding_.bottom_,
+              decoration == Decoration::kNone ? 0 : 7);
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest,
+     TrimsSeparatorAndTableWithoutEnteringCells) {
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetTrimParagraphSpaces(true);
+  auto style = MakeStyle();
+  style.split_.block_.padding_top_ = 3;
+  style.split_.block_.padding_bottom_ = 4;
+  style.table_.block_.padding_top_ = 5;
+  style.table_.block_.padding_bottom_ = 6;
+  style.table_.table_.table_border_ = MarkdownTableBorder::kNone;
+  style.table_cell_.block_.padding_bottom_ = 8;
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse("---\n\n| A |\n| --- |\n| B |");
+  auto tree = MarkdownLayoutTreeBuilder::Build(source, style, context.get());
+  auto* root = tree->GetRoot();
+  ASSERT_EQ(root->GetChildCount(), 2);
+  const auto* split = static_cast<const LayoutBlock*>(root->GetFirstChild());
+  const auto* table = static_cast<const LayoutBlock*>(root->GetLastChild());
+  ASSERT_EQ(split->GetType(), LayoutNodeType::kSplit);
+  ASSERT_EQ(table->GetType(), LayoutNodeType::kTable);
+  EXPECT_EQ(split->box_style_.padding_.top_, 0);
+  EXPECT_EQ(split->box_style_.padding_.bottom_, 4);
+  EXPECT_EQ(split->space_after_, style.normal_text_.base_.paragraph_space_);
+  EXPECT_EQ(table->box_style_.padding_.top_, 5);
+  EXPECT_EQ(table->box_style_.padding_.bottom_, 0);
+  const auto* cell = static_cast<const LayoutTableCell*>(
+      table->GetLastChild()->GetLastChild());
+  EXPECT_EQ(cell->box_style_.padding_.bottom_, 8);
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing

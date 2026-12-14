@@ -347,7 +347,7 @@ classDiagram
    - **内联层合并**：DOM 中的 `kBold`、`kItalic`、`kBoldItalic`、`kDelete`、`kInlineCode`、`kLink`、`kInlineHtml`、`kEscape`、`kHtmlEntity` 在排版树中**不产生容器节点**：
      - 它们仅修改当前内联样式栈或向所属 `LayoutParagraph` 注册元信息（`kLink` 注册 `LinkMeta`；`kInlineCode` / 带边框 `span` 在前后插入 `kInlineSpace` 占位并注册 `InlineBorderMeta`）。
      - 相邻的 `kRawText` / `kEscape` / `kHtmlEntity` / `kBreakLine` 若最终解析出的 `InlineTextStyleSpec` 完全一致，直接合并拼接为单个 `LayoutText` 节点，大幅减少节点数量与 TextRun 碎片。
-   - **块级空节点裁剪**：无内容且无视觉边框/背景的空段落或空列表容器在构建期直接裁剪；若开启 `trim_paragraph_spaces_`，在构建 `LayoutText` 时直接裁剪段首/段尾空白，免去旧版二次遍历修改 `tttext::Paragraph`。
+   - **首尾间距清理**。开启 `trimParagraphSpaces` 时，构建完块树后从两端跳过空块，沿透明容器清理到各自首个需要绘制的块。保留根盒内边距和 `LayoutText` 中的原始空白。
 
 ### 5.4 分层脏标记与跨 Measure 缓存复用
 

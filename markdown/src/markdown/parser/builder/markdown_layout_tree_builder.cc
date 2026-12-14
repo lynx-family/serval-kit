@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "markdown/element/markdown_context.h"
@@ -76,6 +77,76 @@ LayoutTableRow* AppendDomRow(MarkdownLayoutTableBuilder& builder,
   return layout_row;
 }
 
+// Markers and lines have no measured geometry yet. Use their configured sizes.
+bool DrawsMarker(const LayoutListItem& item) {
+  if (!item.marker_) {
+    return false;
+  }
+  const auto& content = item.marker_->content_;
+  if (const auto* bullet =
+          std::get_if<MarkdownUnorderedListMarkerStyle>(&content)) {
+    return bullet->size_.width_ > 0;
+  }
+  if (const auto* task = std::get_if<LayoutListMarker::Task>(&content)) {
+    return task->style_.width_ > 0;
+  }
+  return std::get<LayoutListMarker::Ordered>(content).style_.GetTextSize() > 0;
+}
+
+bool DrawsContent(const LayoutBlock& block) {
+  if (block.HasBoxDecoration()) {
+    return true;
+  }
+  switch (block.GetType()) {
+    case LayoutNodeType::kParagraph:
+    case LayoutNodeType::kTable:  // Keep the grid's internal spacing intact.
+      return block.GetFirstChild() != nullptr;
+    case LayoutNodeType::kListItem:
+      return DrawsMarker(static_cast<const LayoutListItem&>(block));
+    case LayoutNodeType::kQuote:
+      return static_cast<const LayoutQuote&>(block)
+          .line_style_.line_.IsEnabled();
+    case LayoutNodeType::kSplit:
+      return static_cast<const LayoutSplit&>(block).line_style_.IsEnabled();
+    default:
+      return false;
+  }
+}
+
+void ClearSpacing(LayoutBlock& block, bool top) {
+  auto& box = block.box_style_;
+  if (top) {
+    box.margin_.top_ = 0;
+    box.padding_.top_ = 0;
+  } else {
+    box.margin_.bottom_ = 0;
+    box.padding_.bottom_ = 0;
+    block.space_after_ = 0;
+  }
+}
+
+void TrimEdge(LayoutBlock* root, bool top) {
+  // The root owns View padding. Start at its first or last child.
+  auto* block = root;
+  for (;;) {
+    auto* next = top ? block->GetFirstChild() : block->GetLastChild();
+    while (!next && block != root) {
+      // Clear the other edge of an empty subtree before visiting its sibling.
+      ClearSpacing(*block, !top);
+      next = top ? block->GetNext() : block->GetPrevious();
+      block = static_cast<LayoutBlock*>(block->GetParent());
+    }
+    if (!next) {
+      return;
+    }
+    block = static_cast<LayoutBlock*>(next);
+    ClearSpacing(*block, top);
+    if (DrawsContent(*block)) {
+      return;
+    }
+  }
+}
+
 }  // namespace
 
 struct MarkdownLayoutTreeBuilder::BlockFrame {
@@ -100,6 +171,10 @@ std::unique_ptr<MarkdownLayoutTree> MarkdownLayoutTreeBuilder::Build(
   auto tree = std::make_unique<MarkdownLayoutTree>();
   MarkdownLayoutTreeBuilder builder(*tree, style, context);
   builder.BuildBlocks(root);
+  if (context && context->GetTrimParagraphSpaces()) {
+    TrimEdge(tree->GetRoot(), /*top=*/true);
+    TrimEdge(tree->GetRoot(), /*top=*/false);
+  }
   return tree;
 }
 

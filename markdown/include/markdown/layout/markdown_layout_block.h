@@ -59,6 +59,7 @@ class LayoutBlock : public LayoutNode {
   const LayoutBox& GetLayoutBox() const { return box_; }
   Range GetCharRange() const { return box_.char_range_; }
   bool IsDirty() const { return dirty_; }
+  bool HasBoxDecoration() const;
   virtual void ApplyRenderStyle(RenderBlock& block) const;
 
   LayoutBoxStyle box_style_{};

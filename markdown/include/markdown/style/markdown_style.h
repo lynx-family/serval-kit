@@ -325,6 +325,9 @@ struct MarkdownLineStylePart {
   float radius_;
   float shrink_;
   MarkdownLineType line_type_;
+  bool IsEnabled() const {
+    return line_type_ != MarkdownLineType::kNone && width_ > 0;
+  }
 };
 struct MarkdownMarkerStylePart {
   MarkdownMarkType mark_type_;

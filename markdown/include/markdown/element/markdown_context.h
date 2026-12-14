@@ -51,6 +51,9 @@ class MarkdownContext : public std::enable_shared_from_this<MarkdownContext> {
     return allow_break_around_punctuation_;
   }
 
+  void SetTrimParagraphSpaces(bool trim) { trim_paragraph_spaces_ = trim; }
+  bool GetTrimParagraphSpaces() const { return trim_paragraph_spaces_; }
+
   tttext::TextLayout* GetTextLayout() const {
     return platform_ == nullptr ? nullptr : platform_->GetTextLayout();
   }
@@ -65,6 +68,7 @@ class MarkdownContext : public std::enable_shared_from_this<MarkdownContext> {
   HexColorFormat hash_hex_color_format_{HexColorFormat::kRGBA};
   bool harmony_shaper_force_low_api_{true};
   bool allow_break_around_punctuation_{false};
+  bool trim_paragraph_spaces_{false};
   MarkdownResourceLoader* resource_loader_{nullptr};  // Owned by the host.
   std::unique_ptr<MarkdownPlatform> platform_;
 };

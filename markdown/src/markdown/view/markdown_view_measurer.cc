@@ -109,7 +109,7 @@ void MarkdownViewMeasurer::SetEnableBreakAroundPunctuation(bool allow) {
   NeedsMeasure();
 }
 void MarkdownViewMeasurer::SetTrimParagraphSpaces(bool trim) {
-  trim_paragraph_spaces_ = trim;
+  context_->SetTrimParagraphSpaces(trim);
   NeedsMeasure();
 }
 
@@ -166,7 +166,7 @@ SizeF MarkdownViewMeasurer::Measure(MeasureSpec spec) {
     } else {
       MarkdownParserImpl::ParsePlainText(document_.get());
     }
-    if (trim_paragraph_spaces_) {
+    if (context_->GetTrimParagraphSpaces()) {
       document_->TrimParagraphSpaces();
     }
     if (event_listener_) {
