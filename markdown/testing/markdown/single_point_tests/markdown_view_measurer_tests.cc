@@ -641,4 +641,25 @@ TEST(MarkdownViewMeasurerTest, CodeBlockBlankLinesRespectContentRange) {
   }
 }
 
+TEST(MarkdownViewMeasurerTest, PassesPunctuationBreaksThroughContext) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  EXPECT_FALSE(context->GetAllowBreakAroundPunctuation());
+  MarkdownViewMeasurer measurer(context);
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  style.normal_text_.base_.font_size_ = 10;
+  style.normal_text_.base_.line_height_ = 12;
+  measurer.SetStyle(style);
+  measurer.SetContent("甲乙，丙");
+  for (bool allow : {true, false}) {
+    measurer.SetEnableBreakAroundPunctuation(allow);
+    EXPECT_EQ(context->GetAllowBreakAroundPunctuation(), allow);
+    measurer.Measure(
+        {.width_ = 20, .width_mode_ = tttext::LayoutMode::kDefinite});
+    const auto* region = static_cast<const MarkdownPageParagraphRegion*>(
+        measurer.GetDocument()->GetPage()->GetRegion(0));
+    ASSERT_NE(region, nullptr);
+    EXPECT_EQ(region->region_->GetLine(0)->GetCharCount(), allow ? 2u : 1u);
+  }
+}
+
 }  // namespace serval::markdown

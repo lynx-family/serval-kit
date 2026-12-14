@@ -73,7 +73,6 @@ class MarkdownViewMeasurer {
   float max_height_{0};
   int32_t content_start_{0};
   int32_t content_end_{std::numeric_limits<int32_t>::max()};
-  bool break_around_punctuation_{false};
   bool enable_syntax_completion_{false};
   bool trim_paragraph_spaces_{false};
 

@@ -1,22 +1,22 @@
 # Markdown DOM Tree、Layout Tree、Render Tree 与 MarkdownDocument 能力对照
 
-基于 `p/ktz/markdown_new_dom_capi` 的 `20c4431` 及本次独占段落的双花括号改动，2026-12-14。
+基于 `p/ktz/markdown_new_dom_capi` 的 `ade27ae` 及本次标点断行改动，2026-12-14。
 
 **新树可以独立完成 Markdown 和纯文本解析、在给定宽高和行数限制下排版、整页绘制和按字符数绘制前缀。当前 View 仍使用 Document，直接切换会丢失文档查询和交互能力。** 最先要定的是字符编号规则。即使列表画面相同，链接起点、复制结果和动画步数也可能不同。
 
-在 321 项原有行为中，**🟢 144 项具备，🟡 51 项行为有差异，🟡 20 项部分具备，🔴 106 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 29 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
+在 321 项原有行为中，**🟢 145 项具备，🟡 51 项行为有差异，🟡 19 项部分具备，🔴 106 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 29 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
 
 | 范围 | 合计 | 🟢 具备 | 🟡 差异 | 🟡 部分 | 🔴 缺失 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 解析、样式、布局和资源（A–I） | 197 | 128 | 46 | 6 | 17 |
+| 解析、样式、布局和资源（A–I） | 197 | 129 | 46 | 5 | 17 |
 | 文档查询与内容提取（J–L） | 49 | 4 | 2 | 4 | 39 |
 | 绘制、附件和动画度量（M–N） | 29 | 9 | 2 | 4 | 14 |
 | 滚动、视图和事件接入（O–R） | 46 | 3 | 1 | 6 | 36 |
-| **合计** | 321 | 144 | 51 | 20 | 106 |
+| **合计** | 321 | 145 | 51 | 19 | 106 |
 
 ## 比较范围
 
-- **现用链路**从 [MarkdownViewMeasurer::Measure](../src/markdown/view/markdown_view_measurer.cc#L128) 出发。[默认 Markdown](../src/markdown/parser/markdown_parser.cc#L1054) 走 Embed，外部 Parser 在启用 Provider 且命名匹配时经 Converter，纯文本另走 ParsePlainText。三者都进入 MarkdownDocument、MarkdownLayout、MarkdownPage。查询、绘制及 View 对这些结果的消费也在范围内。
+- **现用链路**从 [MarkdownViewMeasurer::Measure](../src/markdown/view/markdown_view_measurer.cc#L129) 出发。[默认 Markdown](../src/markdown/parser/markdown_parser.cc#L1054) 走 Embed，外部 Parser 在启用 Provider 且命名匹配时经 Converter，纯文本另走 ParsePlainText。三者都进入 MarkdownDocument、MarkdownLayout、MarkdownPage。查询、绘制及 View 对这些结果的消费也在范围内。
 - **新树链路**从 [MarkdownParserDiscount::Parse](../src/markdown/parser/embed/markdown_parser_discount.cc#L414) 或外部 DOM 进入 [MarkdownLayoutTreeBuilder::Build](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L94)，随后 [Layout 和 BuildRenderTree](../src/markdown/layout/markdown_layout_tree.cc#L15)，最后 [MarkdownRenderTree::Draw](../include/markdown/render/markdown_render_tree.h#L36)。[CMake 已编入相关源码](../src/CMakeLists.txt#L7)。[View 的提交对象](../src/markdown/view/markdown_view.cc#L353) 仍携带 Document，[绘制入口](../src/markdown/view/markdown_view_renderer.cc#L642) 仍取 Page。
 - **🟢 具备**表示新路径已能独立完成该行所述行为。**🟡 差异**表示两边都处理，但规则或结果有变化。**🟡 部分**表示已有局部实现，仍缺必要步骤。**🔴 缺失**表示新链路没有等价操作或输出。在 View 接入项中，缺失指现有消费者尚不能用新树完成该操作。只出现在设计稿中的能力不计入实现。
 - 默认以 Embed 为基准，外部解析器另见 H。源位置按 Unicode 码点计，字符区间采用左闭右开。全文解析字符、实际排版字符、动画已显示字符、复制出的字符串长度分别比较。未把同一语义的 getter、setter 和各平台转发重复计数。
@@ -93,7 +93,7 @@
 ## 切换前优先核对
 
 1. **先确定字符和行的定义（E、F、J、K）。** 列表标记不再计入正文、表格限行后只统计已排入的行，都会改变后续下标。先确定是否兼容旧编号，再实现源位置双向换算、替代文本、段表分隔和行尾序列。Android [测量](../src/markdown/platform/android/markdown_native.cc#L170) 和 iOS [测量](../src/markdown/platform/ios/MarkdownMeasurer.mm#L383) 都直接读取逐行文本。
-2. **把查询所需的数据随排版结果交给 View（J–P）。** [LayoutParagraph](../include/markdown/layout/markdown_layout_paragraph.h#L32) 有局部链接，[创建渲染段落](../src/markdown/layout/markdown_layout_paragraph.cc#L95) 时仅附加了行内绘制附件。还需全局链接、已加载图片和视图、替代文字、表格行列、对象坐标及滚动关系。点击、曝光、选区、逐行动画可共享这些数据。
+2. **把查询所需的数据随排版结果交给 View（J–P）。** [LayoutParagraph](../include/markdown/layout/markdown_layout_paragraph.h#L32) 有局部链接，[创建渲染段落](../src/markdown/layout/markdown_layout_paragraph.cc#L98) 时仅附加了行内绘制附件。还需全局链接、已加载图片和视图、替代文字、表格行列、对象坐标及滚动关系。点击、曝光、选区、逐行动画可共享这些数据。
 3. **补齐测量和资源约定（C、D、G、H、I）。** 重点看自适应宽度、代码横滚、跨块省略、图片单位、公式原文。外部替换对象的存活期要覆盖重排。普通视图、图片、自定义截断视图及光标分别检查布局侧 Align 和渲染侧 SetBounds。
 4. **接入整页和分片绘制（M、N、Q、R）。** 先让测量、渲染、手势使用同一版结果，再比对两种绘制模式。现有 [Animator](../src/markdown/view/markdown_view_animator.cc#L73) 的速度、帧率、初始步和过渡算法，[暂停与恢复](../src/markdown/view/markdown_view.cc#L173)、[曝光去重](../src/markdown/view/markdown_view.cc#L415)、[选区手柄样式](../src/markdown/view/markdown_view_gesture.cc#L76) 和 [View 池](../src/markdown/view/markdown_view_renderer.cc#L387) 可以沿用。主要缺口是输入数据与调用衔接。
 
@@ -102,11 +102,11 @@
 - [按语法取范围](../src/markdown/element/markdown_document.cc#L325) 识别 codeBlock、quote、unorderedList、orderedList、table 五个名字，实际只扫描扁平元素。默认路径在[生成段落](../src/markdown/parser/embed/markdown_parser_embed.cc#L763)时写入来源，引用和列表通常已展平，[生成表格](../src/markdown/parser/embed/markdown_parser_embed.cc#L773)也未写同样字段。本次示例只有代码块稳定取到范围。不能把五个名字都当作已完整覆盖。
 - [按点取词](../src/markdown/layout/markdown_selection.cc#L34)与取字符共用分支，未另计分词。旧[文字附件点击](../src/markdown/element/markdown_document.cc#L626)检查非空 ID 和范围，未单独按 clickable 过滤。
 - [外部 Converter](../src/markdown/parser/markdown_parser.cc#L242) 的普通列表标记已用 ghost run，任务标记仍计字符。E17–E19 的默认输入实测不能直接套到外部 Parser。
-- 新树仍调用 [Embed 样式函数](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L375) 和 [MarkdownParagraphElement、MarkdownRefDelegate](../src/markdown/layout/markdown_layout_inline.cc#L74)。[重排保留旧绘制结果](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1390)有测试，未据此推断全量不可变、并发安全或跨次布局缓存。
+- 新树仍调用 [Embed 样式函数](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L375) 和 [MarkdownParagraphElement、MarkdownRefDelegate](../src/markdown/layout/markdown_layout_inline.cc#L77)。[重排保留旧绘制结果](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1390)有测试，未据此推断全量不可变、并发安全或跨次布局缓存。
 
 ### 验证范围
 
-执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 319 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 21、LayoutTree 14、LayoutBlock 25、LayoutTable 9、RenderTree 35，共 120 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
+执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 321 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 22、LayoutTree 14、LayoutBlock 25、LayoutTable 9、RenderTree 35，共 121 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
 
 ## 分项统计与索引
 
@@ -114,7 +114,7 @@
 | --- | ---: | ---: | ---: | ---: | ---: |
 | [A 输入与解析](#group-a) | 17 | 12 | 0 | 0 | 5 |
 | [B 文字与行内样式](#group-b) | 32 | 27 | 5 | 0 | 0 |
-| [C 段落与盒模型](#group-c) | 24 | 15 | 4 | 2 | 3 |
+| [C 段落与盒模型](#group-c) | 24 | 16 | 4 | 1 | 3 |
 | [D 标题、引用、代码与分隔线](#group-d) | 20 | 12 | 7 | 1 | 0 |
 | [E 列表与任务项](#group-e) | 19 | 12 | 7 | 0 | 0 |
 | [F 表格](#group-f) | 31 | 24 | 7 | 0 | 0 |
@@ -188,8 +188,8 @@
 | B23 | p.class 的垂直间距 | 🟢 具备 | 覆盖段落上下 margin 和 padding | 覆盖上下 margin 和 padding，左右间距见 T15 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L742) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L417) |
 | B24 | 双花括号文字 | 🟢 具备 | 应用 doubleBraces 样式 | 独占段落与行内混排均应用 doubleBraces 文字样式 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1413) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L277) |
 | B25 | 双花括号垂直外边距 | 🟡 差异 | 每个双花括号的上下外边距累加到所在段落 | 仅独占段落时按 doubleBraces 覆盖上下外边距，混排时不改变段落外边距 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1410) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L306) |
-| B26 | 双方括号徽标 | 🟢 具备 | 独立委托绘制，不占正文字符 | 使用 ghost run 和同一委托 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1428) [新](../src/markdown/layout/markdown_layout_inline.cc#L75) |
-| B27 | 仅含徽标的段落 | 🟡 差异 | 零字符时普通段落被丢弃 | 可占一行并绘制 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L329) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L50) |
+| B26 | 双方括号徽标 | 🟢 具备 | 独立委托绘制，不占正文字符 | 使用 ghost run 和同一委托 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1428) [新](../src/markdown/layout/markdown_layout_inline.cc#L78) |
+| B27 | 仅含徽标的段落 | 🟡 差异 | 零字符时普通段落被丢弃 | 可占一行并绘制 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L329) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L53) |
 | B28 | 徽标内富文本 | 🟡 差异 | 递归排版子节点 | 提取纯标签文字，嵌套样式及对象丢失 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1436) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L49) |
 | B29 | 行内水平留白 | 🟢 具备 | 左右空白不占字符 | InlineSpace 为 ghost run | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1157) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L224) |
 | B30 | 行内圆角描边 | 🟢 具备 | 边框附件 | 复用 CreateInlineAttachment | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1224) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L345) |
@@ -210,14 +210,14 @@
 | C06 | 水平对齐 | 🟢 具备 | 含 start、end、justify | 共享对齐转换 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L392) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L375) |
 | C07 | 首行缩进 | 🟢 具备 | 正值生效 | 共享段落配置 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L395) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L375) |
 | C08 | 单词内断行 | 🟢 具备 | 支持 break-all | 共享文字配置 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L432) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L388) |
-| C09 | 标点两侧断行 | 🟡 部分 | 按文档开关设置段落 | 底层支持手动 ParagraphStyle，Builder 未传开关 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L352) [新](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L801) |
-| C10 | 末行单独对齐 | 🔴 缺失 | 排版后修改最后一行 | 无对应处理 | [旧](../src/markdown/layout/markdown_layout.cc#L256) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L69) |
-| C11 | Harmony 低版本整形开关 | 🟢 具备 | 取 Context 配置 | 预排和正式排版均读取 | [旧](../src/markdown/layout/markdown_layout.cc#L483) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L63) |
+| C09 | 标点两侧断行 | 🟢 具备 | 测量时从 MarkdownContext 读取开关并写入文档 | 每次排版按同一开关创建段落和图注，切换后可复用 Layout Tree | [旧](../src/markdown/view/markdown_view_measurer.cc#L122) [段落](../src/markdown/layout/markdown_layout_paragraph.cc#L18) [图注](../src/markdown/layout/markdown_layout_inline.cc#L59) [重排测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L894) |
+| C10 | 末行单独对齐 | 🔴 缺失 | 排版后修改最后一行 | 无对应处理 | [旧](../src/markdown/layout/markdown_layout.cc#L256) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L72) |
+| C11 | Harmony 低版本整形开关 | 🟢 具备 | 取 Context 配置 | 预排和正式排版均读取 | [旧](../src/markdown/layout/markdown_layout.cc#L483) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L66) |
 | C12 | 可用宽度约束 | 🟢 具备 | 扣除横向边距后排版 | 父子逐层扣减 | [旧](../src/markdown/layout/markdown_layout.cc#L116) [新](../src/markdown/layout/markdown_layout_block.cc#L146) |
 | C13 | 可用高度约束 | 🟢 具备 | 传递剩余高度 | 按已放置子块递减 | [旧](../src/markdown/layout/markdown_layout.cc#L125) [新](../src/markdown/layout/markdown_layout_block.cc#L101) |
-| C14 | 短文本自适应宽度 | 🟡 差异 | 左对齐或 start 用 AtMost | 段落总用 Definite，根盒取视口宽 | [旧](../src/markdown/layout/markdown_layout.cc#L246) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L60) |
+| C14 | 短文本自适应宽度 | 🟡 差异 | 左对齐或 start 用 AtMost | 段落总用 Definite，根盒取视口宽 | [旧](../src/markdown/layout/markdown_layout.cc#L246) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L63) |
 | C15 | 空文档宽度 | 🟡 差异 | Page 宽度为零 | 根边框盒可保留整个约束宽 | [旧](../src/markdown/layout/markdown_layout.cc#L30) [新](../src/markdown/layout/markdown_layout_block.cc#L188) |
-| C16 | View 独立内边距 | 🟡 部分 | SetPaddings 独立于正文样式 | 可设根盒 padding，无独立 View 入参 | [旧](../src/markdown/view/markdown_view_measurer.cc#L166) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L139) |
+| C16 | View 独立内边距 | 🟡 部分 | SetPaddings 独立于正文样式 | 可设根盒 padding，无独立 View 入参 | [旧](../src/markdown/view/markdown_view_measurer.cc#L167) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L139) |
 | C17 | 普通段落盒样式 | 🟢 具备 | normalText.block 逐顶层普通段落应用 | Markdown 和纯文本均按顶层普通段落应用，独立于 tight | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L197) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L294) |
 | C18 | 块最大宽度 | 🟢 具备 | 限制可用内容宽 | 按盒样式限宽 | [旧](../src/markdown/layout/markdown_layout.cc#L144) [新](../src/markdown/layout/markdown_layout_block.cc#L149) |
 | C19 | 相邻非负上下外边距 | 🟢 具备 | 取较大值 | 非负时仍取较大值 | [旧](../src/markdown/layout/markdown_layout.cc#L122) [新](../src/markdown/layout/markdown_layout_block.cc#L14) |
@@ -248,7 +248,7 @@
 | D13 | 未闭合围栏 | 🟢 具备 | 保留余下代码 | 仅排除实际闭合行 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L584) [新](../testing/markdown/single_point_tests/markdown_parser_discount_tests.cc#L298) |
 | D14 | 代码块边框 | 🟢 具备 | 矩形及圆角描边 | 实线边框和圆角 | [旧](../src/markdown/draw/markdown_drawer.cc#L184) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L38) |
 | D15 | 代码块背景范围 | 🟡 差异 | 文本 run 底色 | 还会设置整块底色 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L594) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L44) |
-| D16 | 代码块按内容宽度横滚 | 🟡 部分 | 按 maxWidth 或自然宽排版 | 传了 scroll_x，但段落仍在视口内换行 | [旧](../src/markdown/layout/markdown_layout.cc#L232) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L60) |
+| D16 | 代码块按内容宽度横滚 | 🟡 部分 | 按 maxWidth 或自然宽排版 | 传了 scroll_x，但段落仍在视口内换行 | [旧](../src/markdown/layout/markdown_layout.cc#L232) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L63) |
 | D17 | 分隔线厚度 | 🟢 具备 | 顶边框占高度 | 独立线条占高度 | [旧](../src/markdown/layout/markdown_layout.cc#L140) [新](../src/markdown/layout/markdown_layout_split.cc#L11) |
 | D18 | 分隔线行数 | 🟢 具备 | 不消耗文本行 | 同样不计行 | [旧](../src/markdown/layout/markdown_layout.cc#L301) [新](../src/markdown/layout/markdown_layout_split.cc#L20) |
 | D19 | 分隔线绘制宽度 | 🟡 差异 | 以边框区域为基准 | 使用内容盒，受 padding 和圆头影响 | [旧](../src/markdown/draw/markdown_drawer.cc#L191) [新](../src/markdown/layout/markdown_layout_split.cc#L29) |
@@ -293,7 +293,7 @@
 | F05 | 表内富文本 | 🟢 具备 | 单元格运行行内解析器 | 按单元格构建行内内容 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L949) [新](../src/markdown/parser/embed/markdown_parser_discount.cc#L248) |
 | F06 | 表头独立字样 | 🟢 具备 | 使用表头文字样式 | 按单元格选表头样式 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L910) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L352) |
 | F07 | 列宽共享 | 🟢 具备 | 全列统一宽度 | 复用 column_widths | [旧](../src/markdown/layout/markdown_layout.cc#L350) [新](../src/markdown/layout/markdown_layout_table.cc#L149) |
-| F08 | 列宽需求 | 🟡 差异 | 预排后取最大区域宽 | 整形后取最大固有宽 | [旧](../src/markdown/layout/markdown_layout.cc#L329) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L24) |
+| F08 | 列宽需求 | 🟡 差异 | 预排后取最大区域宽 | 整形后取最大固有宽 | [旧](../src/markdown/layout/markdown_layout.cc#L329) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L27) |
 | F09 | 窄列优先分配 | 🟢 具备 | 满足窄列，剩余均分 | FitColumns 同策略 | [旧](../src/markdown/layout/markdown_layout.cc#L363) [新](../src/markdown/layout/markdown_layout_table.cc#L21) |
 | F10 | 表格最小宽度 | 🟢 具备 | 不足时各列均分增量 | 按净宽补齐 | [旧](../src/markdown/layout/markdown_layout.cc#L393) [新](../src/markdown/layout/markdown_layout_table.cc#L123) |
 | F11 | 单元格最大宽度 | 🟢 具备 | 限制列需求 | 限制各单元格固有宽度 | [旧](../src/markdown/layout/markdown_layout.cc#L382) [新](../src/markdown/layout/markdown_layout_table.cc#L53) |
@@ -327,28 +327,28 @@
 | G01 | 延迟创建对象 | 🟢 具备 | 排版时解析占位请求 | AppendToParagraph 时加载 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L29) [新](../src/markdown/layout/markdown_layout_inline.cc#L22) |
 | G02 | 普通占位字符 | 🟢 具备 | 图片、视图、公式各占一字符 | 非 ghost 对象加一 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1149) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L180) |
 | G03 | 列表内可用宽度 | 🟢 具备 | 图片等扣标记宽度 | 在正文列统一扣除 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L22) [新](../src/markdown/layout/markdown_layout_list_item.cc#L115) |
-| G04 | 预排和复排的加载次数 | 🟡 差异 | 同一 pending 首次加载后复用 | 带占位的单元格重建段落，可重复请求 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L29) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L39) |
+| G04 | 预排和复排的加载次数 | 🟡 差异 | 同一 pending 首次加载后复用 | 带占位的单元格重建段落，可重复请求 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L29) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L42) |
 | G05 | 图片 URL | 🟢 具备 | 传给 Loader | 传给 Loader | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L109) [新](../src/markdown/layout/markdown_layout_inline.cc#L45) |
 | G06 | 图片默认宽高 | 🟢 具备 | 未指定时使用图片样式 | 使用相同默认值 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1134) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L202) |
 | G07 | 显式图片宽高 | 🟡 差异 | Embed 对源尺寸执行 DPToPx | 直接传 DOM 数值 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1132) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L202) |
 | G08 | 图片最大高度 | 🟡 差异 | Embed 传 -1 | 使用剩余布局高度 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L106) [新](../src/markdown/layout/markdown_layout_inline.cc#L46) |
 | G09 | 图片圆角 | 🟢 具备 | 半径传给宿主 | 半径传给宿主 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L111) [新](../src/markdown/layout/markdown_layout_inline.cc#L47) |
 | G10 | 主图失败换备用图 | 🟢 具备 | 请求 altImage | 再次请求备用 URL | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L112) [新](../src/markdown/layout/markdown_layout_inline.cc#L50) |
-| G11 | 图注文字 | 🟢 具备 | 创建图注段落 | 使用相同 ImageWithCaption | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L144) [新](../src/markdown/layout/markdown_layout_inline.cc#L60) |
-| G12 | 图注上下位置 | 🟢 具备 | 读取 captionPosition | 传入 caption.position | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L146) [新](../src/markdown/layout/markdown_layout_inline.cc#L61) |
-| G13 | 图注水平对齐 | 🟢 具备 | 按图注样式对齐 | 传入 caption.align | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L147) [新](../src/markdown/layout/markdown_layout_inline.cc#L62) |
+| G11 | 图注文字 | 🟢 具备 | 创建图注段落 | 使用相同 ImageWithCaption | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L144) [新](../src/markdown/layout/markdown_layout_inline.cc#L63) |
+| G12 | 图注上下位置 | 🟢 具备 | 读取 captionPosition | 传入 caption.position | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L146) [新](../src/markdown/layout/markdown_layout_inline.cc#L64) |
+| G13 | 图注水平对齐 | 🟢 具备 | 按图注样式对齐 | 传入 caption.align | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L147) [新](../src/markdown/layout/markdown_layout_inline.cc#L65) |
 | G14 | 图注样式继承 | 🟡 差异 | 在所在 run 上覆盖图注样式 | 从图注样式单独创建段落 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L133) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L208) |
 | G15 | 纯图片段落自动居中 | 🔴 缺失 | 无普通文本时水平和垂直居中 | 沿用普通段落样式 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L750) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L298) |
-| G16 | 禁用图片替代文本 | 🟡 差异 | 加载失败时不显示 alt | 非空 alt 仍会绘制 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1086) [新](../src/markdown/layout/markdown_layout_inline.cc#L119) |
-| G17 | 图片 alt 内的富文本 | 🟡 部分 | 加入替代符并独立解析行内语法 | DOM 可留子树，回退只创建普通文本 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1094) [新](../src/markdown/layout/markdown_layout_inline.cc#L120) |
-| G18 | 替代文本按原图尺寸适配 | 🔴 缺失 | 按目标框和比例缩小 | 没有定宽高回退框 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L160) [新](../src/markdown/layout/markdown_layout_inline.cc#L120) |
-| G19 | inlineview 协议 | 🟢 具备 | 提取 ID，按行内视图加载 | InlineView 载荷和包装器 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1117) [新](../src/markdown/layout/markdown_layout_inline.cc#L102) |
-| G20 | blockview 协议 | 🟢 具备 | 按块视图加载 | 区分 is_block 并使用块包装器 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L58) [新](../src/markdown/layout/markdown_layout_inline.cc#L112) |
-| G21 | 块视图在列表内的宽度 | 🟡 差异 | 单独处理悬挂缩进 | 用正文列限制宽度，包装器缩进为零 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1130) [新](../src/markdown/layout/markdown_layout_inline.cc#L113) |
+| G16 | 禁用图片替代文本 | 🟡 差异 | 加载失败时不显示 alt | 非空 alt 仍会绘制 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1086) [新](../src/markdown/layout/markdown_layout_inline.cc#L122) |
+| G17 | 图片 alt 内的富文本 | 🟡 部分 | 加入替代符并独立解析行内语法 | DOM 可留子树，回退只创建普通文本 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1094) [新](../src/markdown/layout/markdown_layout_inline.cc#L123) |
+| G18 | 替代文本按原图尺寸适配 | 🔴 缺失 | 按目标框和比例缩小 | 没有定宽高回退框 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L160) [新](../src/markdown/layout/markdown_layout_inline.cc#L123) |
+| G19 | inlineview 协议 | 🟢 具备 | 提取 ID，按行内视图加载 | InlineView 载荷和包装器 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1117) [新](../src/markdown/layout/markdown_layout_inline.cc#L105) |
+| G20 | blockview 协议 | 🟢 具备 | 按块视图加载 | 区分 is_block 并使用块包装器 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L58) [新](../src/markdown/layout/markdown_layout_inline.cc#L115) |
+| G21 | 块视图在列表内的宽度 | 🟡 差异 | 单独处理悬挂缩进 | 用正文列限制宽度，包装器缩进为零 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1130) [新](../src/markdown/layout/markdown_layout_inline.cc#L116) |
 | G22 | 空视图 ID | 🟡 差异 | 直接忽略 | 仍会创建请求 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1121) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L193) |
-| G23 | 视图加载失败 | 🟡 差异 | 空委托，alt 可复制 | 非空 alt 也参与显示 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L48) [新](../src/markdown/layout/markdown_layout_inline.cc#L119) |
-| G24 | 行内公式请求 | 🟢 具备 | 向宿主传公式体 | 相同 LoadFormula 接口 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L72) [新](../src/markdown/layout/markdown_layout_inline.cc#L88) |
-| G25 | 公式文字样式 | 🟢 具备 | 传入继承的字号和颜色 | 读取当前 run 的字号和颜色 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L72) [新](../src/markdown/layout/markdown_layout_inline.cc#L88) |
+| G23 | 视图加载失败 | 🟡 差异 | 空委托，alt 可复制 | 非空 alt 也参与显示 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L48) [新](../src/markdown/layout/markdown_layout_inline.cc#L122) |
+| G24 | 行内公式请求 | 🟢 具备 | 向宿主传公式体 | 相同 LoadFormula 接口 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L72) [新](../src/markdown/layout/markdown_layout_inline.cc#L91) |
+| G25 | 公式文字样式 | 🟢 具备 | 传入继承的字号和颜色 | 读取当前 run 的字号和颜色 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L72) [新](../src/markdown/layout/markdown_layout_inline.cc#L91) |
 | G26 | 独占一段的展示公式 | 🟢 具备 | 传 display=true | 提升为块公式，传 true | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1267) [新](../src/markdown/parser/embed/markdown_parser_discount.cc#L275) |
 | G27 | 混排展示公式 | 🟡 差异 | 按定界符传 display | 按是否为独立块判断，混排传 false | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1268) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L115) |
 | G28 | 公式失败回退 | 🟡 差异 | 显示含定界符的原文 | 只显示公式体 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L78) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L140) |
@@ -367,10 +367,10 @@
 | H06 | 替换节点 ID | 🟢 具备 | 按遍历序列编号，表格结构节点单独处理 | 同样使用遍历序号，与布局节点 ID 独立 | [旧](../src/markdown/parser/markdown_parser.cc#L415) [新](../include/markdown/parser/builder/markdown_layout_tree_builder.h#L77) |
 | H07 | 替换节点无 data | 🟢 具备 | 回退传节点地址 | 同样使用节点地址 | [旧](../src/markdown/parser/markdown_parser.cc#L202) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L150) |
 | H08 | 替换数据存活期 | 🟡 差异 | 别名 shared_ptr 保留 Parser 至解析请求 | 借用裸指针，调用者须覆盖每轮排版 | [旧](../src/markdown/parser/markdown_parser.cc#L202) [新](../include/markdown/parser/builder/markdown_layout_tree_builder.h#L19) |
-| H09 | 行内替换加载 | 🟢 具备 | 向宿主传 data、ID 和尺寸 | 调用 LoadReplacementView | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L85) [新](../src/markdown/layout/markdown_layout_inline.cc#L106) |
+| H09 | 行内替换加载 | 🟢 具备 | 向宿主传 data、ID 和尺寸 | 调用 LoadReplacementView | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L85) [新](../src/markdown/layout/markdown_layout_inline.cc#L109) |
 | H10 | 行内替换对齐 | 🟢 具备 | 设置 Middle | 设置 Middle 并包装 | [旧](../src/markdown/parser/markdown_parser.cc#L485) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L146) |
 | H11 | 块替换的选区语义 | 🟡 差异 | 占一字符，隐形 V 加 ghost 对象 | 独立段落中的真实 shape 占一字符 | [旧](../src/markdown/parser/markdown_parser.cc#L223) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L329) |
-| H12 | 替换结果的 alt 回填 | 🔴 缺失 | 保存返回的 alt_text 供取文 | 仅取 result.view | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L90) [新](../src/markdown/layout/markdown_layout_inline.cc#L108) |
+| H12 | 替换结果的 alt 回填 | 🔴 缺失 | 保存返回的 alt_text 供取文 | 仅取 result.view | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L90) [新](../src/markdown/layout/markdown_layout_inline.cc#L111) |
 
 <a id="group-i"></a>
 
@@ -380,17 +380,17 @@
 | --- | --- | --- | --- | --- | --- |
 | I01 | 段落行数上限 | 🟢 具备 | 按段落样式设置 maxLines | 共享段落样式函数 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L386) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L375) |
 | I02 | 全文行数预算 | 🟢 具备 | 按已排行数扣减 | 对子树传 remaining_lines | [旧](../src/markdown/layout/markdown_layout.cc#L34) [新](../src/markdown/layout/markdown_layout_block.cc#L102) |
-| I03 | 排版后恢复段落行数设置 | 🟢 具备 | 临时覆盖再恢复 | 保存并恢复原值 | [旧](../src/markdown/layout/markdown_layout.cc#L496) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L73) |
+| I03 | 排版后恢复段落行数设置 | 🟢 具备 | 临时覆盖再恢复 | 保存并恢复原值 | [旧](../src/markdown/layout/markdown_layout.cc#L496) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L76) |
 | I04 | 段内文字省略符 | 🟢 具备 | 文字截断传给 Textra | Ellipsis 且为 Text 时设置 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L354) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L377) |
 | I05 | 跨段行数耗尽 | 🟡 差异 | 可在上一段末行补省略符 | 预算耗尽即停止，无上一行补写 | [旧](../src/markdown/layout/markdown_layout.cc#L513) [新](../src/markdown/layout/markdown_layout_block.cc#L102) |
 | I06 | 下一段高度不足 | 🟡 差异 | 会尝试 ForceAppendEllipsis | 传播 overflow，不回写前段 | [旧](../src/markdown/layout/markdown_layout.cc#L150) [新](../src/markdown/layout/markdown_layout_block.cc#L102) |
-| I07 | Clip 末行部分可见 | 🟡 部分 | 显式允许末行超高，整页裁剪 | 有高度限制，未传 LastLineCanOverflow | [旧](../src/markdown/layout/markdown_layout.cc#L485) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L62) |
-| I08 | 溢出状态计算 | 🟡 差异 | 结合 BreakPage、后继块及 Page 状态 | 按段落行、是否满区及子盒溢出汇总 | [旧](../src/markdown/layout/markdown_layout.cc#L498) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L77) |
+| I07 | Clip 末行部分可见 | 🟡 部分 | 显式允许末行超高，整页裁剪 | 有高度限制，未传 LastLineCanOverflow | [旧](../src/markdown/layout/markdown_layout.cc#L485) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L65) |
+| I08 | 溢出状态计算 | 🟡 差异 | 结合 BreakPage、后继块及 Page 状态 | 按段落行、是否满区及子盒溢出汇总 | [旧](../src/markdown/layout/markdown_layout.cc#L498) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L80) |
 | I09 | 溢出事件 | 🔴 缺失 | 满足 FullFilled 等条件回调 OnTextOverflow | 仅有 overflow 标志，未输出末元素策略事件 | [旧](../src/markdown/layout/markdown_layout.cc#L43) [新](../src/markdown/layout/markdown_layout_block.cc#L166) |
 | I10 | 自定义截断视图加载 | 🔴 缺失 | 按实际段宽延迟 LoadInlineView | Builder 只处理文本截断 | [旧](../src/markdown/element/markdown_document.cc#L311) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L376) |
 | I11 | 自定义截断视图测量 | 🔴 缺失 | 按段宽 Measure 并设置省略委托 | 无视图省略委托 | [旧](../src/markdown/element/markdown_document.cc#L295) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L376) |
 | I12 | 截断末行坐标 | 🔴 缺失 | GetTruncationOrigin 加上末段偏移 | 没有独立截断对象坐标 | [旧](../src/markdown/element/markdown_document.cc#L126) [新](../include/markdown/render/markdown_render_paragraph.h#L27) |
-| I13 | 自定义截断 Align | 🔴 缺失 | 独立于普通内联视图定位 | 无截断定位结果 | [旧](../src/markdown/view/markdown_view_measurer.cc#L203) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L88) |
+| I13 | 自定义截断 Align | 🔴 缺失 | 独立于普通内联视图定位 | 无截断定位结果 | [旧](../src/markdown/view/markdown_view_measurer.cc#L204) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L91) |
 | I14 | 自定义截断 SetBounds | 🔴 缺失 | 无需先 Align 即可发布 | 无对应渲染侧记录 | [旧](../src/markdown/view/markdown_view_renderer.cc#L169) [新](../include/markdown/render/markdown_render_paragraph.h#L27) |
 
 <a id="group-j"></a>
@@ -419,7 +419,7 @@
 | J18 | 复制有序编号 | 🔴 缺失 | 编号是正文的一部分 | 编号只在标记委托中 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L845) [新](../src/markdown/layout/markdown_layout_list_item.cc#L79) |
 | J19 | 复制任务状态 | 🔴 缺失 | 展开为已选或未选前缀 | 无任务前缀输出 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L803) [新](../src/markdown/layout/markdown_layout_list_item.cc#L84) |
 | J20 | 复制图片替代文本 | 🔴 缺失 | 将形状替换为 alt | 载荷有 alt，未提供区间展开 | [旧](../src/markdown/element/markdown_element.cc#L17) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L120) |
-| J21 | 复制内联视图替代文本 | 🔴 缺失 | 按形状位置读 alt | 渲染段落没有 alt 索引 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1124) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L95) |
+| J21 | 复制内联视图替代文本 | 🔴 缺失 | 按形状位置读 alt | 渲染段落没有 alt 索引 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1124) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L98) |
 | J22 | 复制公式原文 | 🔴 缺失 | 保留公式定界符 | 载荷只有公式体，也没有取文接口 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1264) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L140) |
 
 <a id="group-k"></a>
@@ -452,13 +452,13 @@
 | --- | --- | --- | --- | --- | --- |
 | L01 | 非空链接 URL 和段内范围 | 🟢 具备 | 记录 URL 和段内起点、长度 | LayoutParagraph.links_ 记录局部区间 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1074) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L236) |
 | L02 | 零长度链接登记 | 🟡 差异 | Embed 增加链接时未判断字符数 | 只保存非空区间 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1073) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L234) |
-| L03 | 全局链接列表 | 🟡 部分 | GetLinks 和 GetLinkUrl 按文档遍历，包括表内 | 仅段落局部，构建渲染树时未复制 | [旧](../src/markdown/view/markdown_view.cc#L639) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L95) |
+| L03 | 全局链接列表 | 🟡 部分 | GetLinks 和 GetLinkUrl 按文档遍历，包括表内 | 仅段落局部，构建渲染树时未复制 | [旧](../src/markdown/view/markdown_view.cc#L639) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L98) |
 | L04 | 链接可读文字 | 🔴 缺失 | GetContent 展开链接内替代文本 | 缺少区间取文和替代文本索引 | [旧](../src/markdown/element/markdown_document.cc#L29) [新](../include/markdown/layout/markdown_layout_paragraph.h#L32) |
 | L05 | 链接外接矩形 | 🔴 缺失 | 按全局链接范围查询 | 无全局链接几何 | [旧](../src/markdown/view/markdown_view.cc#L665) [新](../include/markdown/render/markdown_render_paragraph.h#L31) |
-| L06 | 链接点击 | 🔴 缺失 | 字符命中链接后回调 URL 和内容 | 无命中入口 | [旧](../src/markdown/view/markdown_view_gesture.cc#L177) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L95) |
+| L06 | 链接点击 | 🔴 缺失 | 字符命中链接后回调 URL 和内容 | 无命中入口 | [旧](../src/markdown/view/markdown_view_gesture.cc#L177) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L98) |
 | L07 | 成功图片登记 | 🔴 缺失 | 按 URL、全局字符位置、Drawable 登记 | 加载后只返回 Drawable | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L121) [新](../src/markdown/layout/markdown_layout_inline.cc#L49) |
 | L08 | 图片 URL 枚举 | 🔴 缺失 | 枚举登记图片，备用图仍报原 URL | DOM 的 URL 不能区分加载是否成功 | [旧](../src/markdown/element/markdown_document.cc#L354) [新](../src/markdown/layout/markdown_layout_inline.cc#L49) |
-| L09 | 图片点击 | 🔴 缺失 | 按单字符位置匹配并回调 URL | 无图片命中入口 | [旧](../src/markdown/view/markdown_view_gesture.cc#L183) [新](../src/markdown/layout/markdown_layout_inline.cc#L82) |
+| L09 | 图片点击 | 🔴 缺失 | 按单字符位置匹配并回调 URL | 无图片命中入口 | [旧](../src/markdown/view/markdown_view_gesture.cc#L183) [新](../src/markdown/layout/markdown_layout_inline.cc#L85) |
 | L10 | 视口内查链接 | 🔴 缺失 | 按矩形两角对应字符范围求交 | 无 GetLinksByViewRect 等价查询 | [旧](../src/markdown/element/markdown_document.cc#L75) [新](../include/markdown/render/markdown_render_tree.h#L29) |
 | L11 | 视口内查图片 | 🔴 缺失 | 按图片字符位置过滤 | 无 GetImageByViewRect 等价查询 | [旧](../src/markdown/element/markdown_document.cc#L95) [新](../include/markdown/render/markdown_render_tree.h#L29) |
 | L12 | 文字附件点击 | 🔴 缺失 | 命中有 ID 的全局附件，回调其 ID | 只有段内绘制附件 | [旧](../src/markdown/element/markdown_document.cc#L619) [新](../src/markdown/render/markdown_render_paragraph.cc#L43) |
@@ -529,15 +529,15 @@
 
 | 编号 | 最小能力 | 结论 | Document 链路 | 三树链路 | 依据 |
 | --- | --- | --- | --- | --- | --- |
-| P01 | 内联视图的基线 | 🟢 具备 | 按宿主垂直对齐方式测量 | 复用 MarkdownInlineViewWrapper | [旧](../include/markdown/element/markdown_run_delegates.h#L249) [新](../src/markdown/layout/markdown_layout_inline.cc#L115) |
-| P02 | 已加载内联视图登记 | 🔴 缺失 | 保存 ID、字符位置、块标志、对象 | 仅构造绘制包装器 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L51) [新](../src/markdown/layout/markdown_layout_inline.cc#L101) |
-| P03 | 替换视图登记 | 🔴 缺失 | 以节点编号作为 ID | 未保留可供宿主查询的结果 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L92) [新](../src/markdown/layout/markdown_layout_inline.cc#L106) |
-| P04 | 普通对象原点 | 🔴 缺失 | 按一个字符的字形框取左上角 | 未把行内对象解析为页坐标 | [旧](../src/markdown/element/markdown_document.cc#L111) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L95) |
-| P05 | 块视图原点 | 🔴 缺失 | 宿主定位 x 固定为 0 | 仅有块包装器的绘制坐标 | [旧](../src/markdown/element/markdown_document.cc#L120) [新](../src/markdown/layout/markdown_layout_inline.cc#L113) |
-| P06 | 内联视图布局对齐 | 🔴 缺失 | 遍历已加载视图并 Align | 无视图位置清单 | [旧](../src/markdown/view/markdown_view_measurer.cc#L188) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L95) |
-| P07 | 图片布局对齐 | 🔴 缺失 | 按字符原点调用 Align | 无图片位置清单 | [旧](../src/markdown/view/markdown_view_measurer.cc#L196) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L95) |
-| P08 | 内联视图渲染边界 | 🔴 缺失 | 渲染线程独立 SetBounds | 未发布内联边界 | [旧](../src/markdown/view/markdown_view_renderer.cc#L157) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L95) |
-| P09 | 图片渲染边界 | 🔴 缺失 | 渲染线程独立 SetBounds | 未发布图片边界 | [旧](../src/markdown/view/markdown_view_renderer.cc#L163) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L95) |
+| P01 | 内联视图的基线 | 🟢 具备 | 按宿主垂直对齐方式测量 | 复用 MarkdownInlineViewWrapper | [旧](../include/markdown/element/markdown_run_delegates.h#L249) [新](../src/markdown/layout/markdown_layout_inline.cc#L118) |
+| P02 | 已加载内联视图登记 | 🔴 缺失 | 保存 ID、字符位置、块标志、对象 | 仅构造绘制包装器 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L51) [新](../src/markdown/layout/markdown_layout_inline.cc#L104) |
+| P03 | 替换视图登记 | 🔴 缺失 | 以节点编号作为 ID | 未保留可供宿主查询的结果 | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L92) [新](../src/markdown/layout/markdown_layout_inline.cc#L109) |
+| P04 | 普通对象原点 | 🔴 缺失 | 按一个字符的字形框取左上角 | 未把行内对象解析为页坐标 | [旧](../src/markdown/element/markdown_document.cc#L111) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L98) |
+| P05 | 块视图原点 | 🔴 缺失 | 宿主定位 x 固定为 0 | 仅有块包装器的绘制坐标 | [旧](../src/markdown/element/markdown_document.cc#L120) [新](../src/markdown/layout/markdown_layout_inline.cc#L116) |
+| P06 | 内联视图布局对齐 | 🔴 缺失 | 遍历已加载视图并 Align | 无视图位置清单 | [旧](../src/markdown/view/markdown_view_measurer.cc#L189) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L98) |
+| P07 | 图片布局对齐 | 🔴 缺失 | 按字符原点调用 Align | 无图片位置清单 | [旧](../src/markdown/view/markdown_view_measurer.cc#L197) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L98) |
+| P08 | 内联视图渲染边界 | 🔴 缺失 | 渲染线程独立 SetBounds | 未发布内联边界 | [旧](../src/markdown/view/markdown_view_renderer.cc#L157) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L98) |
+| P09 | 图片渲染边界 | 🔴 缺失 | 渲染线程独立 SetBounds | 未发布图片边界 | [旧](../src/markdown/view/markdown_view_renderer.cc#L163) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L98) |
 | P10 | 移除失效的宿主子视图 | 🔴 缺失 | 对新旧图片与视图集合做差集 | 缺树对应的宿主对象集合 | [旧](../src/markdown/view/markdown_view.cc#L496) [新](../include/markdown/render/markdown_render_tree.h#L29) |
 | P11 | 长按选中初始字符 | 🔴 缺失 | 按触点进入选区 | 手势逻辑依赖 Page 命中 | [旧](../src/markdown/view/markdown_view_gesture.cc#L546) [新](../include/markdown/render/markdown_render_tree.h#L29) |
 | P12 | 程序化选区范围 | 🟡 部分 | 按渲染版本和可见步数钳制 | 有根字符终点，未交给 Gesture | [旧](../src/markdown/view/markdown_view.cc#L582) [新](../include/markdown/render/markdown_render_node.h#L35) |
@@ -569,9 +569,9 @@
 
 | 编号 | 最小能力 | 结论 | Document 链路 | 三树链路 | 依据 |
 | --- | --- | --- | --- | --- | --- |
-| R01 | 资源加载器注入 | 🟡 部分 | View 设置 Measurer 再传给 Document | 排版使用 Context，View 的 setter 未同步到该字段 | [旧](../src/markdown/view/markdown_view.cc#L88) [新](../src/markdown/layout/markdown_layout_inline.cc#L68) |
-| R02 | 测量入口 | 🔴 缺失 | 按输入类型创建 Document，返回 Page 尺寸 | 未选择新链路，也未适配 LayoutBox 测量值 | [旧](../src/markdown/view/markdown_view_measurer.cc#L150) [新](../include/markdown/layout/markdown_layout_tree.h#L42) |
-| R03 | 解析结束事件 | 🔴 缺失 | 解析和可选 trim 后、排版前回调 | 新解析和构建未接 OnParseEnd | [旧](../src/markdown/view/markdown_view_measurer.cc#L163) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L94) |
+| R01 | 资源加载器注入 | 🟡 部分 | View 设置 Measurer 再传给 Document | 排版使用 Context，View 的 setter 未同步到该字段 | [旧](../src/markdown/view/markdown_view.cc#L88) [新](../src/markdown/layout/markdown_layout_inline.cc#L71) |
+| R02 | 测量入口 | 🔴 缺失 | 按输入类型创建 Document，返回 Page 尺寸 | 未选择新链路，也未适配 LayoutBox 测量值 | [旧](../src/markdown/view/markdown_view_measurer.cc#L151) [新](../include/markdown/layout/markdown_layout_tree.h#L42) |
+| R03 | 解析结束事件 | 🔴 缺失 | 解析和可选 trim 后、排版前回调 | 新解析和构建未接 OnParseEnd | [旧](../src/markdown/view/markdown_view_measurer.cc#L164) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L94) |
 | R04 | 发布布局结果 | 🔴 缺失 | RendererBundle 持有 Document 和本帧状态 | BuildRenderTree 有结果，未进入传递通道 | [旧](../src/markdown/view/markdown_view.cc#L353) [新](../src/markdown/layout/markdown_layout_tree.cc#L20) |
 | R05 | 渲染侧切换版本 | 🔴 缺失 | Renderer 与 Gesture 使用同一提交文档 | 未共同消费同一 RenderTree | [旧](../src/markdown/view/markdown_view.cc#L383) [新](../include/markdown/render/markdown_render_tree.h#L22) |
 | R06 | 整页绘制入口 | 🔴 缺失 | ViewRenderer 创建普通或打字机 Drawer | 未调用 RenderTree.Draw | [旧](../src/markdown/view/markdown_view_renderer.cc#L642) [新](../include/markdown/render/markdown_render_tree.h#L37) |

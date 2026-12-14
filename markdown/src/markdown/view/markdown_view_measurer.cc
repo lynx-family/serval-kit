@@ -97,7 +97,7 @@ void MarkdownViewMeasurer::SetEnableSyntaxCompletion(bool enable) {
 }
 
 void MarkdownViewMeasurer::SetEnableBreakAroundPunctuation(bool allow) {
-  break_around_punctuation_ = allow;
+  context_->SetAllowBreakAroundPunctuation(allow);
   NeedsMeasure();
 }
 void MarkdownViewMeasurer::SetTrimParagraphSpaces(bool trim) {
@@ -119,7 +119,8 @@ void MarkdownViewMeasurer::InitialDocument() {
   document_->SetMarkdownContentRange({content_start_, content_end_});
   document_->SetMaxLines(text_max_lines_);
   document_->SetStyle(style_);
-  document_->AllowBreakAroundPunctuation(break_around_punctuation_);
+  document_->AllowBreakAroundPunctuation(
+      context_->GetAllowBreakAroundPunctuation());
   document_->SetEnableSyntaxCompletion(enable_syntax_completion_);
   document_->SetResourceLoader(resource_loader_);
   document_->SetMarkdownEventListener(event_listener_);

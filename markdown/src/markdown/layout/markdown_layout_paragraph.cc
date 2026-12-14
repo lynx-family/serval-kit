@@ -15,6 +15,9 @@ void LayoutParagraph::BuildParagraph(const LayoutConstraints& limits) {
   region_.reset();
   paragraph_ = tttext::Paragraph::Create();
   paragraph_->SetParagraphStyle(&paragraph_style_);
+  if (limits.context_->GetAllowBreakAroundPunctuation()) {
+    paragraph_->GetParagraphStyle().AllowBreakAroundPunctuation(true);
+  }
   for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
     static_cast<const LayoutInline*>(child)->AppendToParagraph(*paragraph_,
                                                                limits);

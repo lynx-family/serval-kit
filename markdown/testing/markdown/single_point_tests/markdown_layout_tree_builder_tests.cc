@@ -891,5 +891,25 @@ TEST(MarkdownLayoutTreeBuilderTest, DoubleBracesRespectTightAndReplacementIds) {
   EXPECT_FALSE(payload.is_block_);
 }
 
+TEST(MarkdownLayoutTreeBuilderTest, ReadsPunctuationBreaksOnEachLayout) {
+  auto style = MakeStyle();
+  style.normal_text_.base_.font_size_ = 10;
+  style.normal_text_.base_.line_height_ = 12;
+  for (auto type : {SourceType::kMarkdown, SourceType::kPlainText}) {
+    auto context = CreateTestMarkdownSharedContext();
+    MarkdownParserDiscount parser(type);
+    auto tree =
+        MarkdownLayoutTreeBuilder::Build(parser.Parse("甲乙，丙"), style);
+    const auto* paragraph =
+        static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+    for (bool allow : {false, true, false}) {
+      context->SetAllowBreakAroundPunctuation(allow);
+      tree->Layout({20, 100, -1, context.get()});
+      ASSERT_NE(paragraph->GetFirstLine(), nullptr);
+      EXPECT_EQ(paragraph->GetFirstLine()->GetCharCount(), allow ? 2u : 1u);
+    }
+  }
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing

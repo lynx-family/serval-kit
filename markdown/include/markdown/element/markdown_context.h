@@ -44,6 +44,13 @@ class MarkdownContext : public std::enable_shared_from_this<MarkdownContext> {
     return harmony_shaper_force_low_api_;
   }
 
+  void SetAllowBreakAroundPunctuation(bool allow) {
+    allow_break_around_punctuation_ = allow;
+  }
+  bool GetAllowBreakAroundPunctuation() const {
+    return allow_break_around_punctuation_;
+  }
+
   tttext::TextLayout* GetTextLayout() const {
     return platform_ == nullptr ? nullptr : platform_->GetTextLayout();
   }
@@ -57,6 +64,7 @@ class MarkdownContext : public std::enable_shared_from_this<MarkdownContext> {
  private:
   HexColorFormat hash_hex_color_format_{HexColorFormat::kRGBA};
   bool harmony_shaper_force_low_api_{true};
+  bool allow_break_around_punctuation_{false};
   MarkdownResourceLoader* resource_loader_{nullptr};  // Owned by the host.
   std::unique_ptr<MarkdownPlatform> platform_;
 };

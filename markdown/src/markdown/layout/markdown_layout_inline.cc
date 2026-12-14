@@ -56,6 +56,9 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::LoadImage(
   const auto& caption = *image.caption_;
   auto text = tttext::Paragraph::Create();
   text->SetParagraphStyle(&caption.style_);
+  if (limits.context_->GetAllowBreakAroundPunctuation()) {
+    text->GetParagraphStyle().AllowBreakAroundPunctuation(true);
+  }
   text->AddTextRun(nullptr, caption.text_.c_str());
   return std::make_shared<ImageWithCaption>(
       limits.context_, std::move(drawable), std::move(text), caption.position_,
