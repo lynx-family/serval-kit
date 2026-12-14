@@ -2,16 +2,16 @@ name: ServalMarkdown Snapshot
 'on':
   push:
     branches:
-    - codex/serval-markdown-0.4.2-snapshot-publish
+    - codex/serval-markdown-0.4.3-snapshot-publish
 permissions:
   contents: read
 concurrency:
-  group: serval-markdown-0.4.2-snapshot-publish
+  group: serval-markdown-0.4.3-snapshot-publish
   cancel-in-progress: false
 env:
-  SERVAL_VERSION: 0.4.2-SNAPSHOT
-  SERVAL_SOURCE_SHA: 2e99a276d9ad7d3ecaeca34a7e074369199d4788
-  SERVAL_TAG: 0.4.2
+  SERVAL_VERSION: 0.4.3-SNAPSHOT
+  SERVAL_SOURCE_SHA: 9c6cab946fa3862ffa11da25189eecb2b5f24df9
+  SERVAL_TAG: 0.4.3
 jobs:
   textra-assets:
     name: Verify Textra 0.3.3 Snapshot assets
@@ -64,7 +64,7 @@ jobs:
     - name: Download Source
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
-        ref: 2e99a276d9ad7d3ecaeca34a7e074369199d4788
+        ref: 9c6cab946fa3862ffa11da25189eecb2b5f24df9
         persist-credentials: false
     - name: Setup Java SDK
       uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
@@ -109,7 +109,7 @@ jobs:
     - name: Download Source
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
-        ref: 2e99a276d9ad7d3ecaeca34a7e074369199d4788
+        ref: 9c6cab946fa3862ffa11da25189eecb2b5f24df9
         persist-credentials: false
     - name: Sync Common Dependencies
       uses: ./.github/actions/sync-deps
@@ -164,7 +164,7 @@ jobs:
       with:
         fetch-depth: 0
         fetch-tags: true
-        ref: 2e99a276d9ad7d3ecaeca34a7e074369199d4788
+        ref: 9c6cab946fa3862ffa11da25189eecb2b5f24df9
         persist-credentials: false
     - name: Sync Common Dependencies
       uses: ./.github/actions/sync-deps
@@ -301,7 +301,7 @@ jobs:
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
-        ref: 2e99a276d9ad7d3ecaeca34a7e074369199d4788
+        ref: 9c6cab946fa3862ffa11da25189eecb2b5f24df9
         persist-credentials: false
     - name: Install CocoaPods dependencies
       shell: bash
@@ -313,7 +313,7 @@ jobs:
       with:
         podspec: ServalMarkdown.podspec
         version: ${{ env.SERVAL_VERSION }}
-        commit-id: 2e99a276d9ad7d3ecaeca34a7e074369199d4788
+        commit-id: 9c6cab946fa3862ffa11da25189eecb2b5f24df9
         app-id: ${{ vars.SPECS_REPO_APP_ID }}
         private-key: ${{ secrets.SPECS_REPO_APP_PRIVATE_KEY }}
   publish-harmony:
