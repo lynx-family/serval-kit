@@ -57,6 +57,36 @@ cmake --build build -j
   - Test directory: [testing](https://github.com/lynx-family/serval-kit/tree/main/markdown/testing)
   - Build and run tests via CMake
 
+## SDK releases
+
+For automatic publishing, create the tag on a commit that contains the current
+release workflows, then publish its GitHub Release. A tag push alone with the
+current workflows does not publish packages. Older commits still run the
+workflows they contain when tagged or released. The Markdown workflows attach
+artifacts to GitHub Releases after registry publication succeeds.
+
+| GitHub Release channel | Package version | Registries |
+| --- | --- | --- |
+| Prerelease | Tag + `-SNAPSHOT` | Sonatype Snapshots, Lynx Specs, OHPM |
+| Regular release | `a.b.c` | Maven Central, Lynx Specs, OHPM |
+
+For example, publish tag `0.4.0-rc.5` as a GitHub Prerelease to produce
+`0.4.0-rc.5-SNAPSHOT` packages. Publish a new `a.b.c` tag for a regular
+release. Use `0` or an integer without leading zeros in each numeric segment.
+
+To retry one component and platform, or publish from an older source tag, use
+**Run workflow** on `main` after it contains the current workflow. Enter the
+existing published GitHub Release tag and select its channel. The workflow
+checks out the tag's source commit. Dispatch defaults to `prerelease` and fails
+if the selected channel differs from GitHub.
+
+
+Android Snapshot publication uses the Central Portal user token stored as
+`MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD`. Enable
+Snapshots for the publishing namespace and configure
+`https://central.sonatype.com/repository/maven-snapshots/` in consumers that
+use a Snapshot dependency.
+
 ## iOS Release Configuration
 
 The iOS release workflows require repository variable `SPECS_REPO_APP_ID` and
