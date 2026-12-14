@@ -12,6 +12,8 @@
 #include "gtest/gtest.h"
 #include "markdown/element/markdown_context.h"
 #include "markdown/layout/markdown_layout_tree.h"
+#include "markdown/parser/builder/markdown_layout_table_builder.h"
+#include "markdown/parser/builder/markdown_layout_tree_builder.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
 
@@ -29,7 +31,7 @@ class MarkdownLayoutTableTest : public ::testing::Test {
 
   LayoutParagraph* Text(LayoutTableCell* cell, std::string text) {
     auto* paragraph = tree_.AppendChild<LayoutParagraph>(cell, style_);
-    tree_.AppendText(paragraph, std::move(text));
+    MarkdownLayoutTreeBuilder::AppendText(tree_, paragraph, std::move(text));
     return paragraph;
   }
 
@@ -144,7 +146,7 @@ TEST_F(MarkdownLayoutTableTest, CountsEachGridLineOnceBeforeWrappingText) {
   source.table_.border_.border_width_ = 2;
   source.table_.table_.table_border_ = MarkdownTableBorder::kFullRect;
   source.table_.table_.table_split_ = MarkdownTableSplit::kAll;
-  LayoutTableBuilder builder(tree_, tree_.GetRoot(), source);
+  MarkdownLayoutTableBuilder builder(tree_, tree_.GetRoot(), source);
   auto* first = builder.AppendRow();
   auto* left = Text(builder.AppendCell(first), "甲乙");
   auto* right = Text(builder.AppendCell(first), "丙丁");
@@ -178,20 +180,20 @@ TEST_F(MarkdownLayoutTableTest, KeepsScrollViewportAndGridCoordinatesSeparate) {
   source.table_.table_.table_split_ = MarkdownTableSplit::kAll;
   source.table_header_.base_.background_color_ = 0xff102030;
   source.table_cell_.block_.max_width_ = 20;
-  LayoutTableBuilder builder(tree_, tree_.GetRoot(), source,
-                             {MarkdownTextAlign::kCenter});
+  MarkdownLayoutTableBuilder builder(tree_, tree_.GetRoot(), source,
+                                     {MarkdownTextAlign::kCenter});
   auto* header = builder.AppendRow(true);
   auto* first = builder.AppendCell(header);
   auto* second = builder.AppendCell(header, MarkdownTextAlign::kRight);
   auto* centered = builder.AppendParagraph(first, style_);
   auto* right = builder.AppendParagraph(second, style_);
-  tree_.AppendText(centered, "甲乙丙");
-  tree_.AppendText(right, "丁");
+  MarkdownLayoutTreeBuilder::AppendText(tree_, centered, "甲乙丙");
+  MarkdownLayoutTreeBuilder::AppendText(tree_, right, "丁");
   auto* row = builder.AppendRow();
   builder.AppendCell(row);
   auto* body = builder.AppendCell(row);
   auto* wrapped = builder.AppendParagraph(body, style_);
-  tree_.AppendText(wrapped, "甲乙丙丁戊");
+  MarkdownLayoutTreeBuilder::AppendText(tree_, wrapped, "甲乙丙丁戊");
   tree_.Layout({80, 100, -1, context_.get()});
   auto result = tree_.BuildRenderTree();
   auto* table = builder.GetTable();
@@ -256,7 +258,8 @@ TEST_F(MarkdownLayoutTableTest, AppliesRowLimitBeforeSizingAndHeightAtLayout) {
   auto* other = tree_.AppendChild<LayoutTableCell>(next);
   other->box_style_.max_width_ = 40;
   auto* image = tree_.AppendChild<LayoutParagraph>(other, style_);
-  tree_.AppendPlaceholder(image, LayoutPlaceholder::InlineView{"badge"});
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree_, image, LayoutPlaceholder::InlineView{"badge"});
 
   const auto& clipped = tree_.Layout({80, 100, 1, context_.get()});
   EXPECT_TRUE(clipped.overflow_);

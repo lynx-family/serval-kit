@@ -345,12 +345,7 @@ void MarkdownParserEmbed::SetParagraphStyle(
     MarkdownDocument* document, const MarkdownBaseStylePart& base_style_part,
     tttext::ParagraphStyle* style, MarkdownElement* element,
     tttext::RulerType line_height_rule) {
-  if (base_style_part.line_height_ > 0) {
-    style->SetLineHeightInPx(base_style_part.line_height_, line_height_rule);
-  }
-  if (base_style_part.line_space_ >= 0) {
-    style->SetLineSpaceAfterPx(base_style_part.line_space_);
-  }
+  SetParagraphMetrics(base_style_part, style, line_height_rule);
   style->AllowBreakAroundPunctuation(
       document->GetAllowBreakAroundPunctuation());
   if (base_style_part.text_overflow_ == MarkdownTextOverflow::kEllipsis) {
@@ -362,9 +357,6 @@ void MarkdownParserEmbed::SetParagraphStyle(
       style->SetEllipsis(document->truncation_placeholder_);
     }
   }
-  if (base_style_part.text_maxline_ > 0) {
-    style->SetMaxLines(base_style_part.text_maxline_);
-  }
   if (element != nullptr) {
     element->SetTextOverflow(base_style_part.text_overflow_);
     if (base_style_part.paragraph_space_ >= 0) {
@@ -373,6 +365,23 @@ void MarkdownParserEmbed::SetParagraphStyle(
     if (base_style_part.last_line_alignment_ != MarkdownTextAlign::kUndefined) {
       element->SetLastLineAlign(base_style_part.last_line_alignment_);
     }
+  }
+  tttext::Style default_style = style->GetDefaultStyle();
+  SetTTStyleByMarkdownBaseStyle(document, base_style_part, &default_style);
+  style->SetDefaultStyle(default_style);
+}
+
+void MarkdownParserEmbed::SetParagraphMetrics(
+    const MarkdownBaseStylePart& base_style_part, tttext::ParagraphStyle* style,
+    tttext::RulerType line_height_rule) {
+  if (base_style_part.line_height_ > 0) {
+    style->SetLineHeightInPx(base_style_part.line_height_, line_height_rule);
+  }
+  if (base_style_part.line_space_ >= 0) {
+    style->SetLineSpaceAfterPx(base_style_part.line_space_);
+  }
+  if (base_style_part.text_maxline_ > 0) {
+    style->SetMaxLines(base_style_part.text_maxline_);
   }
   if (base_style_part.direction_ != MarkdownDirection::kNormal) {
     style->SetWriteDirection(ConvertWriteDirection(base_style_part.direction_));
@@ -383,15 +392,17 @@ void MarkdownParserEmbed::SetParagraphStyle(
   if (base_style_part.text_indent_ > 0) {
     style->SetFirstLineIndentInPx(base_style_part.text_indent_);
   }
-  tttext::Style default_style = style->GetDefaultStyle();
-  SetTTStyleByMarkdownBaseStyle(document, base_style_part, &default_style);
-  style->SetDefaultStyle(default_style);
 }
 
 void MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(
     MarkdownDocument* document, const MarkdownBaseStylePart& base_style_part,
     tttext::Style* style) {
-  auto loader = document->GetResourceLoader();
+  SetTextStyle(document->GetResourceLoader(), base_style_part, style);
+}
+
+void MarkdownParserEmbed::SetTextStyle(
+    MarkdownResourceLoader* loader,
+    const MarkdownBaseStylePart& base_style_part, tttext::Style* style) {
   if (loader != nullptr &&
       (!base_style_part.font_.empty() ||
        (base_style_part.font_weight_ != MarkdownFontWeight::kNormal &&
@@ -1255,36 +1266,47 @@ void MarkdownParserEmbed::AppendInlineBorderRight(
   }
   if (block.padding_left_ > 0 || block.padding_right_ > 0 ||
       (background != nullptr && !background->background_image_.empty())) {
-    auto attachment = std::make_unique<MarkdownTextAttachment>();
+    auto attachment = CreateInlineAttachment(
+        base, block, border, background,
+        document->GetStyle().normal_text_.base_.font_size_,
+        document->GetResourceLoader(), document->GetContextPtr());
     attachment->start_index_ = char_offset;
     attachment->end_index_ = char_offset_end;
-    attachment->rect_.left_ = std::make_unique<MarkdownLengthValue>(
-        -block.padding_left_, StyleValuePattern::kRawPx);
-    attachment->rect_.right_ = std::make_unique<MarkdownCalculateValue>(
-        std::make_unique<MarkdownLengthValue>(100, StyleValuePattern::kPercent),
-        OperatorType::kAdd,
-        std::make_unique<MarkdownLengthValue>(block.padding_right_,
-                                              StyleValuePattern::kRawPx));
-    if (background != nullptr && !background->background_image_.empty()) {
-      attachment->rect_.gradient_ = ParseBackgroundDrawableValue(
-          background->background_image_, document->GetResourceLoader(),
-          {.font_size_ = base.font_size_,
-           .root_font_size_ =
-               document->GetStyle().normal_text_.base_.font_size_},
-          document->GetContextPtr());
-    }
-    if (attachment->rect_.gradient_ == nullptr) {
-      attachment->rect_.color_ = base.background_color_;
-    }
-    attachment->rect_.radius_ = std::make_unique<MarkdownLengthValue>(
-        border.border_radius_, StyleValuePattern::kRawPx);
-    if (border.border_width_ > 0) {
-      attachment->rect_.stroke_color_ = border.border_color_;
-      attachment->rect_.stroke_width_ = std::make_unique<MarkdownLengthValue>(
-          border.border_width_, StyleValuePattern::kRawPx);
-    }
     document->border_attachments_.emplace_back(std::move(attachment));
   }
+}
+
+std::unique_ptr<MarkdownTextAttachment>
+MarkdownParserEmbed::CreateInlineAttachment(
+    const MarkdownBaseStylePart& base, const MarkdownBlockStylePart& block,
+    const MarkdownBorderStylePart& border,
+    const MarkdownBackgroundStylePart* background, float root_font_size,
+    MarkdownResourceLoader* loader, MarkdownContext* context) {
+  auto attachment = std::make_unique<MarkdownTextAttachment>();
+  attachment->rect_.left_ = std::make_unique<MarkdownLengthValue>(
+      -block.padding_left_, StyleValuePattern::kRawPx);
+  attachment->rect_.right_ = std::make_unique<MarkdownCalculateValue>(
+      std::make_unique<MarkdownLengthValue>(100, StyleValuePattern::kPercent),
+      OperatorType::kAdd,
+      std::make_unique<MarkdownLengthValue>(block.padding_right_,
+                                            StyleValuePattern::kRawPx));
+  if (background != nullptr && !background->background_image_.empty()) {
+    attachment->rect_.gradient_ = ParseBackgroundDrawableValue(
+        background->background_image_, loader,
+        {.font_size_ = base.font_size_, .root_font_size_ = root_font_size},
+        context);
+  }
+  if (attachment->rect_.gradient_ == nullptr) {
+    attachment->rect_.color_ = base.background_color_;
+  }
+  attachment->rect_.radius_ = std::make_unique<MarkdownLengthValue>(
+      border.border_radius_, StyleValuePattern::kRawPx);
+  if (border.border_width_ > 0) {
+    attachment->rect_.stroke_color_ = border.border_color_;
+    attachment->rect_.stroke_width_ = std::make_unique<MarkdownLengthValue>(
+        border.border_width_, StyleValuePattern::kRawPx);
+  }
+  return attachment;
 }
 
 void MarkdownParserEmbed::AppendInlineCode(MarkdownInlineNode* node,

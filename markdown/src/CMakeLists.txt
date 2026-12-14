@@ -10,6 +10,7 @@ file(GLOB MARKDOWN_SOURCES CONFIGURE_DEPENDS
         ${MARKDOWN_DIR}/element/*.cc
         ${MARKDOWN_DIR}/layout/*.cc
         ${MARKDOWN_DIR}/parser/*.cc
+        ${MARKDOWN_DIR}/parser/builder/*.cc
         ${MARKDOWN_DIR}/parser/embed/*.cc
         ${MARKDOWN_DIR}/render/*.cc
         ${MARKDOWN_DIR}/style/*.cc

@@ -13,6 +13,8 @@
 #include "markdown/element/markdown_attachments.h"
 #include "markdown/element/markdown_context.h"
 #include "markdown/layout/markdown_layout_tree.h"
+#include "markdown/parser/builder/markdown_layout_table_builder.h"
+#include "markdown/parser/builder/markdown_layout_tree_builder.h"
 #include "markdown/style/markdown_gradient.h"
 #include "markdown/utils/markdown_screen_metrics.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
@@ -209,7 +211,8 @@ TEST(MarkdownRenderTreeTest, FlattensPlainGroupsAndPreservesPaintOrder) {
   text->box_style_.margin_ = {2, 0, 0, 1};
   text->box_style_.padding_ = {1, 0, 0, 3};
   text->paragraph_style_.SetLineHeightInPxExact(10);
-  layout.AppendText(text, "item")->style_.SetTextSize(8);
+  MarkdownLayoutTreeBuilder::AppendText(layout, text, "item")
+      ->style_.SetTextSize(8);
 
   auto* painted = layout.AppendChild<LayoutBlock>(list);
   painted->background_color_ = 0xff123456;
@@ -255,10 +258,12 @@ TEST(MarkdownRenderTreeTest, SnapshotsLaidOutCharRangesAcrossFlattenedGroups) {
   auto* split = layout.AppendChild<LayoutSplit>(root);
   split->line_style_.width_ = 2;
   // Only the image advances the character position among these placeholders.
-  layout.AppendText(body, "Hi");
-  layout.AppendPlaceholder(body, LayoutPlaceholder::InlineSpace{3});
-  layout.AppendPlaceholder(body, LayoutPlaceholder::Image{"img"}, "alt");
-  auto* lead = layout.AppendText(first, "中😀");
+  MarkdownLayoutTreeBuilder::AppendText(layout, body, "Hi");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, body, LayoutPlaceholder::InlineSpace{3});
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, body, LayoutPlaceholder::Image{"img"}, "alt");
+  auto* lead = MarkdownLayoutTreeBuilder::AppendText(layout, first, "中😀");
 
   layout.Layout({200, 200, -1, context.get()});
   auto expect_range = [](const auto* node, int32_t start, int32_t end) {
@@ -307,12 +312,14 @@ TEST(MarkdownRenderTreeTest, DrawsDocumentPrefixAcrossBlocksAndWrappedLines) {
   MarkdownLayoutTree layout;
   auto* root = layout.GetRoot();
   auto* first = layout.AppendChild<LayoutParagraph>(root);
-  layout.AppendText(first, "甲乙")->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, first, "甲乙")
+      ->style_.SetTextSize(10);
   layout.AppendChild<LayoutSplit>(root)->line_style_.width_ = 2;
   auto* group = layout.AppendChild<LayoutBlock>(root);
   group->background_color_ = 0xff123456;
   auto* second = layout.AppendChild<LayoutParagraph>(group);
-  layout.AppendText(second, "丙丁戊己")->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, second, "丙丁戊己")
+      ->style_.SetTextSize(10);
   layout.AppendChild<LayoutSplit>(root)->line_style_.width_ = 2;
   layout.Layout({20, 200, -1, context.get()});
   ASSERT_EQ(second->GetLayoutBox().line_count_, 2);
@@ -437,7 +444,8 @@ TEST(MarkdownRenderTreeTest, DrawsSplitAcrossTheContentBox) {
   style.block_.padding_left_ = 6;
   style.block_.padding_top_ = 2;
   style.block_.padding_right_ = 8;
-  auto* split = layout.AppendSplit(layout.GetRoot(), style);
+  auto* split =
+      MarkdownLayoutTreeBuilder::AppendSplit(layout, layout.GetRoot(), style);
   layout.Layout({100, 10});
   auto tree = layout.BuildRenderTree();
   ASSERT_EQ(tree->GetNodeCount(), 2u);
@@ -649,7 +657,7 @@ TEST(MarkdownRenderTreeTest, UsesRowAndCellBordersForGridLines) {
   style.table_.table_.table_border_ = MarkdownTableBorder::kFullRect;
   style.table_.table_.table_split_ = MarkdownTableSplit::kAll;
   style.table_.border_.border_width_ = 2;
-  LayoutTableBuilder builder(layout, layout.GetRoot(), style);
+  MarkdownLayoutTableBuilder builder(layout, layout.GetRoot(), style);
   builder.AppendRow(true);
   auto* row = builder.AppendRow();
   builder.AppendCell(row);
@@ -681,7 +689,7 @@ TEST(MarkdownRenderTreeTest, DrawsChessboardColorsOnceWithVisibleGridLines) {
   style.table_header_.base_.background_color_ = 0xffaabbcc;
   style.table_header_.block_.padding_top_ = 10;
   style.table_.block_.min_width_ = 60;
-  LayoutTableBuilder builder(layout, layout.GetRoot(), style);
+  MarkdownLayoutTableBuilder builder(layout, layout.GetRoot(), style);
   auto* header = builder.AppendRow(true);
   builder.AppendCell(header);
   builder.AppendCell(header);
@@ -735,7 +743,7 @@ TEST(MarkdownRenderTreeTest,
   style.table_.block_.min_width_ = 60;
   style.table_cell_.base_.background_color_ = 0xffaabbcc;
   style.table_cell_.block_.padding_top_ = 10;
-  LayoutTableBuilder builder(layout, layout.GetRoot(), style);
+  MarkdownLayoutTableBuilder builder(layout, layout.GetRoot(), style);
   auto* row = builder.AppendRow();
   builder.AppendCell(row);
   builder.AppendCell(row);
@@ -767,7 +775,8 @@ TEST(MarkdownRenderTreeTest, LimitsTableBorderAndTextToRevealedRows) {
     auto* cell = layout.AppendChild<LayoutTableCell>(row);
     auto* paragraph = layout.AppendChild<LayoutParagraph>(cell);
     paragraph->paragraph_style_.SetLineHeightInPxExact(14);
-    layout.AppendText(paragraph, text)->style_.SetTextSize(10);
+    MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, text)
+        ->style_.SetTextSize(10);
   };
   auto* first = layout.AppendChild<LayoutTableRow>(table);
   append(first, "甲");
@@ -800,7 +809,7 @@ TEST(MarkdownRenderTreeTest, CapturesPunctuationBreaksWhenCreatingParagraphs) {
   for (bool allow : {false, true}) {
     style.AllowBreakAroundPunctuation(allow);
     auto* node = tree.AppendChild<LayoutParagraph>(tree.GetRoot(), style);
-    tree.AppendText(node, "甲乙，丙");
+    MarkdownLayoutTreeBuilder::AppendText(tree, node, "甲乙，丙");
   }
   tree.Layout({20, 100, -1, context.get()});
   auto result = tree.BuildRenderTree();
@@ -823,9 +832,10 @@ TEST(MarkdownRenderTreeTest, PaintsInlineAttachmentsAroundTextAndImages) {
   font.SetTextSize(10);
   node->paragraph_style_.SetDefaultStyle(font);
   node->paragraph_style_.SetLineHeightInPxExact(20);
-  layout.AppendText(node, "甲");
-  layout.AppendPlaceholder(node, LayoutPlaceholder::Image{"pic.png", 12, 10});
-  layout.AppendText(node, "乙");
+  MarkdownLayoutTreeBuilder::AppendText(layout, node, "甲");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, node, LayoutPlaceholder::Image{"pic.png", 12, 10});
+  MarkdownLayoutTreeBuilder::AppendText(layout, node, "乙");
 
   auto foreground = std::make_shared<MarkdownTextAttachment>();
   foreground->attachment_layer_ = AttachmentLayer::kForeGround;
@@ -895,7 +905,8 @@ TEST(MarkdownRenderTreeTest, KeepsWrappedAttachmentsWithTheirVisibleLines) {
     MarkdownLayoutTree layout;
     auto* node = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
     node->paragraph_style_.SetLineHeightInPxExact(14);
-    layout.AppendText(node, "甲乙丙丁戊己")->style_.SetTextSize(10);
+    MarkdownLayoutTreeBuilder::AppendText(layout, node, "甲乙丙丁戊己")
+        ->style_.SetTextSize(10);
     auto span = std::make_shared<MarkdownTextAttachment>();
     span->start_index_ = 1;
     span->end_index_ = 5;
@@ -969,7 +980,7 @@ TEST(MarkdownRenderTreeTest, LoadsStyledImageUsingTheLayoutContext) {
   defaults.SetTextSize(10);
   caption.style_.SetDefaultStyle(defaults);
   caption.style_.SetLineHeightInPxExact(14);
-  tree.AppendPlaceholder(node, std::move(image));
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(tree, node, std::move(image));
 
   context->SetResourceLoader(&loader);
   tree.Layout({120, 100, -1, context.get()});
@@ -1003,8 +1014,8 @@ TEST(MarkdownRenderTreeTest, BuildsStyledRunsFromParagraphChildren) {
       tttext::ParagraphHorizontalAlignment::kCenter);
   node->paragraph_style_.SetFirstLineIndentInPx(4);
   node->paragraph_style_.SetLineHeightInPxAtLeast(24);
-  tree.AppendText(node, "Hi");
-  auto* word = tree.AppendText(node, "you");
+  MarkdownLayoutTreeBuilder::AppendText(tree, node, "Hi");
+  auto* word = MarkdownLayoutTreeBuilder::AppendText(tree, node, "you");
   word->style_.SetBold(true);
   word->style_.SetItalic(true);
   word->style_.SetTextSize(20);
@@ -1014,9 +1025,11 @@ TEST(MarkdownRenderTreeTest, BuildsStyledRunsFromParagraphChildren) {
   word->style_.SetDecorationType(tttext::DecorationType::kUnderLine);
   word->style_.SetDecorationColor(tttext::TTColor(0xffabcdef));
   word->style_.SetDecorationThicknessMultiplier(1);
-  tree.AppendPlaceholder(node, LayoutPlaceholder::InlineSpace{6});
-  tree.AppendPlaceholder(node, LayoutPlaceholder::Image{"pic.png", 24, 30});
-  tree.AppendText(node, "!!");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, node, LayoutPlaceholder::InlineSpace{6});
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, node, LayoutPlaceholder::Image{"pic.png", 24, 30});
+  MarkdownLayoutTreeBuilder::AppendText(tree, node, "!!");
 
   EXPECT_FALSE(tree.Layout({240, 100, -1, context.get()}).overflow_);
   auto result = tree.BuildRenderTree();
@@ -1097,6 +1110,7 @@ TEST(MarkdownRenderTreeTest, ResolvesAdjacentPlaceholdersAtLayoutWidth) {
   } loader;
   auto context = CreateTestMarkdownSharedContext();
   context->SetResourceLoader(&loader);
+  int replacement_data = 42;
   MarkdownLayoutTree tree;
   auto* node = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
   node->box_style_.padding_ = {0, 10, 0, 10};
@@ -1104,10 +1118,12 @@ TEST(MarkdownRenderTreeTest, ResolvesAdjacentPlaceholdersAtLayoutWidth) {
   defaults.SetTextSize(16);
   defaults.SetForegroundColor(tttext::TTColor(0xff112233));
   node->paragraph_style_.SetDefaultStyle(defaults);
-  tree.AppendPlaceholder(node, LayoutPlaceholder::InlineView{"badge"});
-  tree.AppendPlaceholder(node, LayoutPlaceholder::Formula{"x+1"}, "$x+1$");
-  tree.AppendPlaceholder(
-      node, LayoutPlaceholder::Replacement{std::make_shared<int>(42), 7});
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, node, LayoutPlaceholder::InlineView{"badge"});
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, node, LayoutPlaceholder::Formula{"x+1"}, "$x+1$");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, node, LayoutPlaceholder::Replacement{&replacement_data, 7});
   EXPECT_FALSE(tree.Layout({200, 100, -1, context.get()}).overflow_);
   auto result = tree.BuildRenderTree();
   ASSERT_EQ(result->GetNodeCount(), 2u);
@@ -1136,7 +1152,8 @@ TEST(MarkdownRenderTreeTest, PlacesBulletAtStartOfFirstVisibleParagraph) {
   body->box_style_.padding_.top_ = 2;
   body->paragraph_style_.SetLineHeightInPxExact(16);
   body->paragraph_style_.SetWriteDirection(tttext::WriteDirection::kLTR);
-  layout.AppendText(body, "甲乙丙丁")->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, body, "甲乙丙丁")
+      ->style_.SetTextSize(10);
   layout.AppendChild<LayoutSplit>(item)->line_style_.width_ = 3;
 
   // The same 30 px text column applies to both lines and the next block.
@@ -1194,7 +1211,8 @@ TEST(MarkdownRenderTreeTest, AlignsTaskMarkerAndKeepsItWithVisibleText) {
   auto* body = layout.AppendChild<LayoutParagraph>(item);
   body->paragraph_style_.SetLineHeightInPxExact(22);
   body->paragraph_style_.SetWriteDirection(tttext::WriteDirection::kLTR);
-  layout.AppendText(body, "A\nB")->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, body, "A\nB")
+      ->style_.SetTextSize(10);
 
   EXPECT_TRUE(layout.Layout({80, 60, 1, context.get()}).overflow_);
   auto result = layout.BuildRenderTree();
@@ -1311,10 +1329,13 @@ TEST(MarkdownRenderTreeTest, DrawsListMarkerReferenceAndFallbackText) {
   number.SetTextSize(10);
   item->marker_.emplace(LayoutListMarker::Ordered{"III)", number});
   auto* node = tree.AppendChild<LayoutParagraph>(item);
-  tree.AppendText(node, "A");
-  tree.AppendPlaceholder(node, LayoutPlaceholder::DoubleBracketRef{"ref"});
-  tree.AppendPlaceholder(node, LayoutPlaceholder::Image{"invalid"}, "alt");
-  tree.AppendPlaceholder(node, LayoutPlaceholder::Formula{"x"}, "$x$");
+  MarkdownLayoutTreeBuilder::AppendText(tree, node, "A");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, node, LayoutPlaceholder::DoubleBracketRef{"ref"});
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, node, LayoutPlaceholder::Image{"invalid"}, "alt");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, node, LayoutPlaceholder::Formula{"x"}, "$x$");
   EXPECT_FALSE(tree.Layout({320, 100, -1, context.get()}).overflow_);
   auto result = tree.BuildRenderTree();
   ASSERT_EQ(result->GetNodeCount(), 3u);
@@ -1347,9 +1368,10 @@ TEST(MarkdownRenderTreeTest, RebuildsUnpublishedRunsAfterInlineChanges) {
   auto context = CreateTestMarkdownSharedContext();
   MarkdownLayoutTree tree;
   auto* node = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
-  auto* lead = tree.AppendText(node, "A");
-  auto* space = tree.AppendPlaceholder(node, LayoutPlaceholder::InlineSpace{3});
-  tree.AppendText(node, "B");
+  auto* lead = MarkdownLayoutTreeBuilder::AppendText(tree, node, "A");
+  auto* space = MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, node, LayoutPlaceholder::InlineSpace{3});
+  MarkdownLayoutTreeBuilder::AppendText(tree, node, "B");
   tree.Layout({120, 100, -1, context.get()});
   lead->text_ = "CD";
   lead->style_.SetTextSize(12);
@@ -1375,7 +1397,7 @@ TEST(MarkdownRenderTreeTest, DrawsOriginalParagraphAfterRelayout) {
     source->box_style_.padding_ = {8, 14, 12, 6};
     source->background_color_ = 0xffabcdef;
     source->paragraph_style_.SetLineHeightInPxExact(40);
-    auto* run = layout.AppendText(source, "hello");
+    auto* run = MarkdownLayoutTreeBuilder::AppendText(layout, source, "hello");
     run->style_.SetTextSize(16);
     layout.Layout({190, 100, -1, context.get()});
     tree = layout.BuildRenderTree();

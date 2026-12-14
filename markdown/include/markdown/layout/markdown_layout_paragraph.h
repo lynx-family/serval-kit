@@ -6,6 +6,7 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_PARAGRAPH_H_
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "markdown/layout/markdown_layout_block.h"
@@ -29,6 +30,12 @@ class LayoutParagraph : public LayoutBlock {
 
   tttext::ParagraphStyle paragraph_style_;
   // Resolved [start, end) character offsets within this paragraph.
+  struct Link {
+    Range range_;
+    std::string url_;
+    std::string title_;
+  };
+  std::vector<Link> links_;
   std::vector<std::shared_ptr<const MarkdownTextAttachment>>
       inline_attachments_;
 

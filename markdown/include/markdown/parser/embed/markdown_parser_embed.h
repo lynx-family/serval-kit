@@ -199,6 +199,11 @@ class MarkdownParserEmbed {
                                       MarkdownParagraphElement* element,
                                       uint32_t char_offset_start,
                                       uint32_t char_offset_end);
+  static std::unique_ptr<MarkdownTextAttachment> CreateInlineAttachment(
+      const MarkdownBaseStylePart& base, const MarkdownBlockStylePart& block,
+      const MarkdownBorderStylePart& border,
+      const MarkdownBackgroundStylePart* background, float root_font_size,
+      MarkdownResourceLoader* loader, MarkdownContext* context);
 
   std::vector<std::string_view> Split(const std::string_view& content,
                                       char split);
@@ -220,6 +225,12 @@ class MarkdownParserEmbed {
   static void SetTTStyleByMarkdownBaseStyle(
       MarkdownDocument* document, const MarkdownBaseStylePart& base_style_part,
       tttext::Style* style);
+  static void SetTextStyle(MarkdownResourceLoader* loader,
+                           const MarkdownBaseStylePart& base_style_part,
+                           tttext::Style* style);
+  static void SetParagraphMetrics(const MarkdownBaseStylePart& base_style_part,
+                                  tttext::ParagraphStyle* style,
+                                  tttext::RulerType line_height_rule);
   static void SetDecorationStyle(
       const MarkdownDecorationStylePart& decoration_style_part,
       tttext::Style* style);
@@ -261,6 +272,8 @@ class MarkdownParserEmbed {
   friend class MarkdownLayout;
   friend class MarkdownDocument;
   friend class MarkdownConverter;
+  friend class MarkdownLayoutTreeBuilder;
+  friend class MarkdownLayoutInlineBuilder;
 };
 }  // namespace serval::markdown
 

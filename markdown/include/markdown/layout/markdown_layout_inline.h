@@ -66,7 +66,7 @@ class LayoutPlaceholder final : public LayoutInline {
     bool display_{false};
   };
   struct Replacement {
-    std::shared_ptr<void> data_;
+    void* data_{nullptr};  // Borrowed from the caller for every layout pass.
     int32_t node_id_{0};
     bool is_block_{false};
   };
@@ -85,6 +85,11 @@ class LayoutPlaceholder final : public LayoutInline {
       : LayoutInline(LayoutNodeType::kPlaceholder, style),
         payload_(std::move(payload)),
         alt_text_(std::move(alt_text)) {}
+
+  bool IsGhost() const {
+    return std::holds_alternative<InlineSpace>(payload_) ||
+           std::holds_alternative<DoubleBracketRef>(payload_);
+  }
 
   void AppendToParagraph(tttext::Paragraph& paragraph,
                          const LayoutConstraints& limits) const override;

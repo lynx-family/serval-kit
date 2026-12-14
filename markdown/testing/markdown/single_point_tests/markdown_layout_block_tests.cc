@@ -8,6 +8,7 @@
 
 #include "gtest/gtest.h"
 #include "markdown/layout/markdown_layout_tree.h"
+#include "markdown/parser/builder/markdown_layout_tree_builder.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 
 namespace serval::markdown {
@@ -106,9 +107,11 @@ TEST(MarkdownLayoutBlockTest, DisabledSplitsHaveNoStrokeOrContentHeight) {
   MarkdownLayoutTree tree;
   MarkdownSplitStyle style{};
   style.border_ = {MarkdownBorderType::kNone, 0xff123456u, 4, 0};
-  auto* disabled = tree.AppendSplit(tree.GetRoot(), style);
+  auto* disabled =
+      MarkdownLayoutTreeBuilder::AppendSplit(tree, tree.GetRoot(), style);
   style.border_ = {MarkdownBorderType::kSolid, 0xff123456u, 0, 0};
-  auto* zero = tree.AppendSplit(tree.GetRoot(), style);
+  auto* zero =
+      MarkdownLayoutTreeBuilder::AppendSplit(tree, tree.GetRoot(), style);
   const auto& box = tree.Layout({80, 2});
   EXPECT_EQ(box.content_rect_.GetHeight(), 0);
   EXPECT_FALSE(box.overflow_);
@@ -204,7 +207,8 @@ TEST(MarkdownLayoutBlockTest, TruncatesParagraphWithoutChangingOldTree) {
   tree.AppendChild<TestParagraph>(tree.GetRoot(), 50, 10, 1);
   auto* text = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
   text->paragraph_style_.SetMaxLines(3);
-  tree.AppendText(text, "first\nsecond\nthird")->style_.SetTextSize(16);
+  MarkdownLayoutTreeBuilder::AppendText(tree, text, "first\nsecond\nthird")
+      ->style_.SetTextSize(16);
   tree.Layout({160, 200, -1, context.get()});
   auto full = tree.BuildRenderTree();
   ASSERT_EQ(full->GetNodeCount(), 2u);
@@ -270,8 +274,9 @@ TEST(MarkdownLayoutBlockTest, ResolvesNestedBoxesInParentCoordinates) {
   paragraph->box_style_.margin_ = {6, 5, 7, 8};
   paragraph->box_style_.padding_ = {1, 2, 3, 4};
   paragraph->space_after_ = 10;
-  tree.AppendText(paragraph, "text");
-  tree.AppendPlaceholder(paragraph, LayoutPlaceholder::Image{});
+  MarkdownLayoutTreeBuilder::AppendText(tree, paragraph, "text");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(tree, paragraph,
+                                               LayoutPlaceholder::Image{});
 
   auto root_box = tree.Layout({150, 110});
   EXPECT_EQ(paragraph->calls_, 1);

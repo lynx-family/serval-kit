@@ -1,0 +1,350 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License Version 2.0 that can be found in the
+// LICENSE file in the root directory of this source tree.
+
+#include "markdown/parser/builder/markdown_layout_tree_builder.h"
+
+#include <algorithm>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "markdown/element/markdown_context.h"
+#include "markdown/parser/builder/markdown_layout_inline_builder.h"
+#include "markdown/parser/builder/markdown_layout_table_builder.h"
+#include "markdown/parser/embed/markdown_parser_embed.h"
+
+namespace serval::markdown {
+namespace {
+
+using Type = MarkdownDomType;
+
+LayoutEdges BlockMargins(const MarkdownBlockStylePart& block) {
+  return {block.margin_top_, block.margin_right_, block.margin_bottom_,
+          block.margin_left_};
+}
+
+void SetBox(LayoutBlock* target, const MarkdownBlockStylePart& block) {
+  auto& box = target->box_style_;
+  box.margin_ = BlockMargins(block);
+  box.padding_ = {block.padding_top_, block.padding_right_,
+                  block.padding_bottom_, block.padding_left_};
+  box.max_width_ = block.max_width_;
+}
+
+void SetCodeBlockStyle(LayoutParagraph* paragraph,
+                       const MarkdownCodeBlockStyle& style) {
+  SetBox(paragraph, style.block_);
+  paragraph->scroll_x_ = style.scroll_.scroll_x_;
+  paragraph->background_color_ = style.base_.background_color_;
+  auto& box = paragraph->box_style_;
+  const auto& border = style.border_;
+  if (border.border_type_ == MarkdownBorderType::kSolid) {
+    const auto width = border.border_width_;
+    box.border_width_ = {width, width, width, width};
+    box.border_color_ = border.border_color_;
+  }
+  box.border_radius_ = border.border_radius_;
+}
+
+template <typename T>
+T MarkerType(T type, int32_t level) {
+  return type == T::kMixed ? static_cast<T>(level % static_cast<int>(T::kMixed))
+                           : type;
+}
+
+LayoutTableRow* AppendDomRow(MarkdownLayoutTableBuilder& builder,
+                             const MarkdownDomNode& row) {
+  bool has_header = false;
+  bool has_body = false;
+  for (auto* node = row.GetFirstChild(); node; node = node->GetNext()) {
+    const auto& cell = static_cast<const MarkdownDomTableCell&>(*node);
+    has_header |= cell.IsHeader();
+    has_body |= !cell.IsHeader();
+  }
+  auto* layout_row = builder.AppendRow(has_header && !has_body);
+  layout_row->SetSourceRange(row.GetSourceRange());
+  if (has_header && has_body) {
+    // Mixed rows need independent fills, including transparent cells.
+    layout_row->background_color_ = 0;
+  }
+  return layout_row;
+}
+
+}  // namespace
+
+struct MarkdownLayoutTreeBuilder::BlockFrame {
+  MarkdownDomNode* next;
+  LayoutBlock* parent;
+  const MarkdownBaseStylePart* base;
+  const MarkdownDomList* list{nullptr};
+  int32_t list_level{-1};
+};
+
+MarkdownLayoutTreeBuilder::MarkdownLayoutTreeBuilder(MarkdownLayoutTree& tree,
+                                                     const MarkdownStyle& style,
+                                                     MarkdownContext* context)
+    : tree_(tree), style_(style), context_(context) {}
+
+std::unique_ptr<MarkdownLayoutTree> MarkdownLayoutTreeBuilder::Build(
+    MarkdownDomNode* root, const MarkdownStyle& style,
+    MarkdownContext* context) {
+  if (!root) {
+    return nullptr;
+  }
+  auto tree = std::make_unique<MarkdownLayoutTree>();
+  MarkdownLayoutTreeBuilder builder(*tree, style, context);
+  builder.BuildBlocks(root);
+  return tree;
+}
+
+LayoutSplit* MarkdownLayoutTreeBuilder::AppendSplit(
+    MarkdownLayoutTree& tree, LayoutNode* parent,
+    const MarkdownSplitStyle& style) {
+  auto* split = tree.AppendChild<LayoutSplit>(parent);
+  SetBox(split, style.block_);
+  // The existing style API supplies the separator stroke via border properties.
+  const auto& stroke = style.border_;
+  split->line_style_ = {stroke.border_width_, stroke.border_color_,
+                        stroke.border_radius_, 0,
+                        stroke.border_type_ == MarkdownBorderType::kSolid
+                            ? MarkdownLineType::kSolid
+                            : MarkdownLineType::kNone};
+  return split;
+}
+
+LayoutText* MarkdownLayoutTreeBuilder::AppendText(MarkdownLayoutTree& tree,
+                                                  LayoutParagraph* paragraph,
+                                                  std::string text,
+                                                  const tttext::Style* style) {
+  return tree.AppendChild<LayoutText>(
+      paragraph, style ? *style : paragraph->paragraph_style_.GetDefaultStyle(),
+      std::move(text));
+}
+
+LayoutPlaceholder* MarkdownLayoutTreeBuilder::AppendPlaceholder(
+    MarkdownLayoutTree& tree, LayoutParagraph* paragraph,
+    LayoutPlaceholder::Payload payload, std::string alt_text,
+    const tttext::Style* style) {
+  return tree.AppendChild<LayoutPlaceholder>(
+      paragraph, style ? *style : paragraph->paragraph_style_.GetDefaultStyle(),
+      std::move(payload), std::move(alt_text));
+}
+
+void MarkdownLayoutTreeBuilder::BuildBlocks(MarkdownDomNode* root) {
+  auto* source = tree_.GetRoot();
+  source->SetSourceRange(root->GetSourceRange());
+  SetBox(source, style_.normal_text_.block_);
+  std::vector<BlockFrame> stack{{root, source, &style_.normal_text_.base_}};
+  while (!stack.empty()) {
+    auto& frame = stack.back();
+    auto* node = frame.next;
+    if (!node) {
+      stack.pop_back();
+      continue;
+    }
+    frame.next = static_cast<MarkdownDomNode*>(node->GetNext());
+    ++node_id_;
+
+    // Only containers descend with an inherited block context. Leaves build
+    // their own inline content and resume at the next sibling.
+    auto child = frame;
+    switch (node->GetType()) {
+      case Type::kSource:
+      case Type::kUndefined:
+        if (node != root) {
+          child.parent = tree_.AppendChild<LayoutBlock>(frame.parent);
+        }
+        break;
+      case Type::kQuote:
+        child.parent = AppendQuote(frame.parent);
+        child.base = &style_.quote_.base_;
+        break;
+      case Type::kOrderedList:
+      case Type::kUnorderedList:
+        EnterList(child, static_cast<const MarkdownDomList&>(*node));
+        break;
+      case Type::kListItem:
+        child.parent = AppendListItem(
+            frame, static_cast<const MarkdownDomListItem&>(*node));
+        break;
+      case Type::kSplit: {
+        auto* split = AppendSplit(tree_, frame.parent, style_.split_);
+        split->SetSourceRange(node->GetSourceRange());
+        split->space_after_ =
+            std::max(0.f, style_.normal_text_.base_.paragraph_space_);
+        continue;
+      }
+      case Type::kTable:
+        BuildTable(frame.parent, static_cast<const MarkdownDomTable&>(*node));
+        continue;
+      case Type::kParagraph:
+      case Type::kHeader:
+      case Type::kCodeBlock:
+        BuildParagraph(frame.parent, *node, *frame.base);
+        continue;
+      case Type::kPlaceHolder:
+      case Type::kFormula:
+        BuildBlockPlaceholder(frame.parent, *node, *frame.base);
+        continue;
+      default:
+        continue;
+    }
+    child.parent->SetSourceRange(node->GetSourceRange());
+    child.next = static_cast<MarkdownDomNode*>(node->GetFirstChild());
+    if (child.next) {
+      stack.push_back(child);
+    }
+  }
+}
+
+LayoutQuote* MarkdownLayoutTreeBuilder::AppendQuote(LayoutBlock* parent) {
+  auto* quote = tree_.AppendChild<LayoutQuote>(parent);
+  SetBox(quote, style_.quote_.block_);
+  quote->indent_ = style_.quote_.indent_.indent_;
+  quote->line_style_ = style_.quote_border_line_;
+  quote->background_color_ = style_.quote_.base_.background_color_;
+  return quote;
+}
+
+void MarkdownLayoutTreeBuilder::EnterList(BlockFrame& frame,
+                                          const MarkdownDomList& list) {
+  const bool ordered = list.GetType() == Type::kOrderedList;
+  auto* block = tree_.AppendChild<LayoutBlock>(
+      frame.parent, ordered ? MarkdownSyntaxType::kOrderedList
+                            : MarkdownSyntaxType::kUnorderedList);
+  SetBox(block,
+         ordered ? style_.ordered_list_.block_ : style_.unordered_list_.block_);
+  // The parent item already reserves its marker column.
+  const float indent = ordered ? style_.ordered_list_.indent_.indent_
+                               : style_.unordered_list_.indent_.indent_;
+  if (indent > 0) {
+    block->box_style_.margin_.left_ += indent * list.GetExtraLevel();
+  }
+
+  frame.parent = block;
+  frame.list = &list;
+  frame.list_level += 1 + list.GetExtraLevel();
+  if (frame.base != &style_.quote_.base_) {
+    frame.base =
+        ordered ? &style_.ordered_list_.base_ : &style_.unordered_list_.base_;
+  }
+}
+
+LayoutListItem* MarkdownLayoutTreeBuilder::AppendListItem(
+    const BlockFrame& frame, const MarkdownDomListItem& node) {
+  auto* item = tree_.AppendChild<LayoutListItem>(frame.parent);
+  SetBox(item, style_.list_item_.block_);
+  if (!frame.list) {
+    return item;
+  }
+
+  const auto& list = *frame.list;
+  const auto& base = *frame.base;
+  if (!list.IsTight()) {
+    item->space_after_ = std::max(0.f, base.paragraph_space_);
+  }
+  item->write_direction_ =
+      MarkdownParserEmbed::ConvertWriteDirection(base.direction_);
+  const auto task = node.GetTaskState();
+  if (task != MarkdownTaskState::kNone) {
+    item->marker_.emplace(LayoutListMarker::Task{task, style_.task_list_marker_,
+                                                 base.font_size_});
+  } else if (list.GetType() == Type::kOrderedList) {
+    const auto type = MarkerType(
+        style_.ordered_list_.ordered_list_.number_type_, frame.list_level);
+    auto number = MarkdownParserEmbed::MarkdownNumberTypeToString(
+        type, list.GetStart() + item->GetIndexInParent());
+    number += list.GetDelimiter() == ')' ? ')' : '.';
+    const auto& marker = style_.ordered_list_number_;
+    tttext::Style text;
+    ApplyTextStyle(marker.base_, text);
+    item->marker_.emplace(LayoutListMarker::Ordered{std::move(number), text});
+    item->marker_->margin_ = BlockMargins(marker.block_);
+  } else {
+    auto bullet = style_.unordered_list_marker_;
+    bullet.marker_.mark_type_ =
+        MarkerType(bullet.marker_.mark_type_, frame.list_level);
+    item->marker_.emplace(bullet);
+  }
+  return item;
+}
+
+void MarkdownLayoutTreeBuilder::BuildParagraph(
+    LayoutBlock* parent, const MarkdownDomNode& node,
+    const MarkdownBaseStylePart& inherited) {
+  const bool is_code = node.GetType() == Type::kCodeBlock;
+  auto* paragraph = tree_.AppendChild<LayoutParagraph>(
+      parent, is_code ? MarkdownSyntaxType::kCodeBlock
+                      : MarkdownSyntaxType::kParagraph);
+  const auto* base = &inherited;
+  if (is_code) {
+    base = &style_.code_block_.base_;
+    SetCodeBlockStyle(paragraph, style_.code_block_);
+  } else if (node.GetType() == Type::kHeader) {
+    const auto level = static_cast<const MarkdownDomHeader&>(node).GetHN();
+    base = &MarkdownParserEmbed::GetHNStyle(style_, level);
+    SetBox(paragraph, MarkdownParserEmbed::GetHNBlockStyle(style_, level));
+  }
+  paragraph->SetSourceRange(node.GetSourceRange());
+  paragraph->paragraph_style_ = ParagraphStyle(*base);
+  paragraph->space_after_ = std::max(0.f, base->paragraph_space_);
+  MarkdownLayoutInlineBuilder(*this, paragraph).Build(node);
+}
+
+void MarkdownLayoutTreeBuilder::BuildBlockPlaceholder(
+    LayoutBlock* parent, MarkdownDomNode& node,
+    const MarkdownBaseStylePart& base) {
+  auto* paragraph =
+      tree_.AppendChild<LayoutParagraph>(parent, ParagraphStyle(base));
+  paragraph->SetSourceRange(node.GetSourceRange());
+  MarkdownLayoutInlineBuilder inlines(*this, paragraph);
+  inlines.AppendFormulaOrReplacement(
+      node, paragraph->paragraph_style_.GetDefaultStyle(), /*is_block=*/true);
+}
+
+void MarkdownLayoutTreeBuilder::BuildTable(LayoutBlock* parent,
+                                           const MarkdownDomTable& table) {
+  MarkdownLayoutTableBuilder builder(tree_, parent, style_, table.GetAligns());
+  builder.GetTable()->SetSourceRange(table.GetSourceRange());
+  for (auto* row = table.GetFirstChild(); row; row = row->GetNext()) {
+    auto* layout_row =
+        AppendDomRow(builder, static_cast<const MarkdownDomNode&>(*row));
+    for (auto* node = row->GetFirstChild(); node; node = node->GetNext()) {
+      const auto& cell = static_cast<const MarkdownDomTableCell&>(*node);
+      auto* layout_cell =
+          builder.AppendCell(layout_row, cell.GetAlign(), cell.IsHeader());
+      layout_cell->SetSourceRange(cell.GetSourceRange());
+      const auto& base = cell.IsHeader() ? style_.table_header_.base_
+                                         : style_.table_cell_.base_;
+      auto* paragraph =
+          builder.AppendParagraph(layout_cell, ParagraphStyle(base));
+      paragraph->SetSourceRange(cell.GetSourceRange());
+      MarkdownLayoutInlineBuilder(*this, paragraph).Build(cell);
+    }
+  }
+}
+
+tttext::ParagraphStyle MarkdownLayoutTreeBuilder::ParagraphStyle(
+    const MarkdownBaseStylePart& base) const {
+  tttext::ParagraphStyle paragraph;
+  MarkdownParserEmbed::SetParagraphMetrics(base, &paragraph,
+                                           tttext::RulerType::kExact);
+  const auto& truncation = style_.truncation_.truncation_;
+  if (base.text_overflow_ == MarkdownTextOverflow::kEllipsis &&
+      truncation.truncation_type_ == MarkdownTruncationType::kText) {
+    paragraph.SetEllipsis(truncation.content_.c_str());
+  }
+  tttext::Style text;
+  ApplyTextStyle(base, text);
+  paragraph.SetDefaultStyle(text);
+  return paragraph;
+}
+
+void MarkdownLayoutTreeBuilder::ApplyTextStyle(
+    const MarkdownBaseStylePart& base, tttext::Style& text) const {
+  MarkdownParserEmbed::SetTextStyle(
+      context_ ? context_->GetResourceLoader() : nullptr, base, &text);
+}
+
+}  // namespace serval::markdown

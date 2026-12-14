@@ -7,7 +7,6 @@
 
 #include <cstddef>
 #include <memory>
-#include <string>
 #include <utility>
 #include <vector>
 
@@ -20,7 +19,6 @@
 #include "markdown/layout/markdown_layout_split.h"
 #include "markdown/layout/markdown_layout_table.h"
 #include "markdown/render/markdown_render_tree.h"
-#include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_marco.h"
 
 namespace serval::markdown {
@@ -53,49 +51,10 @@ class L_EXPORT MarkdownLayoutTree {
     return child;
   }
 
-  LayoutSplit* AppendSplit(LayoutNode* parent, const MarkdownSplitStyle& style);
-  LayoutText* AppendText(LayoutParagraph* paragraph, std::string text) {
-    return AppendChild<LayoutText>(
-        paragraph, paragraph->paragraph_style_.GetDefaultStyle(),
-        std::move(text));
-  }
-  LayoutPlaceholder* AppendPlaceholder(LayoutParagraph* paragraph,
-                                       LayoutPlaceholder::Payload payload,
-                                       std::string alt_text = {}) {
-    return AppendChild<LayoutPlaceholder>(
-        paragraph, paragraph->paragraph_style_.GetDefaultStyle(),
-        std::move(payload), std::move(alt_text));
-  }
-
  private:
   void AppendNode(LayoutNode& parent, std::unique_ptr<LayoutNode> node);
 
   std::vector<std::unique_ptr<LayoutNode>> nodes_;
-};
-
-// The builder borrows the style while constructing one table. The nodes own
-// their resolved values and can outlive both the builder and the style.
-class LayoutTableBuilder {
- public:
-  LayoutTableBuilder(MarkdownLayoutTree& tree, LayoutNode* parent,
-                     const MarkdownStyle& style,
-                     std::vector<MarkdownTextAlign> column_aligns = {});
-
-  LayoutTable* GetTable() const { return table_; }
-  LayoutTableRow* AppendRow(bool is_header = false);
-  LayoutTableCell* AppendCell(
-      LayoutTableRow* row,
-      MarkdownTextAlign align = MarkdownTextAlign::kUndefined);
-  LayoutParagraph* AppendParagraph(LayoutTableCell* cell,
-                                   const tttext::ParagraphStyle& style);
-
- private:
-  MarkdownLayoutTree& tree_;
-  const MarkdownStyle& style_;
-  LayoutTable* table_;
-  float row_top_width_{0};
-  float row_bottom_width_{0};
-  float cell_left_width_{0};
 };
 
 }  // namespace serval::markdown

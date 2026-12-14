@@ -27,8 +27,7 @@ void LayoutPlaceholder::AppendToParagraph(
                      .height_ = limits.height_,
                      .height_mode_ = tttext::LayoutMode::kAtMost});
   // Spacing and reference badges do not consume a source character.
-  if (std::holds_alternative<InlineSpace>(payload_) ||
-      std::holds_alternative<DoubleBracketRef>(payload_)) {
+  if (IsGhost()) {
     paragraph.AddGhostShapeRun(&style_, std::move(drawable));
   } else {
     paragraph.AddShapeRun(&style_, std::move(drawable), false);
@@ -105,7 +104,7 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
     } else {
       const auto& replacement = std::get<Replacement>(payload_);
       auto result = loader->LoadReplacementView(
-          replacement.data_.get(), replacement.node_id_, width, limits.height_);
+          replacement.data_, replacement.node_id_, width, limits.height_);
       drawable = std::move(result.view_);
       is_block = replacement.is_block_;
     }
