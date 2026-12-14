@@ -45,12 +45,15 @@ void LayoutBlock::ApplyRenderStyle(RenderBlock& block) const {
   block.border_color_ = box_style_.border_color_;
   block.border_radius_ = box_style_.border_radius_;
   block.background_color_ = background_color_;
+  block.background_drawable_ = background_drawable_;
   block.scroll_x_ = scroll_x_;
 }
 
 bool LayoutBlock::NeedsRenderBlock() const {
   const auto& border = box_style_.border_width_;
-  return scroll_x_ || background_color_ || border.top_ || border.right_ ||
+  // Transparent boxes still clip their children to rounded corners.
+  return scroll_x_ || background_color_ || background_drawable_ ||
+         box_style_.border_radius_ > 0 || border.top_ || border.right_ ||
          border.bottom_ || border.left_;
 }
 

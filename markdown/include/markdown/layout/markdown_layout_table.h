@@ -23,10 +23,6 @@ class LayoutTable : public LayoutBlock {
   void ApplyRenderStyle(RenderBlock& block) const override;
 
  protected:
-  bool NeedsRenderBlock() const override {
-    // A transparent table still clips cell backgrounds to its rounded corners.
-    return box_style_.border_radius_ > 0 || LayoutBlock::NeedsRenderBlock();
-  }
   void LayoutChildren(LayoutContent& content, const LayoutConstraints& limits,
                       const LayoutEdges& insets) override;
 

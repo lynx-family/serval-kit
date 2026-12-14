@@ -67,6 +67,13 @@ std::string ReferenceLabel(const MarkdownDomNode& ref, int32_t& node_id) {
   return text;
 }
 
+void ApplySolidDecoration(tttext::Style& text, tttext::DecorationType type) {
+  text.SetDecorationType(type);
+  text.SetDecorationStyle(tttext::LineType::kSolid);
+  text.SetDecorationColor(text.GetForegroundColor());
+  text.SetDecorationThicknessMultiplier(1);
+}
+
 }  // namespace
 
 struct MarkdownLayoutInlineBuilder::InlineFrame {
@@ -256,10 +263,7 @@ void MarkdownLayoutInlineBuilder::ApplyInlineStyle(const MarkdownDomNode& node,
       builder_.ApplyTextStyle(styles.italic_.base_, text);
       break;
     case Type::kDelete:
-      text.SetDecorationType(tttext::DecorationType::kLineThrough);
-      text.SetDecorationStyle(tttext::LineType::kSolid);
-      text.SetDecorationColor(text.GetForegroundColor());
-      text.SetDecorationThicknessMultiplier(1);
+      ApplySolidDecoration(text, tttext::DecorationType::kLineThrough);
       break;
     case Type::kLink:
       frame.link = static_cast<const MarkdownDomLink*>(&node);
@@ -284,11 +288,21 @@ void MarkdownLayoutInlineBuilder::ApplyInlineStyle(const MarkdownDomNode& node,
 void MarkdownLayoutInlineBuilder::ApplyHtmlStyle(
     const MarkdownDomHtmlNode& html, InlineFrame& frame) {
   const auto& styles = builder_.style_;
-  if (html.GetTag() == "mark") {
-    ApplyBox(frame, styles.mark_, &styles.mark_.background_);
-    return;
-  }
-  if (html.GetTag() != "span") {
+  const auto& tag = html.GetTag();
+  if (tag != "span") {
+    if (tag == "b" || tag == "strong") {
+      builder_.ApplyTextStyle(styles.bold_.base_, frame.style);
+    } else if (tag == "i" || tag == "em") {
+      builder_.ApplyTextStyle(styles.italic_.base_, frame.style);
+    } else if (tag == "s" || tag == "del" || tag == "strike") {
+      ApplySolidDecoration(frame.style, tttext::DecorationType::kLineThrough);
+    } else if (tag == "u" || tag == "ins") {
+      ApplySolidDecoration(frame.style, tttext::DecorationType::kUnderLine);
+    } else if (tag == "code") {
+      ApplyBox(frame, styles.inline_code_);
+    } else if (tag == "mark") {
+      ApplyBox(frame, styles.mark_, &styles.mark_.background_);
+    }
     return;
   }
 

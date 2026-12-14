@@ -13,6 +13,8 @@
 #include "markdown/parser/builder/markdown_layout_inline_builder.h"
 #include "markdown/parser/builder/markdown_layout_table_builder.h"
 #include "markdown/parser/embed/markdown_parser_embed.h"
+#include "markdown/style/markdown_gradient.h"
+#include "markdown/style/markdown_style_initializer.h"
 
 namespace serval::markdown {
 namespace {
@@ -29,16 +31,19 @@ void SetBox(LayoutBlock* target, const MarkdownBlockStylePart& block) {
   box.margin_ = BlockMargins(block);
   box.padding_ = {block.padding_top_, block.padding_right_,
                   block.padding_bottom_, block.padding_left_};
+  box.min_width_ = block.min_width_;
   box.max_width_ = block.max_width_;
 }
 
-void SetCodeBlockStyle(LayoutParagraph* paragraph,
-                       const MarkdownCodeBlockStyle& style) {
-  SetBox(paragraph, style.block_);
-  paragraph->scroll_x_ = style.scroll_.scroll_x_;
-  paragraph->background_color_ = style.base_.background_color_;
-  auto& box = paragraph->box_style_;
-  const auto& border = style.border_;
+void SetParagraphBox(LayoutParagraph& paragraph,
+                     const MarkdownBaseStylePart& base,
+                     const MarkdownBlockStylePart& block,
+                     const MarkdownBorderStylePart& border) {
+  SetBox(&paragraph, block);
+  if (base.background_color_ != MarkdownStyleInitializer::COLOR_UNDEFINED) {
+    paragraph.background_color_ = base.background_color_;
+  }
+  auto& box = paragraph.box_style_;
   if (border.border_type_ == MarkdownBorderType::kSolid) {
     const auto width = border.border_width_;
     box.border_width_ = {width, width, width, width};
@@ -278,8 +283,10 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
                       : MarkdownSyntaxType::kParagraph);
   const auto* base = &inherited;
   if (is_code) {
-    base = &style_.code_block_.base_;
-    SetCodeBlockStyle(paragraph, style_.code_block_);
+    const auto& code = style_.code_block_;
+    base = &code.base_;
+    SetParagraphBox(*paragraph, code.base_, code.block_, code.border_);
+    paragraph->scroll_x_ = code.scroll_.scroll_x_;
   } else if (node.GetType() == Type::kHeader) {
     const auto level = static_cast<const MarkdownDomHeader&>(node).GetHN();
     base = &MarkdownParserEmbed::GetHNStyle(style_, level);
@@ -288,11 +295,13 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
     SetBox(paragraph, style_.normal_text_.block_);
   }
   paragraph->SetSourceRange(node.GetSourceRange());
-  paragraph->paragraph_style_ = ParagraphStyle(*base);
-  if (!node.IsTight()) {
-    paragraph->space_after_ = std::max(0.f, base->paragraph_space_);
-  }
+  ApplyParagraphStyle(*base, paragraph->paragraph_style_);
+  paragraph->space_after_ = std::max(0.f, base->paragraph_space_);
   MarkdownLayoutInlineBuilder(*this, paragraph).Build(node);
+  ApplyParagraphTag(node, *paragraph);
+  if (node.IsTight()) {
+    paragraph->space_after_ = 0;
+  }
 }
 
 void MarkdownLayoutTreeBuilder::BuildBlockPlaceholder(
@@ -331,23 +340,69 @@ void MarkdownLayoutTreeBuilder::BuildTable(LayoutBlock* parent,
 tttext::ParagraphStyle MarkdownLayoutTreeBuilder::ParagraphStyle(
     const MarkdownBaseStylePart& base) const {
   tttext::ParagraphStyle paragraph;
-  MarkdownParserEmbed::SetParagraphMetrics(base, &paragraph,
-                                           tttext::RulerType::kExact);
+  ApplyParagraphStyle(base, paragraph);
+  return paragraph;
+}
+
+void MarkdownLayoutTreeBuilder::ApplyParagraphStyle(
+    const MarkdownBaseStylePart& base,
+    tttext::ParagraphStyle& paragraph) const {
+  const auto rule = paragraph.GetLineHeightRule() == tttext::RulerType::kAtLeast
+                        ? tttext::RulerType::kAtLeast
+                        : tttext::RulerType::kExact;
+  MarkdownParserEmbed::SetParagraphMetrics(base, &paragraph, rule);
   const auto& truncation = style_.truncation_.truncation_;
   if (base.text_overflow_ == MarkdownTextOverflow::kEllipsis &&
       truncation.truncation_type_ == MarkdownTruncationType::kText) {
     paragraph.SetEllipsis(truncation.content_.c_str());
   }
-  tttext::Style text;
+  auto text = paragraph.GetDefaultStyle();
   ApplyTextStyle(base, text);
   paragraph.SetDefaultStyle(text);
-  return paragraph;
 }
 
 void MarkdownLayoutTreeBuilder::ApplyTextStyle(
     const MarkdownBaseStylePart& base, tttext::Style& text) const {
   MarkdownParserEmbed::SetTextStyle(
       context_ ? context_->GetResourceLoader() : nullptr, base, &text);
+}
+
+void MarkdownLayoutTreeBuilder::ApplyParagraphTag(
+    const MarkdownDomNode& node, LayoutParagraph& paragraph) const {
+  if (node.GetChildCount() != 1 || node.GetType() == Type::kCodeBlock) {
+    return;
+  }
+  const auto& child =
+      static_cast<const MarkdownDomNode&>(*node.GetFirstChild());
+  if (child.GetType() != Type::kInlineHtml) {
+    return;
+  }
+  const auto& html = static_cast<const MarkdownDomHtmlNode&>(child);
+  const auto& name = html.GetClass();
+  if (html.GetTag() != "p" || name.empty()) {
+    return;
+  }
+  const auto it = style_.span_styles_.find(name);
+  if (it == style_.span_styles_.end()) {
+    return;
+  }
+
+  // Like Embed, override paragraph defaults after building inline runs.
+  const auto& tag = it->second;
+  ApplyParagraphStyle(tag.base_, paragraph.paragraph_style_);
+  if (tag.base_.paragraph_space_ >= 0) {
+    paragraph.space_after_ = tag.base_.paragraph_space_;
+  }
+  SetParagraphBox(paragraph, tag.base_, tag.block_, tag.border_);
+  if (!tag.background_.background_image_.empty()) {
+    paragraph.background_drawable_ = ParseBackgroundDrawableValue(
+        tag.background_.background_image_,
+        context_ ? context_->GetResourceLoader() : nullptr,
+        {.font_size_ =
+             paragraph.paragraph_style_.GetDefaultStyle().GetTextSize(),
+         .root_font_size_ = style_.normal_text_.base_.font_size_},
+        context_);
+  }
 }
 
 }  // namespace serval::markdown

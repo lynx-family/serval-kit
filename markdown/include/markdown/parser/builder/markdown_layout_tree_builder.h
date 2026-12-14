@@ -52,12 +52,16 @@ class L_EXPORT MarkdownLayoutTreeBuilder {
 
   void BuildParagraph(LayoutBlock* parent, const MarkdownDomNode& node,
                       const MarkdownBaseStylePart& inherited);
+  void ApplyParagraphTag(const MarkdownDomNode& node,
+                         LayoutParagraph& paragraph) const;
   void BuildBlockPlaceholder(LayoutBlock* parent, MarkdownDomNode& node,
                              const MarkdownBaseStylePart& base);
   void BuildTable(LayoutBlock* parent, const MarkdownDomTable& table);
 
   tttext::ParagraphStyle ParagraphStyle(
       const MarkdownBaseStylePart& base) const;
+  void ApplyParagraphStyle(const MarkdownBaseStylePart& base,
+                           tttext::ParagraphStyle& paragraph) const;
   void ApplyTextStyle(const MarkdownBaseStylePart& base,
                       tttext::Style& text) const;
 

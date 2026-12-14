@@ -26,7 +26,7 @@ struct LayoutBoxStyle {
   uint32_t border_color_{0};
   float border_radius_{0};
 
-  float min_width_{0};  // Table minimum width.
+  float min_width_{0};
   float max_width_{0};  // Non-positive means unconstrained.
 };
 

@@ -6,6 +6,7 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_BLOCK_H_
 
 #include <cstdint>
+#include <memory>
 
 #include "markdown/layout/markdown_layout_box_style.h"
 #include "markdown/layout/markdown_layout_node.h"
@@ -13,6 +14,7 @@
 
 namespace serval::markdown {
 
+class MarkdownBackgroundDrawable;
 class MarkdownContext;
 class MarkdownRenderTree;
 class RenderBlock;
@@ -61,6 +63,7 @@ class LayoutBlock : public LayoutNode {
 
   LayoutBoxStyle box_style_{};
   uint32_t background_color_{0};
+  std::shared_ptr<MarkdownBackgroundDrawable> background_drawable_;
   float space_after_{0};
   bool scroll_x_{false};
 

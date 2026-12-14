@@ -11,6 +11,7 @@
 
 #include "gtest/gtest.h"
 #include "markdown/element/markdown_attachments.h"
+#include "markdown/parser/embed/markdown_parser_discount.h"
 #include "markdown/style/markdown_style_initializer.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
@@ -441,6 +442,340 @@ TEST(MarkdownLayoutTreeBuilderTest, BorrowsReplacementsAcrossLayoutPasses) {
     EXPECT_EQ(loader.calls[1].first, &data);
     EXPECT_EQ(loader.calls[1].second, 4);
   }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, StandaloneParagraphTagOverridesDefaults) {
+  auto style = MakeStyle();
+  style.normal_text_.base_.line_space_ = 2;
+  style.normal_text_.block_.padding_left_ = 4;
+  style.normal_text_.block_.margin_right_ = 5;
+  auto& card = style.span_styles_["card"];
+  MarkdownStyleInitializer::InitializeSpanStyle(&card);
+  card.base_.font_size_ = 24;
+  card.base_.line_height_ = 46;
+  card.base_.text_align_ = MarkdownTextAlign::kRight;
+  card.base_.text_indent_ = 7;
+  card.base_.paragraph_space_ = 15;
+  card.block_.margin_top_ = 6;
+  card.block_.margin_bottom_ = 8;
+  card.block_.padding_top_ = 3;
+  card.block_.padding_bottom_ = 5;
+  card.block_.padding_left_ = 30;
+  card.block_.margin_right_ = 40;
+
+  MarkdownParserDiscount parser;
+  auto* root =
+      parser.Parse("<p class='card'>Hi **bold**<br>[go](url)</p>\n\nnext");
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style);
+  ASSERT_EQ(tree->GetRoot()->GetChildCount(), 2);
+  const auto* first =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  const auto& metrics = first->paragraph_style_;
+  EXPECT_EQ(metrics.GetLineHeightInPx(), 46);
+  EXPECT_EQ(metrics.GetLineSpaceAfterPx(), 2);
+  EXPECT_EQ(metrics.GetHorizontalAlign(),
+            tttext::ParagraphHorizontalAlignment::kRight);
+  EXPECT_EQ(metrics.GetFirstLineIndentInPx(), 7);
+  EXPECT_EQ(metrics.GetDefaultStyle().GetTextSize(), 24);
+  EXPECT_EQ(first->space_after_, 15);
+  const auto& box = first->box_style_;
+  EXPECT_EQ(box.margin_.top_, 6);
+  EXPECT_EQ(box.margin_.bottom_, 8);
+  EXPECT_EQ(box.padding_.top_, 3);
+  EXPECT_EQ(box.padding_.bottom_, 5);
+  EXPECT_EQ(box.padding_.left_, 30);
+  EXPECT_EQ(box.margin_.right_, 40);
+
+  const auto* text = static_cast<const LayoutText*>(first->GetFirstChild());
+  EXPECT_EQ(text->style_.GetTextSize(), style.normal_text_.base_.font_size_);
+  EXPECT_TRUE(
+      static_cast<const LayoutText*>(text->GetNext())->style_.GetBold());
+  ASSERT_EQ(first->links_.size(), 1u);
+  EXPECT_EQ(first->links_[0].range_.start_, 8);
+  EXPECT_EQ(first->links_[0].range_.end_, 10);
+  const auto* next = static_cast<const LayoutParagraph*>(first->GetNext());
+  EXPECT_EQ(next->paragraph_style_.GetLineHeightInPx(),
+            style.normal_text_.base_.line_height_);
+  EXPECT_EQ(next->space_after_, style.normal_text_.base_.paragraph_space_);
+  EXPECT_EQ(next->box_style_.padding_.left_, 4);
+  EXPECT_EQ(next->box_style_.margin_.right_, 5);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ParagraphTagAppliesAllBoxEdges) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.normal_text_.block_.max_width_ = 100;
+  auto& card = style.span_styles_["card"];
+  MarkdownStyleInitializer::InitializeSpanStyle(&card);
+  card.base_.line_height_ = 30;
+  card.base_.paragraph_space_ = 0;
+  card.block_.margin_top_ = 6;
+  card.block_.margin_right_ = 13;
+  card.block_.margin_bottom_ = 8;
+  card.block_.margin_left_ = 11;
+  card.block_.padding_top_ = 3;
+  card.block_.padding_right_ = 7;
+  card.block_.padding_bottom_ = 5;
+  card.block_.padding_left_ = 9;
+
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("<p class='card'>abc</p>\n\nnext");
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style, context.get());
+  tree->Layout({200, 300, -1, context.get()});
+  const auto* first =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  const auto* next = static_cast<const LayoutParagraph*>(first->GetNext());
+  EXPECT_EQ(first->box_style_.max_width_, 0);
+  EXPECT_EQ(next->GetLayoutBox().border_rect_.GetWidth(), 100);
+  EXPECT_EQ(first->GetLayoutBox().border_rect_, RectF(11, 6, 176, 38));
+  EXPECT_EQ(first->GetLayoutBox().content_rect_, RectF(9, 3, 160, 30));
+  EXPECT_EQ(next->GetLayoutBox().border_rect_.GetTop(), 52);
+  auto render = tree->BuildRenderTree();
+  EXPECT_EQ(render->GetRoot()->GetFirstChild()->GetRect(),
+            RectF(20, 9, 160, 30));
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ParagraphTagRequiresSingleMatchingChild) {
+  auto style = MakeStyle();
+  auto& card = style.span_styles_["card"];
+  MarkdownStyleInitializer::InitializeSpanStyle(&card);
+  card.base_.line_height_ = 46;
+  card.block_.margin_top_ = 6;
+  MarkdownParserDiscount parser;
+  for (auto* source :
+       {"before<p class='card'>a</p>", "<p class='card'>a</p>b",
+        "<p class='card'>a</p><p class='card'>b</p>", "<p>a</p>",
+        "<p class='unknown'>a</p>", "<p class='card other'>a</p>",
+        "**<p class='card'>a</p>**"}) {
+    SCOPED_TRACE(source);
+    auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse(source), style);
+    const auto* p =
+        static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+    EXPECT_EQ(p->paragraph_style_.GetLineHeightInPx(),
+              style.normal_text_.base_.line_height_);
+    EXPECT_EQ(p->box_style_.margin_.top_, 0);
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest,
+     ParagraphTagPreservesObjectAndSpacingRules) {
+  auto style = MakeStyle();
+  auto& card = style.span_styles_["card"];
+  MarkdownStyleInitializer::InitializeSpanStyle(&card);
+  card.base_.line_height_ = 40;
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("<p class='card'>![alt](img)</p>");
+  auto* node = static_cast<MarkdownDomNode*>(root->GetFirstChild());
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style);
+  const auto* p =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  EXPECT_EQ(p->paragraph_style_.GetLineHeightRule(),
+            tttext::RulerType::kAtLeast);
+  EXPECT_EQ(p->paragraph_style_.GetLineHeightInPx(), 40);
+  EXPECT_EQ(p->space_after_, style.normal_text_.base_.paragraph_space_);
+  card.base_.paragraph_space_ = 0;
+  tree = MarkdownLayoutTreeBuilder::Build(root, style);
+  p = static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  EXPECT_EQ(p->space_after_, 0);
+  card.base_.paragraph_space_ = 15;
+  node->SetTight(true);
+  tree = MarkdownLayoutTreeBuilder::Build(root, style);
+  p = static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  EXPECT_EQ(p->space_after_, 0);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, InlineHtmlReusesBoldAndItalicStyles) {
+  auto style = MakeStyle();
+  style.bold_.base_.color_ = 0xff123456;
+  style.italic_.base_.font_size_ = 23;
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("<strong>A<em>B</em>C</strong><i>D<b>E</b></i>F");
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style);
+  const auto* p =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  ASSERT_EQ(p->GetChildCount(), 6);
+  auto* node = p->GetFirstChild();
+  auto expect_run = [&](const char* text, bool bold, bool italic) {
+    SCOPED_TRACE(text);
+    const auto* run = static_cast<const LayoutText*>(node);
+    EXPECT_EQ(run->text_, text);
+    EXPECT_EQ(run->style_.GetBold(), bold);
+    EXPECT_EQ(run->style_.GetItalic(), italic);
+    EXPECT_EQ(
+        run->style_.GetForegroundColor().GetPlainColor(),
+        bold ? style.bold_.base_.color_ : style.normal_text_.base_.color_);
+    EXPECT_EQ(run->style_.GetTextSize(),
+              italic ? style.italic_.base_.font_size_
+                     : style.normal_text_.base_.font_size_);
+    node = node->GetNext();
+  };
+  expect_run("A", true, false);
+  expect_run("B", true, true);
+  expect_run("C", true, false);
+  expect_run("D", false, true);
+  expect_run("E", true, true);
+  expect_run("F", false, false);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, InlineHtmlDecorationsUseCurrentColor) {
+  auto style = MakeStyle();
+  style.bold_.base_.color_ = 0xff123456;
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse(
+      "**<s>A</s><del>B</del><strike>C</strike>"
+      "<u>D</u><ins>E</ins>F**");
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style);
+  const auto* p =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  ASSERT_EQ(p->GetChildCount(), 6);
+  auto* node = p->GetFirstChild();
+  for (int i = 0; i < 5; ++i) {
+    const auto& text = static_cast<const LayoutText*>(node)->style_;
+    EXPECT_EQ(text.GetDecorationType(),
+              i < 3 ? tttext::DecorationType::kLineThrough
+                    : tttext::DecorationType::kUnderLine);
+    EXPECT_EQ(text.GetDecorationStyle(), tttext::LineType::kSolid);
+    EXPECT_EQ(text.GetDecorationColor().GetPlainColor(), 0xff123456u);
+    node = node->GetNext();
+  }
+  EXPECT_EQ(static_cast<const LayoutText*>(node)->style_.GetDecorationType(),
+            tttext::DecorationType::kNone);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, InlineHtmlCodeUsesInlineCodeBox) {
+  auto style = MakeStyle();
+  style.inline_code_.base_.color_ = 0xff123456;
+  style.inline_code_.block_.padding_left_ = 2;
+  style.inline_code_.block_.padding_right_ = 3;
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("前<code>甲&amp;乙</code>[go](url)");
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style);
+  const auto* p =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  ASSERT_EQ(p->GetChildCount(), 5);
+  const auto* code =
+      static_cast<const LayoutText*>(p->GetFirstChild()->GetNext()->GetNext());
+  EXPECT_EQ(code->text_, "甲&乙");
+  EXPECT_EQ(code->style_.GetForegroundColor().GetPlainColor(), 0xff123456u);
+  ASSERT_EQ(p->inline_attachments_.size(), 1u);
+  EXPECT_EQ(p->inline_attachments_[0]->start_index_, 1);
+  EXPECT_EQ(p->inline_attachments_[0]->end_index_, 4);
+  ASSERT_EQ(p->links_.size(), 1u);
+  EXPECT_EQ(p->links_[0].range_.start_, 4);
+  EXPECT_EQ(p->links_[0].range_.end_, 6);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, InlineHtmlStylesOnlyApplyToParsedTags) {
+  const auto style = MakeStyle();
+  const std::string source = "<i>**bold**</i>`<b>code</b>`";
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse(source), style);
+  const auto* p =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  ASSERT_EQ(p->GetChildCount(), 2);
+  const auto* mixed = static_cast<const LayoutText*>(p->GetFirstChild());
+  EXPECT_EQ(mixed->text_, "bold");
+  EXPECT_TRUE(mixed->style_.GetBold());
+  EXPECT_TRUE(mixed->style_.GetItalic());
+  const auto* code = static_cast<const LayoutText*>(p->GetLastChild());
+  EXPECT_EQ(code->text_, "<b>code</b>");
+  EXPECT_FALSE(code->style_.GetBold());
+  EXPECT_FALSE(code->style_.GetItalic());
+
+  MarkdownParserDiscount plain(SourceType::kPlainText);
+  tree = MarkdownLayoutTreeBuilder::Build(plain.Parse(source), style);
+  p = static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  ASSERT_EQ(p->GetChildCount(), 1);
+  EXPECT_EQ(static_cast<const LayoutText*>(p->GetFirstChild())->text_, source);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ParagraphTagSizesAndPaintsBorderBox) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.normal_text_.block_.max_width_ = 160;
+  auto& card = style.span_styles_["card"];
+  MarkdownStyleInitializer::InitializeSpanStyle(&card);
+  card.base_.background_color_ = 0xff112233;
+  card.block_.margin_left_ = 11;
+  card.block_.padding_left_ = 5;
+  card.block_.padding_bottom_ = 3;
+  card.block_.min_width_ = 50;
+  card.block_.max_width_ = 90;
+  card.border_.border_type_ = MarkdownBorderType::kSolid;
+  card.border_.border_width_ = 2;
+  card.border_.border_color_ = 0xff445566;
+  card.border_.border_radius_ = 6;
+
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("<p class='card'>abc</p>");
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style, context.get());
+  tree->Layout({200, 300, -1, context.get()});
+  const auto* p =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  EXPECT_EQ(p->box_style_.min_width_, 50);
+  EXPECT_EQ(p->GetLayoutBox().border_rect_, RectF(11, 0, 99, 37));
+  EXPECT_EQ(p->GetLayoutBox().content_rect_, RectF(7, 2, 90, 30));
+  auto render = tree->BuildRenderTree();
+  const auto* child = render->GetRoot()->GetFirstChild();
+  ASSERT_EQ(child->GetType(), RenderNodeType::kBlock);
+  const auto* block = static_cast<const RenderBlock*>(child);
+  EXPECT_EQ(block->GetRect(), p->GetLayoutBox().border_rect_);
+  EXPECT_EQ(block->GetFirstChild()->GetRect(), p->GetLayoutBox().content_rect_);
+  EXPECT_EQ(block->background_color_, 0xff112233u);
+  EXPECT_EQ(block->border_color_, 0xff445566u);
+  EXPECT_EQ(block->border_width_.top_, 2);
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  render->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 4u);
+  EXPECT_STREQ(ops[0]["op"].GetString(), "clip path");
+  EXPECT_STREQ(ops[1]["op"].GetString(), "round rect");
+  EXPECT_EQ(ops[1]["radius"].GetFloat(), 6);
+  EXPECT_STREQ(ops[2]["op"].GetString(), "round rect");
+  EXPECT_EQ(ops[2]["radius"].GetFloat(), 5);
+  EXPECT_STREQ(ops[3]["text"].GetString(), "abc");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ParagraphTagRetainsBackgroundsAndClipping) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = MakeStyle();
+  for (auto* name : {"gradient", "image", "rounded"}) {
+    MarkdownStyleInitializer::InitializeSpanStyle(&style.span_styles_[name]);
+  }
+  style.span_styles_["gradient"].background_.background_image_ =
+      "linear-gradient(to right, red, blue)";
+  style.span_styles_["image"].background_.background_image_ = "url(card.png)";
+  style.span_styles_["rounded"].border_.border_radius_ = 6;
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse(
+      "<p class='gradient'>a</p>\n\n"
+      "<p class='image'>b</p>\n\n"
+      "<p class='rounded'>c</p>");
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style, context.get());
+  tree->Layout({200, 300, -1, context.get()});
+  auto render = tree->BuildRenderTree();
+  tree.reset();
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  render->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 6u);
+  ASSERT_STREQ(ops[0]["op"].GetString(), "gradient rect");
+  EXPECT_EQ(ops[0]["rect"]["right"].GetFloat(), 200);
+  EXPECT_STREQ(ops[1]["text"].GetString(), "a");
+  ASSERT_STREQ(ops[2]["op"].GetString(), "image");
+  EXPECT_STREQ(ops[2]["src"].GetString(), "card.png");
+  EXPECT_EQ(ops[2]["rect"]["right"].GetFloat(), 200);
+  EXPECT_STREQ(ops[3]["text"].GetString(), "b");
+  EXPECT_STREQ(ops[4]["op"].GetString(), "clip path");
+  EXPECT_STREQ(ops[5]["text"].GetString(), "c");
 }
 
 }  // namespace
