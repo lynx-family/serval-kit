@@ -14,6 +14,8 @@
 namespace serval::markdown::embed {
 
 std::string_view TrimTrailingSpace(std::string_view text);
+// Each line includes its terminating LF, if present.
+std::vector<std::string_view> SplitLines(std::string_view content);
 std::vector<std::string_view> SplitTableRow(std::string_view row);
 std::vector<MarkdownTextAlign> ParseTableAlignments(std::string_view row);
 std::vector<int32_t> CalculateByteIndexToCharIndexMap(std::string_view source);

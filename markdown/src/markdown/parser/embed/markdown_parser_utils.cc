@@ -13,6 +13,21 @@ std::string_view TrimTrailingSpace(std::string_view text) {
   return text.substr(0, text.find_last_not_of(" \t") + 1);
 }
 
+std::vector<std::string_view> SplitLines(std::string_view content) {
+  std::vector<std::string_view> result;
+  size_t last_index = 0;
+  auto find = content.find('\n', last_index);
+  while (find != std::string_view::npos) {
+    result.emplace_back(content.substr(last_index, find - last_index + 1));
+    last_index = find + 1;
+    find = content.find('\n', last_index);
+  }
+  if (last_index < content.size()) {
+    result.emplace_back(content.substr(last_index));
+  }
+  return result;
+}
+
 std::vector<std::string_view> SplitTableRow(std::string_view row) {
   std::vector<std::string_view> cells;
   size_t start = !row.empty() && row.front() == '|' ? 1 : 0;

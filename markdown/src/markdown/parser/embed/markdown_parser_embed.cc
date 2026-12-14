@@ -1518,27 +1518,11 @@ int32_t MarkdownParserEmbed::MarkdownSourceByteIndexToCharIndex(
   return map[byte_index];
 }
 
-std::vector<std::string_view> SplitLines(std::string_view content) {
-  std::vector<std::string_view> result;
-  size_t last_index = 0;
-  auto find = content.find('\n', last_index);
-  while (find != std::string_view::npos) {
-    result.emplace_back(content.substr(last_index, find - last_index + 1));
-    last_index = find + 1;
-    find = content.find('\n', last_index);
-  }
-  if (last_index < content.size()) {
-    result.emplace_back(content.substr(last_index));
-  }
-  return result;
-}
-
 void MarkdownParserEmbed::ParsePlainText(const char* src, int size) {
   auto content = std::string_view(src, size);
   document_->ClearForParse();
-  auto lines = SplitLines(content);
   uint32_t char_count = 0;
-  for (auto line : lines) {
+  for (auto line : embed::SplitLines(content)) {
     auto para = tttext::Paragraph::Create();
     auto& style = document_->GetStyle().normal_text_;
     tttext::ParagraphStyle paragraph_style;

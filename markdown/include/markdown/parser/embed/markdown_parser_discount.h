@@ -10,19 +10,26 @@
 
 #include "markdown/parser/markdown_dom_node.h"
 #include "markdown/parser/markdown_parser.h"
+#include "markdown/utils/markdown_definition.h"
 
 namespace serval::markdown {
 
 class L_EXPORT MarkdownParserDiscount final : public MarkdownParser {
  public:
   explicit MarkdownParserDiscount(bool enable_syntax_completion = false)
-      : enable_syntax_completion_(enable_syntax_completion) {}
+      : MarkdownParserDiscount(SourceType::kMarkdown,
+                               enable_syntax_completion) {}
+  explicit MarkdownParserDiscount(SourceType source_type,
+                                  bool enable_syntax_completion = false)
+      : source_type_(source_type),
+        enable_syntax_completion_(enable_syntax_completion) {}
 
   // The parser owns the source root and all descendants until the next Parse
   // or destruction. Source ranges are half-open Unicode code point offsets.
   MarkdownDomNode* Parse(std::string_view source, void* ud = nullptr) override;
 
  private:
+  SourceType source_type_;
   bool enable_syntax_completion_;
   std::unique_ptr<MarkdownDomTree> tree_;
 };

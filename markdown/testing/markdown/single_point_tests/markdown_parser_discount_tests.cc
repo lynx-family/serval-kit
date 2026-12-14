@@ -10,6 +10,9 @@
 #include "gtest/gtest.h"
 #include "markdown/parser/builder/markdown_layout_tree_builder.h"
 #include "markdown/style/markdown_style_initializer.h"
+#include "testing/markdown/mock_platform/markdown_tests_platform.h"
+#include "testing/markdown/mock_platform/mock_markdown_canvas.h"
+#include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
 
 namespace serval::markdown::testing {
 namespace {
@@ -32,6 +35,110 @@ void ExpectChildren(const MarkdownNode* parent, std::vector<Type> expected) {
     types.push_back(static_cast<MarkdownDomNode*>(node)->GetType());
   }
   EXPECT_EQ(types, expected);
+}
+
+TEST(MarkdownParserDiscountTest, PlainTextPreservesLinesAndCodePointRanges) {
+  MarkdownParserDiscount parser(SourceType::kPlainText);
+  MarkdownParser& base = parser;
+  auto* root = base.Parse(std::string("# 中😀  \r\n\n[文](u)\t"), nullptr);
+  ExpectNode(root, Type::kSource, 0, 16);
+  ExpectChildren(root, {Type::kParagraph, Type::kParagraph, Type::kParagraph});
+  for (auto* line = root->GetFirstChild(); line; line = line->GetNext()) {
+    EXPECT_TRUE(static_cast<MarkdownDomNode*>(line)->IsTight());
+  }
+  auto* first = root->GetFirstChild();
+  ExpectNode(first, Type::kParagraph, 0, 8);
+  ExpectChildren(first, {Type::kRawText, Type::kBreakLine});
+  auto* raw = static_cast<MarkdownDomRawText*>(first->GetFirstChild());
+  ExpectNode(raw, Type::kRawText, 0, 7);
+  EXPECT_EQ(raw->GetText(), "# 中😀  \r");
+  ExpectNode(raw->GetNext(), Type::kBreakLine, 7, 8);
+  auto* blank = first->GetNext();
+  ExpectNode(blank, Type::kParagraph, 8, 9);
+  ExpectChildren(blank, {Type::kBreakLine});
+  ExpectNode(blank->GetFirstChild(), Type::kBreakLine, 8, 9);
+  auto* last = root->GetLastChild();
+  ExpectNode(last, Type::kParagraph, 9, 16);
+  ExpectChildren(last, {Type::kRawText});
+  raw = static_cast<MarkdownDomRawText*>(last->GetFirstChild());
+  ExpectNode(raw, Type::kRawText, 9, 16);
+  EXPECT_EQ(raw->GetText(), "[文](u)\t");
+
+  root = parser.Parse("\n\n");
+  ExpectChildren(root, {Type::kParagraph, Type::kParagraph});
+  ExpectNode(root->GetLastChild(), Type::kParagraph, 1, 2);
+  root = parser.Parse("");
+  ExpectNode(root, Type::kSource, 0, 0);
+  ExpectChildren(root, {});
+}
+
+TEST(MarkdownParserDiscountTest, PlainTextLaysOutAndDrawsLiteralMarkup) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownStyle style{};
+  MarkdownStyleInitializer::InitialNormalTextStyle(&style);
+  MarkdownStyleInitializer::InitialOtherStyleByNormalTextStyle(&style);
+  style.normal_text_.base_.paragraph_space_ = 12;
+  style.normal_text_.block_.padding_top_ = 3;
+  MarkdownParserDiscount parser(SourceType::kPlainText);
+  auto* root = parser.Parse("# A\n\n[b](u)");
+  auto layout = MarkdownLayoutTreeBuilder::Build(root, style, context.get());
+  parser.Parse("");
+  const auto& box = layout->Layout({300, 300, -1, context.get()});
+  EXPECT_EQ(box.line_count_, 3);
+  EXPECT_EQ(box.char_range_.end_, 11);
+  EXPECT_EQ(layout->GetRoot()->box_style_.padding_.top_, 0);
+  for (auto* node = layout->GetRoot()->GetFirstChild(); node;
+       node = node->GetNext()) {
+    const auto* paragraph = static_cast<const LayoutParagraph*>(node);
+    EXPECT_EQ(paragraph->box_style_.padding_.top_, 3);
+    EXPECT_EQ(paragraph->space_after_, 0);
+  }
+  const auto* last =
+      static_cast<const LayoutParagraph*>(layout->GetRoot()->GetLastChild());
+  EXPECT_TRUE(last->links_.empty());
+  EXPECT_EQ(last->GetCharRange().start_, 5);
+
+  auto render = layout->BuildRenderTree();
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  render->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  ASSERT_EQ(canvas.GetJson().Size(), 1u);
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 2u);
+  EXPECT_STREQ(ops[0]["text"].GetString(), "# A");
+  EXPECT_STREQ(ops[1]["text"].GetString(), "[b](u)");
+}
+
+TEST(MarkdownParserDiscountTest, TightParagraphOmitsOnlyItsOwnSpacing) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownStyle style{};
+  MarkdownStyleInitializer::InitialNormalTextStyle(&style);
+  style.normal_text_.base_.paragraph_space_ = 12;
+  style.normal_text_.block_.padding_top_ = 3;
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("a\n\nb\n\nc");
+  ASSERT_EQ(root->GetChildCount(), 3);
+  auto* middle =
+      static_cast<MarkdownDomNode*>(root->GetFirstChild()->GetNext());
+  EXPECT_FALSE(middle->IsTight());
+  middle->SetTight(true);
+
+  auto layout = MarkdownLayoutTreeBuilder::Build(root, style, context.get());
+  layout->Layout({300, 300, -1, context.get()});
+  const auto* first =
+      static_cast<const LayoutParagraph*>(layout->GetRoot()->GetFirstChild());
+  const auto* second = static_cast<const LayoutParagraph*>(first->GetNext());
+  const auto* third = static_cast<const LayoutParagraph*>(second->GetNext());
+  for (const auto* paragraph : {first, second, third}) {
+    EXPECT_EQ(paragraph->box_style_.padding_.top_, 3);
+  }
+  EXPECT_EQ(second->GetLayoutBox().border_rect_.GetTop(),
+            first->GetLayoutBox().border_rect_.GetBottom() + 12);
+  EXPECT_EQ(third->GetLayoutBox().border_rect_.GetTop(),
+            second->GetLayoutBox().border_rect_.GetBottom());
+  EXPECT_EQ(third->space_after_, 12);
 }
 
 TEST(MarkdownParserDiscountTest, PreservesBlockMarkersAndNestedTaskLists) {

@@ -13,6 +13,7 @@
 #include "markdown/element/markdown_document.h"
 #include "markdown/element/markdown_drawable.h"
 #include "markdown/parser/markdown_resource_loader.h"
+#include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_value.h"
 namespace serval::markdown {
 enum class MarkdownAnimationType {
@@ -20,7 +21,6 @@ enum class MarkdownAnimationType {
   kTypewriter,
   kLineExpand,
 };
-enum class SourceType { kPlainText, kMarkdown };
 class MarkdownViewMeasurer {
  public:
   MarkdownViewMeasurer() = delete;

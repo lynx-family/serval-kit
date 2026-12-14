@@ -20,6 +20,7 @@ enum class MarkdownBorder {
   kBottom = 1 << 3,
   kRect = kLeft + kTop + kRight + kBottom
 };
+enum class SourceType { kPlainText, kMarkdown };
 enum class MarkdownSyntaxType : uint8_t {
   kUndefined = 0,
   kSource,

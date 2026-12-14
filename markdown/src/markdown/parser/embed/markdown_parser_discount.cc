@@ -114,7 +114,7 @@ MarkdownDomNode* DomBuilder::Build() {
   };
   cb.list_tight = [](bool tight, void* ud) {
     auto* list = static_cast<DomBuilder*>(ud)->blocks_.back().node;
-    static_cast<MarkdownDomList*>(list)->SetTight(tight);
+    list->SetTight(tight);
   };
   cb.list_check = [](int checked, void* ud) {
     auto* item = static_cast<MarkdownDomListItem*>(
@@ -379,10 +379,43 @@ MarkdownDomNode* DomBuilder::MakeInline(const MarkdownInlineNode& node) {
   }
 }
 
+MarkdownDomNode* BuildPlainText(MarkdownDomTree& tree,
+                                std::string_view source) {
+  auto* root = tree.GetRoot();
+  int32_t offset = 0;
+  for (auto line : embed::SplitLines(source)) {
+    auto* paragraph = tree.AppendChild(root, Type::kParagraph);
+    paragraph->SetTight(true);
+    const auto start = offset;
+    const bool newline = line.back() == '\n';
+    if (newline) {
+      line.remove_suffix(1);
+    }
+    if (!line.empty()) {
+      auto* raw =
+          tree.AppendChild<MarkdownDomRawText>(paragraph, Type::kRawText);
+      raw->SetText(line);
+      offset += std::count_if(line.begin(), line.end(), IsUtf8StartByte);
+      raw->SetSourceRange({start, offset});
+    }
+    if (newline) {
+      auto* br = tree.AppendChild(paragraph, Type::kBreakLine);
+      br->SetSourceRange({offset, offset + 1});
+      ++offset;
+    }
+    paragraph->SetSourceRange({start, offset});
+  }
+  root->SetSourceRange({0, offset});
+  return root;
+}
+
 }  // namespace
 
 MarkdownDomNode* MarkdownParserDiscount::Parse(std::string_view source, void*) {
   tree_ = std::make_unique<MarkdownDomTree>();
+  if (source_type_ == SourceType::kPlainText) {
+    return BuildPlainText(*tree_, source);
+  }
   return DomBuilder(*tree_, source, enable_syntax_completion_).Build();
 }
 

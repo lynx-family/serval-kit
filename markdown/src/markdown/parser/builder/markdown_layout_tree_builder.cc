@@ -134,7 +134,6 @@ LayoutPlaceholder* MarkdownLayoutTreeBuilder::AppendPlaceholder(
 void MarkdownLayoutTreeBuilder::BuildBlocks(MarkdownDomNode* root) {
   auto* source = tree_.GetRoot();
   source->SetSourceRange(root->GetSourceRange());
-  SetBox(source, style_.normal_text_.block_);
   std::vector<BlockFrame> stack{{root, source, &style_.normal_text_.base_}};
   while (!stack.empty()) {
     auto& frame = stack.back();
@@ -285,10 +284,14 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
     const auto level = static_cast<const MarkdownDomHeader&>(node).GetHN();
     base = &MarkdownParserEmbed::GetHNStyle(style_, level);
     SetBox(paragraph, MarkdownParserEmbed::GetHNBlockStyle(style_, level));
+  } else if (parent == tree_.GetRoot()) {
+    SetBox(paragraph, style_.normal_text_.block_);
   }
   paragraph->SetSourceRange(node.GetSourceRange());
   paragraph->paragraph_style_ = ParagraphStyle(*base);
-  paragraph->space_after_ = std::max(0.f, base->paragraph_space_);
+  if (!node.IsTight()) {
+    paragraph->space_after_ = std::max(0.f, base->paragraph_space_);
+  }
   MarkdownLayoutInlineBuilder(*this, paragraph).Build(node);
 }
 

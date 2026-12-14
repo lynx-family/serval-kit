@@ -55,9 +55,13 @@ class MarkdownDomNode : public MarkdownNode {
   Range GetSourceRange() const { return source_range_; }
   void SetSourceRange(Range range) { source_range_ = range; }
   MarkdownDomType GetType() const { return type_; }
+  // Suppress paragraph spacing after this paragraph or between list items.
+  bool IsTight() const { return tight_; }
+  void SetTight(bool tight) { tight_ = tight; }
 
  protected:
   MarkdownDomType type_;
+  bool tight_{false};
   Range source_range_;
 };
 class MarkdownDomHeader final : public MarkdownDomNode {
@@ -91,14 +95,11 @@ class MarkdownDomList final : public MarkdownDomNode {
   void SetDelimiter(char delimiter) { delimiter_ = delimiter; }
   void SetExtraLevel(int32_t extra_level) { extra_level_ = extra_level; }
   int32_t GetExtraLevel() const { return extra_level_; }
-  bool IsTight() const { return tight_; }
-  void SetTight(bool tight) { tight_ = tight; }
 
  protected:
   int32_t start_{0};
   char delimiter_{'-'};
   int32_t extra_level_{0};
-  bool tight_{false};
 };
 class MarkdownDomListItem final : public MarkdownDomNode {
  public:

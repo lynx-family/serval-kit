@@ -60,11 +60,12 @@ TEST(MarkdownLayoutTreeBuilderTest, OwnsContentAcrossLayoutAndPrefixDrawing) {
   }
   const auto* root = tree->GetRoot();
   EXPECT_EQ(root->GetSourceRange().end_, 19);
-  EXPECT_EQ(root->box_style_.padding_.left_, 5);
+  EXPECT_EQ(root->box_style_.padding_.left_, 0);
   ASSERT_EQ(root->GetChildCount(), 3);
   const auto* heading =
       static_cast<const LayoutParagraph*>(root->GetFirstChild());
   EXPECT_EQ(heading->box_style_.margin_.bottom_, 6);
+  EXPECT_EQ(heading->box_style_.padding_.left_, 0);
   EXPECT_EQ(heading->GetSourceRange().end_, 5);
   const auto* title = static_cast<const LayoutText*>(heading->GetFirstChild());
   EXPECT_EQ(title->GetSourceRange().start_, 3);
@@ -318,6 +319,8 @@ TEST(MarkdownLayoutTreeBuilderTest, PreservesTableStructureAndCellOverrides) {
 
 TEST(MarkdownLayoutTreeBuilderTest, ResolvesInlineStylesInListParagraph) {
   auto style = MakeStyle();
+  style.normal_text_.block_.padding_left_ = 5;
+  style.unordered_list_.base_.paragraph_space_ = 8;
   auto& red = style.span_styles_["red"];
   MarkdownStyleInitializer::InitializeSpanStyle(&red);
   red.base_.color_ = 0xffee0000;
@@ -355,7 +358,10 @@ TEST(MarkdownLayoutTreeBuilderTest, ResolvesInlineStylesInListParagraph) {
   auto tree = MarkdownLayoutTreeBuilder::Build(&list, style);
   const auto* entry = tree->GetRoot()->GetFirstChild()->GetFirstChild();
   ASSERT_EQ(entry->GetChildCount(), 1);
+  EXPECT_EQ(static_cast<const LayoutListItem*>(entry)->space_after_, 0);
   auto* p = static_cast<const LayoutParagraph*>(entry->GetFirstChild());
+  EXPECT_EQ(p->space_after_, 8);
+  EXPECT_EQ(p->box_style_.padding_.left_, 0);
   ASSERT_EQ(p->GetChildCount(), 4);
   auto* word = static_cast<const LayoutText*>(p->GetFirstChild());
   EXPECT_EQ(word->style_.GetForegroundColor(), 0xffee0000u);
