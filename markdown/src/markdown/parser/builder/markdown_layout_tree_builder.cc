@@ -297,8 +297,30 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
   paragraph->SetSourceRange(node.GetSourceRange());
   ApplyParagraphStyle(*base, paragraph->paragraph_style_);
   paragraph->space_after_ = std::max(0.f, base->paragraph_space_);
-  MarkdownLayoutInlineBuilder(*this, paragraph).Build(node);
-  ApplyParagraphTag(node, *paragraph);
+
+  const auto* only_child =
+      !is_code && node.GetChildCount() == 1
+          ? static_cast<const MarkdownDomNode*>(node.GetFirstChild())
+          : nullptr;
+  MarkdownLayoutInlineBuilder inlines(*this, paragraph);
+  if (only_child && node.GetType() == Type::kParagraph &&
+      only_child->GetType() == Type::kDoubleBraces) {
+    const auto& braces = style_.double_braces_;
+    ApplyStandaloneStyle(*paragraph, braces.base_, braces.block_,
+                         braces.border_, braces.background_);
+    // The paragraph box paints the background once for all lines.
+    auto text = paragraph->paragraph_style_.GetDefaultStyle();
+    text.SetBackgroundColor(tttext::TTColor(0));
+    paragraph->paragraph_style_.SetDefaultStyle(text);
+    ++node_id_;  // Count the wrapper before visiting its inline children.
+    inlines.Build(*only_child);
+  } else {
+    inlines.Build(node);
+    if (only_child && only_child->GetType() == Type::kInlineHtml) {
+      ApplyParagraphTag(static_cast<const MarkdownDomHtmlNode&>(*only_child),
+                        *paragraph);
+    }
+  }
   if (node.IsTight()) {
     paragraph->space_after_ = 0;
   }
@@ -368,16 +390,7 @@ void MarkdownLayoutTreeBuilder::ApplyTextStyle(
 }
 
 void MarkdownLayoutTreeBuilder::ApplyParagraphTag(
-    const MarkdownDomNode& node, LayoutParagraph& paragraph) const {
-  if (node.GetChildCount() != 1 || node.GetType() == Type::kCodeBlock) {
-    return;
-  }
-  const auto& child =
-      static_cast<const MarkdownDomNode&>(*node.GetFirstChild());
-  if (child.GetType() != Type::kInlineHtml) {
-    return;
-  }
-  const auto& html = static_cast<const MarkdownDomHtmlNode&>(child);
+    const MarkdownDomHtmlNode& html, LayoutParagraph& paragraph) const {
   const auto& name = html.GetClass();
   if (html.GetTag() != "p" || name.empty()) {
     return;
@@ -389,14 +402,22 @@ void MarkdownLayoutTreeBuilder::ApplyParagraphTag(
 
   // Like Embed, override paragraph defaults after building inline runs.
   const auto& tag = it->second;
-  ApplyParagraphStyle(tag.base_, paragraph.paragraph_style_);
-  if (tag.base_.paragraph_space_ >= 0) {
-    paragraph.space_after_ = tag.base_.paragraph_space_;
+  ApplyStandaloneStyle(paragraph, tag.base_, tag.block_, tag.border_,
+                       tag.background_);
+}
+
+void MarkdownLayoutTreeBuilder::ApplyStandaloneStyle(
+    LayoutParagraph& paragraph, const MarkdownBaseStylePart& base,
+    const MarkdownBlockStylePart& block, const MarkdownBorderStylePart& border,
+    const MarkdownBackgroundStylePart& background) const {
+  ApplyParagraphStyle(base, paragraph.paragraph_style_);
+  if (base.paragraph_space_ >= 0) {
+    paragraph.space_after_ = base.paragraph_space_;
   }
-  SetParagraphBox(paragraph, tag.base_, tag.block_, tag.border_);
-  if (!tag.background_.background_image_.empty()) {
+  SetParagraphBox(paragraph, base, block, border);
+  if (!background.background_image_.empty()) {
     paragraph.background_drawable_ = ParseBackgroundDrawableValue(
-        tag.background_.background_image_,
+        background.background_image_,
         context_ ? context_->GetResourceLoader() : nullptr,
         {.font_size_ =
              paragraph.paragraph_style_.GetDefaultStyle().GetTextSize(),

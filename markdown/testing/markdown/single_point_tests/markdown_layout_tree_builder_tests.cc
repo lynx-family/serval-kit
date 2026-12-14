@@ -778,5 +778,118 @@ TEST(MarkdownLayoutTreeBuilderTest, ParagraphTagRetainsBackgroundsAndClipping) {
   EXPECT_STREQ(ops[5]["text"].GetString(), "c");
 }
 
+TEST(MarkdownLayoutTreeBuilderTest, StandaloneDoubleBracesUseParagraphBox) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  auto& braces = style.double_braces_;
+  braces.base_.color_ = 0xff123456;
+  braces.base_.background_color_ = 0x80445566;
+  braces.base_.font_size_ = 20;
+  braces.base_.line_height_ = 32;
+  braces.base_.paragraph_space_ = 9;
+  braces.block_.margin_top_ = 6;
+  braces.block_.margin_bottom_ = 8;
+  braces.block_.margin_left_ = 11;
+  braces.block_.padding_left_ = 5;
+  braces.block_.padding_right_ = 7;
+  braces.block_.padding_top_ = 3;
+  braces.block_.padding_bottom_ = 5;
+  braces.block_.max_width_ = 96;
+  braces.border_.border_type_ = MarkdownBorderType::kSolid;
+  braces.border_.border_width_ = 2;
+  braces.border_.border_color_ = 0xff112233;
+  braces.border_.border_radius_ = 4;
+
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("{{A **B**<br>[C](url)}}\n\nnext");
+  auto tree = MarkdownLayoutTreeBuilder::Build(root, style, context.get());
+  const auto* p =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  ASSERT_EQ(p->GetChildCount(), 4);
+  EXPECT_TRUE(p->inline_attachments_.empty());
+  EXPECT_EQ(p->GetSourceRange().start_, 0);
+  EXPECT_EQ(p->GetSourceRange().end_, 23);
+  const auto* first = static_cast<const LayoutText*>(p->GetFirstChild());
+  EXPECT_EQ(first->text_, "A ");
+  EXPECT_EQ(first->GetSourceRange().start_, 2);
+  EXPECT_EQ(first->style_.GetForegroundColor(), 0xff123456u);
+  EXPECT_EQ(first->style_.GetBackgroundColor(), 0u);
+  EXPECT_EQ(first->style_.GetTextSize(), 20);
+  EXPECT_TRUE(
+      static_cast<const LayoutText*>(first->GetNext())->style_.GetBold());
+  ASSERT_EQ(p->links_.size(), 1u);
+  EXPECT_EQ(p->links_[0].range_.start_, 4);
+  EXPECT_EQ(p->links_[0].range_.end_, 5);
+  tree->Layout({200, 300, -1, context.get()});
+  EXPECT_EQ(p->GetCharRange().end_, 5);
+  EXPECT_EQ(p->GetLayoutBox().line_count_, 2);
+  EXPECT_EQ(p->GetLayoutBox().border_rect_, RectF(11, 6, 112, 76));
+  EXPECT_EQ(p->GetLayoutBox().content_rect_, RectF(7, 5, 96, 64));
+  const auto* next = static_cast<const LayoutParagraph*>(p->GetNext());
+  EXPECT_EQ(next->GetLayoutBox().border_rect_.GetTop(), 99);
+  auto render = tree->BuildRenderTree();
+  const auto* child = render->GetRoot()->GetFirstChild();
+  ASSERT_EQ(child->GetType(), RenderNodeType::kBlock);
+  const auto* block = static_cast<const RenderBlock*>(child);
+  EXPECT_EQ(block->background_color_, braces.base_.background_color_);
+  EXPECT_EQ(block->border_color_, braces.border_.border_color_);
+  EXPECT_EQ(block->border_radius_, 4);
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  render->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  int boxes = 0;
+  for (const auto& op : canvas.GetJson()[0].GetArray()) {
+    if (std::string(op["op"].GetString()) == "round rect") {
+      ++boxes;
+    }
+  }
+  EXPECT_EQ(boxes, 2);  // One fill and one stroke across both lines.
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, MixedDoubleBracesStayInline) {
+  auto style = MakeStyle();
+  style.double_braces_.block_.margin_top_ = 6;
+  style.double_braces_.block_.padding_left_ = 3;
+  MarkdownParserDiscount parser;
+  auto expect_inline = [&](const char* source, size_t count) {
+    SCOPED_TRACE(source);
+    auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse(source), style);
+    const auto* p =
+        static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+    EXPECT_EQ(p->box_style_.margin_.top_, 0);
+    EXPECT_EQ(p->box_style_.padding_.left_, 0);
+    EXPECT_EQ(p->inline_attachments_.size(), count);
+  };
+  expect_inline("a{{b}}", 1);
+  expect_inline("{{a}}b", 1);
+  expect_inline("{{a}}{{b}}", 2);
+  expect_inline("**{{a}}**", 1);
+  expect_inline("# {{a}}", 1);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, DoubleBracesRespectTightAndReplacementIds) {
+  auto style = MakeStyle();
+  style.double_braces_.block_.padding_top_ = 5;
+  style.double_braces_.base_.paragraph_space_ = 12;
+  MarkdownDomNode paragraph(Type::kParagraph);
+  paragraph.SetTight(true);
+  MarkdownDomNode braces(Type::kDoubleBraces);
+  MarkdownDomPlaceHolder replacement;
+  paragraph.AppendChild(&braces);
+  braces.AppendChild(&replacement);
+  auto tree = MarkdownLayoutTreeBuilder::Build(&paragraph, style);
+  const auto* p =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  EXPECT_EQ(p->box_style_.padding_.top_, 5);
+  EXPECT_EQ(p->space_after_, 0);
+  const auto* run = static_cast<const LayoutPlaceholder*>(p->GetFirstChild());
+  const auto& payload = std::get<LayoutPlaceholder::Replacement>(run->payload_);
+  EXPECT_EQ(payload.node_id_, 3);
+  EXPECT_FALSE(payload.is_block_);
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing
