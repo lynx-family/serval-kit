@@ -566,8 +566,8 @@ void MarkdownDocument::ApplyStyleInRange(const MarkdownBaseStylePart& style,
     auto paragraph =
         static_cast<MarkdownParagraphElement*>(para.get())->GetParagraph();
     auto run_style = NewMarkdownTextStyle();
-    MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(this, style,
-                                                       run_style.get());
+    MarkdownParserEmbed::SetTTRangeStyleByMarkdownBaseStyle(style,
+                                                            run_style.get());
     paragraph->ApplyPaint(run_style.get(), start, count);
   }
 }

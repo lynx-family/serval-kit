@@ -199,8 +199,8 @@ class SerializedJavaCanvas {
         auto& canvas = *static_cast<SerializedJavaCanvas*>(native);
         if (!count)
           return TEXTRA_STATUS_OK;
-        const auto id =
-            reinterpret_cast<uintptr_t>(textra_font_get_native_font(font));
+        const auto id = reinterpret_cast<uintptr_t>(
+            textra_typeface_get_native_font(textra_font_get_typeface(font)));
         if (id > std::numeric_limits<uint32_t>::max())
           return canvas.status_ = TEXTRA_STATUS_BACKEND_MISMATCH;
         canvas.Op(SerializedCanvasOp::kDrawText);

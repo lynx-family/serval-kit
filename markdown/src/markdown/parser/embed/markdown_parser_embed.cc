@@ -411,12 +411,17 @@ void MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(
       serval::text::CreateHandle(font, textra_font_descriptor_create);
     textra_style_set_font_descriptor(style, font.get());
   }
+  if (base_style_part.font_size_ >= 0) {
+    textra_style_set_text_size(style, base_style_part.font_size_);
+  }
+  SetTTRangeStyleByMarkdownBaseStyle(base_style_part, style);
+}
+
+void MarkdownParserEmbed::SetTTRangeStyleByMarkdownBaseStyle(
+    const MarkdownBaseStylePart& base_style_part, textra_style_t* style) {
   if (base_style_part.font_style_ != MarkdownFontStyle::kUndefined) {
     textra_style_set_italic(
         style, base_style_part.font_style_ == MarkdownFontStyle::kItalic);
-  }
-  if (base_style_part.font_size_ >= 0) {
-    textra_style_set_text_size(style, base_style_part.font_size_);
   }
   if (base_style_part.color_ != MarkdownStyleInitializer::COLOR_UNDEFINED) {
     textra_style_set_foreground_color(style, base_style_part.color_);
@@ -1255,9 +1260,9 @@ void MarkdownParserEmbed::AppendInlineBorderLeft(
     const MarkdownBlockStylePart& block, const MarkdownBorderStylePart& border,
     MarkdownBackgroundStylePart* background, MarkdownParagraphElement* element,
     textra_style_t* style) {
-  float left_empty =
+  const float left_empty =
       block.margin_left_ + block.padding_left_ + border.border_width_;
-  if (left_empty != 0) {
+  if (left_empty > 0) {
     auto left_delegate =
         std::make_unique<MarkdownEmptySpaceDelegate>(left_empty);
     element->AddGhostShapeRun(nullptr, std::move(left_delegate));
@@ -1273,9 +1278,9 @@ void MarkdownParserEmbed::AppendInlineBorderRight(
     const MarkdownBlockStylePart& block, const MarkdownBorderStylePart& border,
     MarkdownBackgroundStylePart* background, MarkdownParagraphElement* element,
     uint32_t char_offset, uint32_t char_offset_end) {
-  float right_empty =
+  const float right_empty =
       block.margin_right_ + block.padding_right_ + border.border_width_;
-  if (right_empty != 0) {
+  if (right_empty > 0) {
     auto right_delegate =
         std::make_unique<MarkdownEmptySpaceDelegate>(right_empty);
     element->AddGhostShapeRun(nullptr, std::move(right_delegate));

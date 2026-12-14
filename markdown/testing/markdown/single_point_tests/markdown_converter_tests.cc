@@ -137,6 +137,96 @@ void AppendText(MarkdownDomNode* parent, MarkdownDomRawText* text,
   parent->AppendChild(text);
 }
 
+TEST(MarkdownConverterTest, SurrogateEntityDoesNotDropFollowingParagraph) {
+  MockMarkdownResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  document->SetMarkdownContent("before &#xD800; after\n\ntail");
+  MarkdownParserImpl::ParseMarkdown("", document.get());
+
+  MarkdownLayout layout(document.get());
+  layout.Layout(300, 400, -1);
+  ASSERT_EQ(document->GetPage()->GetRegionCount(), 2u);
+  const auto* first = static_cast<const MarkdownParagraphElement*>(
+      document->GetParagraphs().front().get());
+  auto* paragraph = first->GetParagraph();
+  EXPECT_EQ(paragraph->Text(0, paragraph->CharCount()),
+            "before \xef\xbf\xbd after");
+}
+
+TEST(MarkdownConverterTest, NegativeInlineCodeMarginsDoNotDropParagraphs) {
+  MockMarkdownResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  auto style = document->GetStyle();
+  style.inline_code_.block_.margin_left_ = -2;
+  style.inline_code_.block_.margin_right_ = -2;
+  style.inline_code_.block_.padding_left_ = 0;
+  style.inline_code_.block_.padding_right_ = 0;
+  style.inline_code_.border_.border_width_ = 0;
+  document->SetStyle(style);
+  document->SetMarkdownContent("prefix `code` suffix\n\ntail");
+  MarkdownParserImpl::ParseMarkdown("", document.get());
+
+  MarkdownLayout layout(document.get());
+  layout.Layout(300, 400, -1);
+  EXPECT_EQ(document->GetPage()->GetRegionCount(), 2u);
+}
+
+TEST(MarkdownConverterTest, DecoratesDomLinkWithInheritedTextSize) {
+  MockMarkdownResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  auto style = document->GetStyle();
+  style.normal_text_.base_.font_size_ = 18;
+  style.link_.decoration_.text_decoration_line_ =
+      MarkdownTextDecorationLine::kUnderline;
+  style.link_.decoration_.text_decoration_style_ =
+      MarkdownTextDecorationStyle::kSolid;
+  document->SetStyle(style);
+
+  MarkdownDomNode root(MarkdownDomType::kSource);
+  MarkdownDomNode paragraph(MarkdownDomType::kParagraph);
+  MarkdownDomLink link;
+  link.SetUrl("url");
+  MarkdownDomRawText text(MarkdownDomType::kRawText);
+  AppendText(&link, &text, "label");
+  paragraph.AppendChild(&link);
+  root.AppendChild(&paragraph);
+  TestMarkdownParserImpl::ConvertDomTree(document.get(), &root);
+  ASSERT_EQ(document->GetParagraphs().size(), 1u);
+
+  const auto* element = static_cast<const MarkdownParagraphElement*>(
+      document->GetParagraphs().front().get());
+  serval::text::Style queried;
+  ASSERT_EQ(serval::text::CreateHandle(queried, textra_paragraph_query_style,
+                                       element->GetParagraph()->get(), 0),
+            TEXTRA_STATUS_OK);
+  textra_decoration_t decoration = TEXTRA_DECORATION_NONE;
+  EXPECT_EQ(textra_style_get_decoration_type(queried.get(), &decoration),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(decoration, TEXTRA_DECORATION_UNDERLINE);
+}
+
+TEST(MarkdownConverterTest, AppliesRangeColorWhenTextSizeIsAlsoSpecified) {
+  MockMarkdownResourceLoader loader;
+  auto document = MakeDocument(&loader);
+  document->SetMarkdownContent("label");
+  MarkdownParserImpl::ParseMarkdown("", document.get());
+  ASSERT_EQ(document->GetParagraphs().size(), 1u);
+
+  const auto* element = static_cast<const MarkdownParagraphElement*>(
+      document->GetParagraphs().front().get());
+  auto style = document->GetStyle().normal_text_.base_;
+  style.font_size_ = 24;
+  style.color_ = 0xff112233;
+  document->ApplyStyleInRange(style, Range{0, 5});
+
+  serval::text::Style queried;
+  ASSERT_EQ(serval::text::CreateHandle(queried, textra_paragraph_query_style,
+                                       element->GetParagraph()->get(), 0),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(MarkdownTextColor(queried.get()), 0xff112233u);
+  EXPECT_NE(MarkdownTextSize(queried.get()), 24.f);
+}
+
 TEST(MarkdownConverterTest, ConvertsLogicalTextAlignments) {
   const auto convert = [](MarkdownTextAlign alignment) {
     MockMarkdownResourceLoader loader;

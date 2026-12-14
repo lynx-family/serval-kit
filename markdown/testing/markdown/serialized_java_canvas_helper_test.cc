@@ -21,6 +21,7 @@ serval::text::Paint DefaultPaint() {
   return paint;
 }
 serval::text::Font ProtocolFont(uintptr_t id, float size) {
+  static int native_typeface;
   textra_backend_typeface_api_t api{};
   api.struct_size = sizeof(api);
   api.version = TEXTRA_ABI_VERSION;
@@ -30,15 +31,16 @@ serval::text::Font ProtocolFont(uintptr_t id, float size) {
     *out = {400, 5, 0};
     return TEXTRA_STATUS_OK;
   };
-  api.get_native_font = [](void*, void* face, const void** out) {
-    *out = face;
+  api.get_native_font = [](void* userdata, void*, const void** out) {
+    *out = userdata;
     return TEXTRA_STATUS_OK;
   };
   textra_typeface_options_t options{};
   options.struct_size = sizeof(options);
   options.backend = TEXTRA_RENDERING_BACKEND_SKIA;
-  options.native_font = reinterpret_cast<void*>(id);
+  options.native_font = &native_typeface;
   options.callbacks = &api;
+  options.userdata = reinterpret_cast<void*>(id);
   serval::text::FontDescriptor descriptor;
   if (serval::text::CreateHandle(descriptor, textra_font_descriptor_create) !=
           TEXTRA_STATUS_OK ||
@@ -209,10 +211,11 @@ TEST(SerializedJavaCanvasHelper, PreservesGlyphOrderAndOrigin) {
   EXPECT_EQ(canvas.GetBuffer().GetSize(), 0u);
   for (uint32_t text_bytes : {0u, 1u}) {
     canvas.ClearBuffer();
-    api.draw_glyphs(
-        options.native_canvas, font.get(), 2, glyphs,
-        text_bytes ? TEXTRA_WRITE_DIRECTION_RTL : TEXTRA_WRITE_DIRECTION_LTR,
-        10, 20, x, y, paint.get());
+    ASSERT_EQ(api.draw_glyphs(options.native_canvas, font.get(), 2, glyphs,
+                              text_bytes ? TEXTRA_WRITE_DIRECTION_RTL
+                                         : TEXTRA_WRITE_DIRECTION_LTR,
+                              10, 20, x, y, paint.get()),
+              TEXTRA_STATUS_OK);
     CommandReader reader(canvas.GetBuffer());
     EXPECT_EQ(reader.Read<uint8_t>(), 20u);
     EXPECT_EQ(reader.Read<uint32_t>(), 1u);

@@ -716,11 +716,9 @@ void MarkdownConverter::UpdateBlockStyle() {
 
 void MarkdownConverter::UpdateDecorationStyle(uint32_t char_start,
                                               uint32_t char_end) {
-  auto& [element, run_style, paragraph_style, node_type] =
-      context_.GetCurrentState();
-  if (auto* decoration_style = GetDecorationStyle(node_type);
-      decoration_style != nullptr) {
-    auto new_style = CopyMarkdownTextStyle(run_style.get());
+  if (auto* decoration_style =
+          GetDecorationStyle(context_.GetCurrentState().node_type_)) {
+    auto new_style = NewMarkdownTextStyle();
     MarkdownParserEmbed::SetDecorationStyle(*decoration_style, new_style.get());
     context_.GetParagraph()->ApplyPaint(new_style.get(), char_start,
                                         char_end - char_start);
