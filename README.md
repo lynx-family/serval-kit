@@ -57,6 +57,18 @@ cmake --build build -j
   - Test directory: [testing](https://github.com/lynx-family/serval-kit/tree/main/markdown/testing)
   - Build and run tests via CMake
 
+## Markdown Android Release Configuration
+
+Run [markdown android release](.github/workflows/markdown-android-release.yml)
+manually with a base version such as `1.2.3` to publish
+`org.lynxsdk.lynx:serval_markdown:1.2.3-SNAPSHOT` to the
+[Maven Central snapshots repository](https://central.sonatype.com/repository/maven-snapshots/).
+Set the GitHub Actions secrets `MAVEN_CENTRAL_TOKEN_USERNAME` and
+`MAVEN_CENTRAL_TOKEN_PASSWORD` to the two parts of a Central user token.
+
+Publishing a GitHub Release keeps the tag version, signs the artifacts,
+publishes them to Maven Central, and attaches the AAR and ZIP to the release.
+
 ## iOS Release Configuration
 
 The iOS release workflows require repository variable `SPECS_REPO_APP_ID` and
