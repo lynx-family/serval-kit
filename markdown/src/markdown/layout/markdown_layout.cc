@@ -241,13 +241,8 @@ std::unique_ptr<MarkdownPageRegion> MarkdownLayout::LayoutElement(
     auto* para_element = static_cast<MarkdownParagraphElement*>(&paragraph);
     document_->MeasureParagraphDelegates(*para_element, delegate_width,
                                          page_->GetMaxHeight());
-    const auto horizontal_align =
-        para_element->GetParagraph()->GetParagraphStyle().GetHorizontalAlign();
-    auto width_mode =
-        (horizontal_align == tttext::ParagraphHorizontalAlignment::kLeft ||
-         horizontal_align == tttext::ParagraphHorizontalAlignment::kStart)
-            ? tttext::LayoutMode::kAtMost
-            : tttext::LayoutMode::kDefinite;
+    const auto width_mode = MarkdownPlatform::GetParagraphWidthMode(
+        para_element->GetParagraph()->GetParagraphStyle());
     auto region = LayoutParagraph(context_, para_element->GetParagraph(),
                                   region_width, width_mode, region_max_height,
                                   max_lines, paragraph.GetTextOverflow(),

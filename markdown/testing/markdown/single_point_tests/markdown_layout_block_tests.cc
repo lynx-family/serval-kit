@@ -54,7 +54,7 @@ TEST(MarkdownLayoutBlockTest, DispatchesCustomBlockWithoutATypeTag) {
   tree.Layout({80, 40, 2});
   EXPECT_EQ(child->GetType(), LayoutNodeType::kBlock);
   EXPECT_EQ(child->GetLayoutBox().content_rect_, RectF::MakeWH(40, 9));
-  EXPECT_EQ(sibling->GetLayoutBox().border_rect_, RectF(0, 9, 80, 7));
+  EXPECT_EQ(sibling->GetLayoutBox().border_rect_, RectF(0, 9, 20, 7));
   EXPECT_EQ(sibling->limits_.remaining_lines_, 1);
   EXPECT_EQ(sibling->limits_.height_, 31);
   EXPECT_EQ(sibling->calls_, 1);
@@ -79,7 +79,7 @@ TEST(MarkdownLayoutBlockTest, EmptyRootAndExactFitSeparatorDoNotOverflow) {
   root->box_style_.padding_.top_ = 4;
   const auto& clipped = tree.Layout({80, 2});
   EXPECT_TRUE(clipped.overflow_);
-  EXPECT_EQ(clipped.border_rect_, RectF::MakeWH(80, 2));
+  EXPECT_EQ(clipped.border_rect_, RectF::MakeWH(0, 2));
 }
 
 TEST(MarkdownLayoutBlockTest, SplitUsesContentHeightAndLeavesLinesForText) {
@@ -137,7 +137,7 @@ TEST(MarkdownLayoutBlockTest, PassesRemainingLimitsAndSkipsHiddenSiblings) {
   EXPECT_EQ(box.line_count_, 2);
   EXPECT_TRUE(box.overflow_);
   EXPECT_EQ(quote->GetLayoutBox().border_rect_, RectF(0, 12, 100, 16));
-  EXPECT_EQ(second->GetLayoutBox().border_rect_, RectF(5, 2, 92, 10));
+  EXPECT_EQ(second->GetLayoutBox().border_rect_, RectF(5, 2, 40, 10));
   EXPECT_FALSE(last->GetLayoutBox().placed_);
   EXPECT_TRUE(last->IsDirty());
   EXPECT_EQ(first->calls_, 1);
@@ -256,7 +256,7 @@ TEST(MarkdownLayoutBlockTest, ParentPositionsSubtreeWithoutMovingItsContents) {
   const auto& placed = group->GetLayoutBox();
   EXPECT_EQ(standalone.border_rect_, RectF(3, 4, 92, 11));
   EXPECT_EQ(placed.border_rect_, RectF(8, 18, 92, 11));
-  EXPECT_EQ(inner->GetLayoutBox().border_rect_, RectF(0, 2, 92, 9));
+  EXPECT_EQ(inner->GetLayoutBox().border_rect_, RectF(0, 2, 31, 9));
   EXPECT_EQ(inner->GetLayoutBox().border_rect_, inner_rect);
 }
 
@@ -284,14 +284,14 @@ TEST(MarkdownLayoutBlockTest, ResolvesNestedBoxesInParentCoordinates) {
   EXPECT_EQ(paragraph->limits_.height_, 77);
   EXPECT_EQ(paragraph->limits_.remaining_lines_, -1);
 
-  EXPECT_EQ(root_box.border_rect_, RectF::MakeWH(150, 57));
+  EXPECT_EQ(root_box.border_rect_, RectF::MakeWH(139, 57));
   EXPECT_EQ(root_box.line_count_, 1);
   const auto& quote_box = quote->GetLayoutBox();
   // Bottom padding keeps the paragraph's bottom margin inside the quote.
   EXPECT_EQ(quote_box.border_rect_, RectF(17, 7, 107, 45));
-  EXPECT_EQ(quote_box.content_rect_, RectF(12, 3, 90, 34));
+  EXPECT_EQ(quote_box.content_rect_, RectF(12, 3, 73, 34));
   const auto& paragraph_box = paragraph->GetLayoutBox();
-  EXPECT_EQ(paragraph_box.border_rect_, RectF(20, 9, 77, 21));
+  EXPECT_EQ(paragraph_box.border_rect_, RectF(20, 9, 60, 21));
   EXPECT_EQ(paragraph_box.content_rect_, RectF(4, 1, 54, 17));
 }
 
@@ -521,7 +521,8 @@ TEST(MarkdownLayoutBlockTest, DirtyStateTracksTruncatedAndRestoredSubtrees) {
   EXPECT_FALSE(group->IsDirty());
   EXPECT_FALSE(last->IsDirty());
   EXPECT_EQ(last->calls_, 2);
-  EXPECT_EQ(last->GetLayoutBox().border_rect_.GetWidth(), 100);
+  EXPECT_EQ(last->limits_.width_, 100);
+  EXPECT_EQ(last->GetLayoutBox().border_rect_.GetWidth(), 40);
 }
 
 TEST(MarkdownLayoutBlockTest, ClearsStandaloneLayoutAfterDirtySibling) {
@@ -612,7 +613,7 @@ TEST(MarkdownLayoutBlockTest, CellBordersAndPaddingReduceContentSpace) {
   EXPECT_EQ(paragraph->limits_.width_, 68);
   EXPECT_EQ(paragraph->limits_.height_, 20);
   EXPECT_EQ(box.border_rect_, RectF::MakeWH(80, 28));
-  EXPECT_EQ(paragraph->GetLayoutBox().border_rect_, RectF(7, 4, 68, 18));
+  EXPECT_EQ(paragraph->GetLayoutBox().border_rect_, RectF(7, 4, 60, 18));
 }
 
 TEST(MarkdownLayoutBlockTest, SkipsCellsBeyondTheLastVisibleRow) {

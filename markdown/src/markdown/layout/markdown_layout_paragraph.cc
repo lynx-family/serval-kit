@@ -59,13 +59,16 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
     BuildParagraph(limits);
   }
   auto* context = limits.context_;
+  auto& style = paragraph_->GetParagraphStyle();
+  // Table columns have already been sized by the intrinsic-width pass.
+  const auto width_mode = GetParent()->GetType() == LayoutNodeType::kTableCell
+                              ? tttext::LayoutMode::kDefinite
+                              : MarkdownPlatform::GetParagraphWidthMode(style);
   region_ = std::make_shared<tttext::LayoutRegion>(
-      limits.width_, limits.height_, tttext::LayoutMode::kDefinite,
-      tttext::LayoutMode::kAtMost);
+      limits.width_, limits.height_, width_mode, tttext::LayoutMode::kAtMost);
   tttext::TTTextContext text_context;
   text_context.SetHarmonyShaperForceLowAPI(
       context->IsHarmonyShaperForceLowAPI());
-  auto& style = paragraph_->GetParagraphStyle();
   const auto max_lines = style.GetMaxLines();
   if (limits.remaining_lines_ > 0 &&
       static_cast<uint32_t>(limits.remaining_lines_) < max_lines) {

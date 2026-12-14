@@ -185,9 +185,13 @@ int32_t LayoutBlock::LayoutSubtree(LayoutConstraints limits,
   }
   box_.margin_ = margin;
   box_.space_after_ = space_after_;
-  const float viewport = GetType() == LayoutNodeType::kTable
-                             ? std::min(content.width_, limits.width_)
-                             : limits.width_;
+  // Borders and backgrounds span the available width independently of text.
+  const bool fit_content = GetType() == LayoutNodeType::kTable ||
+                           ((GetType() == LayoutNodeType::kParagraph ||
+                             GetType() == LayoutNodeType::kBlock) &&
+                            !NeedsRenderBlock());
+  const float viewport =
+      fit_content ? std::min(content.width_, limits.width_) : limits.width_;
   box_.border_rect_ =
       RectF::MakeWH(viewport + horizontal, std::min(height, border_limit));
   box_.content_rect_ = {

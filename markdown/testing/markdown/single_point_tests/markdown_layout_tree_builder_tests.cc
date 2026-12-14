@@ -13,6 +13,7 @@
 #include "markdown/element/markdown_attachments.h"
 #include "markdown/parser/embed/markdown_parser_discount.h"
 #include "markdown/style/markdown_style_initializer.h"
+#include "markdown/view/markdown_view_measurer.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
@@ -526,13 +527,19 @@ TEST(MarkdownLayoutTreeBuilderTest, ParagraphTagAppliesAllBoxEdges) {
       static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
   const auto* next = static_cast<const LayoutParagraph*>(first->GetNext());
   EXPECT_EQ(first->box_style_.max_width_, 0);
-  EXPECT_EQ(next->GetLayoutBox().border_rect_.GetWidth(), 100);
-  EXPECT_EQ(first->GetLayoutBox().border_rect_, RectF(11, 6, 176, 38));
-  EXPECT_EQ(first->GetLayoutBox().content_rect_, RectF(9, 3, 160, 30));
+  EXPECT_EQ(next->GetLayoutBox().border_rect_.GetWidth(), 68);
+  EXPECT_EQ(first->GetLayoutBox().border_rect_, RectF(11, 6, 67, 38));
+  EXPECT_EQ(first->GetLayoutBox().content_rect_, RectF(9, 3, 51, 30));
+  EXPECT_EQ(tree->GetRoot()->GetLayoutBox().border_rect_.GetWidth(), 91);
   EXPECT_EQ(next->GetLayoutBox().border_rect_.GetTop(), 52);
   auto render = tree->BuildRenderTree();
-  EXPECT_EQ(render->GetRoot()->GetFirstChild()->GetRect(),
-            RectF(20, 9, 160, 30));
+  const auto* card_text =
+      static_cast<const RenderParagraph*>(render->GetNode(1));
+  const auto* next_text =
+      static_cast<const RenderParagraph*>(render->GetNode(2));
+  EXPECT_EQ(card_text->GetRect(), RectF(20, 9, 51, 30));
+  EXPECT_EQ(card_text->GetRegion()->GetPageWidth(), 160);
+  EXPECT_EQ(next_text->GetRegion()->GetPageWidth(), 100);
 }
 
 TEST(MarkdownLayoutTreeBuilderTest, ParagraphTagRequiresSingleMatchingChild) {
@@ -714,7 +721,7 @@ TEST(MarkdownLayoutTreeBuilderTest, ParagraphTagSizesAndPaintsBorderBox) {
       static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
   EXPECT_EQ(p->box_style_.min_width_, 50);
   EXPECT_EQ(p->GetLayoutBox().border_rect_, RectF(11, 0, 99, 37));
-  EXPECT_EQ(p->GetLayoutBox().content_rect_, RectF(7, 2, 90, 30));
+  EXPECT_EQ(p->GetLayoutBox().content_rect_, RectF(7, 2, 51, 30));
   auto render = tree->BuildRenderTree();
   const auto* child = render->GetRoot()->GetFirstChild();
   ASSERT_EQ(child->GetType(), RenderNodeType::kBlock);
@@ -824,7 +831,7 @@ TEST(MarkdownLayoutTreeBuilderTest, StandaloneDoubleBracesUseParagraphBox) {
   EXPECT_EQ(p->GetCharRange().end_, 5);
   EXPECT_EQ(p->GetLayoutBox().line_count_, 2);
   EXPECT_EQ(p->GetLayoutBox().border_rect_, RectF(11, 6, 112, 76));
-  EXPECT_EQ(p->GetLayoutBox().content_rect_, RectF(7, 5, 96, 64));
+  EXPECT_EQ(p->GetLayoutBox().content_rect_, RectF(7, 5, 60, 64));
   const auto* next = static_cast<const LayoutParagraph*>(p->GetNext());
   EXPECT_EQ(next->GetLayoutBox().border_rect_.GetTop(), 99);
   auto render = tree->BuildRenderTree();
@@ -966,6 +973,50 @@ TEST(MarkdownLayoutTreeBuilderTest,
     const auto* line = paragraph->GetFirstLine();
     EXPECT_FLOAT_EQ(line->GetLineLeft(), (100 - line->GetLineWidth()) * offset);
   }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, MatchesDocumentWidthForParagraphAlignment) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownViewMeasurer measurer(context);
+  auto style = MakeStyle();
+  for (auto type : {SourceType::kMarkdown, SourceType::kPlainText}) {
+    MarkdownParserDiscount parser(type);
+    measurer.SetSourceType(type);
+    for (auto align : {MarkdownTextAlign::kLeft, MarkdownTextAlign::kStart,
+                       MarkdownTextAlign::kRight, MarkdownTextAlign::kCenter,
+                       MarkdownTextAlign::kEnd, MarkdownTextAlign::kJustify}) {
+      style.normal_text_.base_.text_align_ = align;
+      measurer.SetStyle(style);
+      measurer.SetContent("abc");
+      const auto size = measurer.Measure(
+          {.width_ = 300, .width_mode_ = tttext::LayoutMode::kAtMost});
+      auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("abc"), style);
+      const auto& box = tree->Layout({300, 100, -1, context.get()});
+      const bool fits = align == MarkdownTextAlign::kLeft ||
+                        align == MarkdownTextAlign::kStart;
+      EXPECT_EQ(size.width_, fits ? 51 : 300);
+      EXPECT_EQ(box.border_rect_.GetWidth(), size.width_);
+      auto render = tree->BuildRenderTree();
+      EXPECT_EQ(render->GetRoot()->GetRect(), box.border_rect_);
+      EXPECT_EQ(render->GetNode(1)->GetRect().GetWidth(), size.width_);
+    }
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, MeasuresOnlyVisibleParagraphsOnRelayout) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  auto style = MakeStyle();
+  auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse(""), style);
+  EXPECT_EQ(tree->Layout({300, 100, -1, context.get()}).border_rect_,
+            RectF::MakeEmpty());
+  tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("a\n\nabc"), style);
+  EXPECT_EQ(tree->Layout({300, 100, -1, context.get()}).border_rect_.GetWidth(),
+            51);
+  EXPECT_EQ(tree->Layout({300, 100, 1, context.get()}).border_rect_.GetWidth(),
+            17);
+  EXPECT_EQ(tree->Layout({35, 200, -1, context.get()}).border_rect_.GetWidth(),
+            34);
 }
 
 }  // namespace

@@ -233,7 +233,7 @@ TEST(MarkdownRenderTreeTest, FlattensPlainGroupsAndPreservesPaintOrder) {
   ASSERT_EQ(page->GetChildCount(), 3);
   const auto* paragraph = page->GetFirstChild();
   ASSERT_EQ(paragraph->GetType(), RenderNodeType::kParagraph);
-  EXPECT_EQ(paragraph->GetRect(), RectF(28, 18, 169, 10));
+  EXPECT_EQ(paragraph->GetRect(), RectF(28, 18, 32, 10));
   EXPECT_EQ(paragraph->GetPageOrigin(), (PointF{31, 20}));
   const auto* block = paragraph->GetNext();
   ASSERT_EQ(block->GetType(), RenderNodeType::kBlock);
@@ -1227,7 +1227,7 @@ TEST(MarkdownRenderTreeTest, AlignsTaskMarkerAndKeepsItWithVisibleText) {
   const auto& task = block->marker_->rect_;
   EXPECT_EQ(task.GetLeft(), 68);
   EXPECT_EQ(task.GetWidth(), 12);
-  EXPECT_EQ(text->GetRect(), RectF(0, 0, 64, 22));
+  EXPECT_EQ(text->GetRect(), RectF(0, 0, 10, 22));
   EXPECT_EQ(text->GetRegion()->GetLineCount(), 1u);
   EXPECT_FLOAT_EQ(task.GetTop() + 9.4f,
                   text->GetRegion()->GetLine(0)->GetLineBaseLine());
@@ -1410,7 +1410,7 @@ TEST(MarkdownRenderTreeTest, DrawsOriginalParagraphAfterRelayout) {
     const auto* text =
         static_cast<const RenderParagraph*>(block->GetFirstChild());
     ASSERT_EQ(text->GetRegion()->GetLineCount(), 1u);
-    EXPECT_EQ(text->GetRect(), RectF(6, 8, 160, 40));
+    EXPECT_EQ(text->GetRect(), RectF(6, 8, 80, 40));
 
     auto same_layout = layout.BuildRenderTree();
     const auto* same_text = static_cast<const RenderParagraph*>(
@@ -1429,7 +1429,9 @@ TEST(MarkdownRenderTreeTest, DrawsOriginalParagraphAfterRelayout) {
               RenderNodeType::kParagraph);
     const auto* plain = static_cast<const RenderParagraph*>(
         replacement->GetRoot()->GetFirstChild());
-    EXPECT_EQ(plain->GetRect(), RectF(16, 13, 120, 30));
+    EXPECT_EQ(plain->GetRect(), RectF(16, 13, 80, 30));
+    EXPECT_EQ(plain->GetRegion()->GetPageWidth(), 120);
+    EXPECT_EQ(text->GetRegion()->GetPageWidth(), 160);
     EXPECT_EQ(plain->GetParagraph()->GetContentString(0, 5), "world");
   }
   const auto* block = tree->GetRoot()->GetFirstChild();

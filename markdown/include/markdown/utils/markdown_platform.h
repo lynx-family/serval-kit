@@ -11,6 +11,14 @@ class MarkdownPlatform {
  public:
   virtual ~MarkdownPlatform() = default;
   virtual tttext::TextLayout* GetTextLayout() = 0;
+  static tttext::LayoutMode GetParagraphWidthMode(
+      const tttext::ParagraphStyle& style) {
+    using Align = tttext::ParagraphHorizontalAlignment;
+    const auto align = style.GetHorizontalAlign();
+    return align == Align::kLeft || align == Align::kStart
+               ? tttext::LayoutMode::kAtMost
+               : tttext::LayoutMode::kDefinite;
+  }
   static float GetMdLayoutRegionWidth(tttext::LayoutRegion* region) {
     return region->GetWidthMode() == tttext::LayoutMode::kDefinite
                ? region->GetPageWidth()
