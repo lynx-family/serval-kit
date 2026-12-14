@@ -11,14 +11,13 @@
 #include "markdown/element/markdown_attachments.h"
 
 namespace serval::markdown {
+namespace {
 
-void RenderParagraph::AddInlineAttachment(
-    const std::shared_ptr<const MarkdownTextAttachment>& attachment) {
-  const uint32_t start = attachment->start_index_;
-  const uint32_t end = attachment->end_index_;
-  InlineAttachment item;
-  for (uint32_t i = 0; i < region_->GetLineCount(); ++i) {
-    const auto* line = region_->GetLine(i);
+std::vector<RectF> AttachmentRects(const tttext::LayoutRegion& region,
+                                   uint32_t start, uint32_t end) {
+  std::vector<RectF> rects;
+  for (uint32_t i = 0; i < region.GetLineCount(); ++i) {
+    const auto* line = region.GetLine(i);
     if (line->GetStartCharPos() >= end) {
       break;
     }
@@ -32,25 +31,44 @@ void RenderParagraph::AddInlineAttachment(
     // Use the full line height even when the range mixes fonts and shapes.
     const float width = bounds[2];
     if (width > 0) {
-      item.lines_.emplace_back(bounds[0], line->GetLineTop(), width,
-                               line->GetLineHeight());
-      item.width_ += width;
+      rects.emplace_back(bounds[0], line->GetLineTop(), width,
+                         line->GetLineHeight());
     }
   }
-  if (!item.lines_.empty()) {
-    item.style_ = attachment;
-    inline_attachments_.push_back(std::move(item));
+  return rects;
+}
+
+}  // namespace
+
+void RenderParagraph::AddInlineAttachment(
+    const std::shared_ptr<const MarkdownTextAttachment>& attachment) {
+  auto lines = AttachmentRects(*region_, attachment->start_index_,
+                               attachment->end_index_);
+  if (lines.empty()) {
+    return;
   }
+  float width = 0;
+  for (const auto& line : lines) {
+    width += line.GetWidth();
+  }
+  inline_attachments_.push_back({attachment, std::move(lines), width});
 }
 
 void RenderParagraph::DrawAttachments(tttext::ICanvasHelper* canvas,
                                       MarkdownContext* context,
-                                      AttachmentLayer layer) const {
+                                      AttachmentLayer layer,
+                                      int32_t end) const {
   for (const auto& item : inline_attachments_) {
-    if (item.style_->attachment_layer_ != layer) {
+    if (item.style_->attachment_layer_ != layer ||
+        item.style_->start_index_ >= end) {
       continue;
     }
-    if (item.lines_.size() == 1) {
+    if (end < item.style_->end_index_) {
+      // Clip the visible prefix without rescaling gradients or advancing the
+      // right border ahead of the text.
+      auto visible = AttachmentRects(*region_, item.style_->start_index_, end);
+      item.style_->DrawOnMultiLines(canvas, visible, item.width_, context);
+    } else if (item.lines_.size() == 1) {
       item.style_->DrawOnRect(canvas, item.lines_.front(), context);
     } else {
       // Wrapped lines share a single continuous background and border.
@@ -59,13 +77,29 @@ void RenderParagraph::DrawAttachments(tttext::ICanvasHelper* canvas,
   }
 }
 
-void RenderParagraph::Draw(tttext::ICanvasHelper* canvas,
-                           MarkdownContext* context) const {
-  SaveAndTranslate(canvas);
-  DrawAttachments(canvas, context, AttachmentLayer::kBackground);
-  tttext::LayoutDrawer(canvas).DrawLayoutPage(region_.get());
-  DrawAttachments(canvas, context, AttachmentLayer::kForeGround);
-  canvas->Restore();
+void RenderParagraph::DrawContent(tttext::ICanvasHelper* canvas,
+                                  MarkdownContext* context,
+                                  int32_t max_char_count) const {
+  const auto range = GetCharRange();
+  const int32_t end =
+      max_char_count >= range.end_ ? kAllChars : max_char_count - range.start_;
+  DrawAttachments(canvas, context, AttachmentLayer::kBackground, end);
+  tttext::LayoutDrawer drawer(canvas);
+  if (end == kAllChars) {
+    drawer.DrawLayoutPage(region_.get());
+  } else {
+    const auto limit = static_cast<uint32_t>(end);
+    for (uint32_t i = 0; i < region_->GetLineCount(); ++i) {
+      auto* line = region_->GetLine(i);
+      const auto start = line->GetStartCharPos();
+      if (start >= limit) {
+        break;
+      }
+      drawer.DrawTextLine(line, 0,
+                          std::min(limit, line->GetEndCharPos()) - start);
+    }
+  }
+  DrawAttachments(canvas, context, AttachmentLayer::kForeGround, end);
 }
 
 }  // namespace serval::markdown

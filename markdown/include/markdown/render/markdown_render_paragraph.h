@@ -5,6 +5,7 @@
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_PARAGRAPH_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_PARAGRAPH_H_
 
+#include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -33,8 +34,6 @@ class RenderParagraph final : public RenderNode {
 
   void AddInlineAttachment(
       const std::shared_ptr<const MarkdownTextAttachment>& attachment);
-  void Draw(tttext::ICanvasHelper* canvas,
-            MarkdownContext* context) const override;
 
  private:
   struct InlineAttachment {
@@ -43,8 +42,10 @@ class RenderParagraph final : public RenderNode {
     float width_{0};
   };
 
+  void DrawContent(tttext::ICanvasHelper* canvas, MarkdownContext* context,
+                   int32_t max_char_count) const override;
   void DrawAttachments(tttext::ICanvasHelper* canvas, MarkdownContext* context,
-                       AttachmentLayer layer) const;
+                       AttachmentLayer layer, int32_t end) const;
 
   // Region lines refer to the paragraph. Destroy the region first.
   std::shared_ptr<tttext::Paragraph> paragraph_;

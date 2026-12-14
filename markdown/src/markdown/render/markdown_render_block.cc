@@ -63,17 +63,24 @@ void RenderBlock::AddLineAttachment(PointF start, PointF end,
       line.width_, StyleValuePattern::kRawPx);
 }
 
-void RenderBlock::Draw(tttext::ICanvasHelper* canvas,
-                       MarkdownContext* context) const {
-  SaveAndTranslate(canvas);
+void RenderBlock::DrawContent(tttext::ICanvasHelper* canvas,
+                              MarkdownContext* context,
+                              int32_t max_char_count) const {
   if (scroll_x_) {
     const auto& viewport = viewport_rect_;
     canvas->ClipRect(viewport.GetLeft(), viewport.GetTop(), viewport.GetRight(),
                      viewport.GetBottom(), true);
     canvas->Translate(scroll_x_offset_, 0);
   }
-  const auto bounds = RectF::MakeWH(
-      scroll_x_ ? content_width_ : GetRect().GetWidth(), GetRect().GetHeight());
+  float height = GetRect().GetHeight();
+  if (!table_rows_.empty() && max_char_count < GetCharRange().end_) {
+    const auto row = std::lower_bound(
+        table_rows_.begin(), table_rows_.end(), max_char_count,
+        [](const TableRow& row, int32_t end) { return row.char_end_ < end; });
+    height = row->table_height_;
+  }
+  const auto bounds =
+      RectF::MakeWH(scroll_x_ ? content_width_ : GetRect().GetWidth(), height);
   const float radius =
       std::min({border_radius_, bounds.GetWidth() / 2, bounds.GetHeight() / 2});
   if (radius > 0) {
@@ -97,12 +104,13 @@ void RenderBlock::Draw(tttext::ICanvasHelper* canvas,
   }
   DrawAttachments(canvas, context);
   for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
-    child->Draw(canvas, context);
+    if (!child->DrawIfVisible(canvas, context, max_char_count)) {
+      break;
+    }
   }
   if (border_overlay_) {
     DrawBorder(canvas, bounds, radius);
   }
-  canvas->Restore();
 }
 
 void RenderBlock::DrawBorder(tttext::ICanvasHelper* canvas, const RectF& bounds,

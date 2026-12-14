@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_node.h"
@@ -36,10 +37,14 @@ class RenderNode : private MarkdownNode {
   const RectF& GetRect() const { return rect_; }
   PointF GetPageOrigin() const { return page_origin_; }
 
-  // The caller's canvas is in parent coordinates. Each subtree owns its clip
-  // and transform, including when it is drawn independently of the root.
-  virtual void Draw(tttext::ICanvasHelper* canvas,
-                    MarkdownContext* context) const = 0;
+  static constexpr int32_t kAllChars = std::numeric_limits<int32_t>::max();
+
+  // The canvas is in parent coordinates. The exclusive character limit stays
+  // in document coordinates even when drawing a subtree independently.
+  void Draw(tttext::ICanvasHelper* canvas, MarkdownContext* context,
+            int32_t max_char_count = kAllChars) const {
+    DrawIfVisible(canvas, context, max_char_count);
+  }
 
   using MarkdownNode::GetChildCount;
   const RenderNode* GetParent() const {
@@ -65,13 +70,28 @@ class RenderNode : private MarkdownNode {
         rect_(rect),
         page_origin_{rect.GetLeft(), rect.GetTop()} {}
 
-  void SaveAndTranslate(tttext::ICanvasHelper* canvas) const {
-    canvas->Save();
-    canvas->Translate(rect_.GetLeft(), rect_.GetTop());
-  }
-
  private:
   friend class MarkdownRenderTree;
+  friend class RenderBlock;
+
+  bool DrawIfVisible(tttext::ICanvasHelper* canvas, MarkdownContext* context,
+                     int32_t max_char_count) const {
+    // Check the end first so zero-length separators at the limit are drawn.
+    if (max_char_count == char_range_.end_) {
+      max_char_count = kAllChars;
+    } else if (max_char_count <= char_range_.start_) {
+      return false;
+    }
+    canvas->Save();
+    canvas->Translate(rect_.GetLeft(), rect_.GetTop());
+    DrawContent(canvas, context, max_char_count);
+    canvas->Restore();
+    return true;
+  }
+
+  virtual void DrawContent(tttext::ICanvasHelper* canvas,
+                           MarkdownContext* context,
+                           int32_t max_char_count) const = 0;
 
   RenderNodeType type_;
   size_t id_{0};

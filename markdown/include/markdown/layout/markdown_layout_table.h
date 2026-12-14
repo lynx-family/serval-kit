@@ -20,6 +20,8 @@ class LayoutTable : public LayoutBlock {
 
   std::vector<MarkdownTextAlign> column_aligns_;
 
+  void ApplyRenderStyle(RenderBlock& block) const override;
+
  protected:
   bool NeedsRenderBlock() const override {
     // A transparent table still clips cell backgrounds to its rounded corners.

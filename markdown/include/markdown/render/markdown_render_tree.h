@@ -6,6 +6,7 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_RENDER_MARKDOWN_RENDER_TREE_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -31,6 +32,12 @@ class L_EXPORT MarkdownRenderTree {
   }
   size_t GetNodeCount() const { return nodes_.size(); }
   const RenderNode* GetNode(size_t id) const { return nodes_[id].get(); }
+
+  // Draw the first max_char_count laid-out characters without relayout.
+  void Draw(tttext::ICanvasHelper* canvas, MarkdownContext* context,
+            int32_t max_char_count = RenderNode::kAllChars) const {
+    GetRoot()->Draw(canvas, context, max_char_count);
+  }
 
   // Only blocks can contain children. Paragraphs own their inline runs.
   template <typename T, typename... Args>

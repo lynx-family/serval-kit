@@ -301,6 +301,82 @@ TEST(MarkdownRenderTreeTest, SnapshotsLaidOutCharRangesAcrossFlattenedGroups) {
   expect_range(layout.BuildRenderTree()->GetRoot(), 0, 0);
 }
 
+TEST(MarkdownRenderTreeTest, DrawsDocumentPrefixAcrossBlocksAndWrappedLines) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  auto* first = layout.AppendChild<LayoutParagraph>(root);
+  layout.AppendText(first, "甲乙")->style_.SetTextSize(10);
+  layout.AppendChild<LayoutSplit>(root)->line_style_.width_ = 2;
+  auto* group = layout.AppendChild<LayoutBlock>(root);
+  group->background_color_ = 0xff123456;
+  auto* second = layout.AppendChild<LayoutParagraph>(group);
+  layout.AppendText(second, "丙丁戊己")->style_.SetTextSize(10);
+  layout.AppendChild<LayoutSplit>(root)->line_style_.width_ = 2;
+  layout.Layout({20, 200, -1, context.get()});
+  ASSERT_EQ(second->GetLayoutBox().line_count_, 2);
+  auto tree = layout.BuildRenderTree();
+  MockMarkdownCanvas canvas(&loader);
+  auto draw = [&](int32_t count) {
+    canvas.StartPaint();
+    tree->Draw(&canvas, context.get(), count);
+    canvas.EndPaint();
+  };
+
+  draw(0);
+  EXPECT_TRUE(canvas.GetJson().Empty());
+  draw(2);
+  ASSERT_EQ(canvas.GetJson()[0].Size(), 2u);
+  EXPECT_STREQ(canvas.GetJson()[0][0]["text"].GetString(), "甲乙");
+  EXPECT_STREQ(canvas.GetJson()[0][1]["op"].GetString(), "line");
+  draw(5);
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 5u);
+  EXPECT_STREQ(ops[1]["op"].GetString(), "line");
+  EXPECT_STREQ(ops[2]["op"].GetString(), "rect");
+  EXPECT_STREQ(ops[3]["text"].GetString(), "丙丁");
+  EXPECT_STREQ(ops[4]["text"].GetString(), "戊");
+  draw(4);
+  ASSERT_EQ(canvas.GetJson()[0].Size(), 4u);
+  EXPECT_STREQ(canvas.GetJson()[0][3]["text"].GetString(), "丙丁");
+
+  // An independently painted subtree uses the same global limit.
+  const auto* block = tree->GetRoot()->GetLastChild()->GetPrevious();
+  canvas.StartPaint();
+  block->GetPrevious()->Draw(&canvas, context.get(), 2);
+  canvas.EndPaint();
+  ASSERT_EQ(canvas.GetJson()[0].Size(), 1u);
+  EXPECT_STREQ(canvas.GetJson()[0][0]["op"].GetString(), "line");
+
+  canvas.StartPaint();
+  block->Draw(&canvas, context.get(), 2);
+  canvas.EndPaint();
+  EXPECT_TRUE(canvas.GetJson().Empty());
+  canvas.StartPaint();
+  block->Draw(&canvas, context.get(), 3);
+  canvas.EndPaint();
+  ASSERT_EQ(canvas.GetJson()[0].Size(), 2u);
+  EXPECT_STREQ(canvas.GetJson()[0][1]["text"].GetString(), "丙");
+
+  canvas.StartPaint();
+  tree->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto full = canvas.GetResult();
+  ASSERT_EQ(canvas.GetJson()[0].Size(), 6u);
+  EXPECT_STREQ(canvas.GetJson()[0][5]["op"].GetString(), "line");
+  draw(6);
+  EXPECT_EQ(canvas.GetResult(), full);
+  draw(10);
+  EXPECT_EQ(canvas.GetResult(), full);
+
+  canvas.StartPaint();
+  tree->GetRoot()->GetLastChild()->Draw(&canvas, context.get(), 6);
+  canvas.EndPaint();
+  ASSERT_EQ(canvas.GetJson()[0].Size(), 1u);
+  EXPECT_STREQ(canvas.GetJson()[0][0]["op"].GetString(), "line");
+}
+
 TEST(MarkdownRenderTreeTest, KeepsOnlyBlocksWithDrawableLines) {
   MarkdownLayoutTree layout;
   auto* quote = layout.AppendChild<LayoutQuote>(layout.GetRoot());
@@ -679,6 +755,40 @@ TEST(MarkdownRenderTreeTest,
   EXPECT_EQ(ops[1]["rect"]["right"].GetFloat(), 30);
 }
 
+TEST(MarkdownRenderTreeTest, LimitsTableBorderAndTextToRevealedRows) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* table = layout.AppendChild<LayoutTable>(layout.GetRoot());
+  table->background_color_ = 0xff123456;
+  table->box_style_.border_width_ = {2, 2, 2, 2};
+  table->box_style_.border_color_ = 0xff654321;
+  auto append = [&](LayoutTableRow* row, const char* text) {
+    auto* cell = layout.AppendChild<LayoutTableCell>(row);
+    auto* paragraph = layout.AppendChild<LayoutParagraph>(cell);
+    paragraph->paragraph_style_.SetLineHeightInPxExact(14);
+    layout.AppendText(paragraph, text)->style_.SetTextSize(10);
+  };
+  auto* first = layout.AppendChild<LayoutTableRow>(table);
+  append(first, "甲");
+  append(first, "乙");
+  append(layout.AppendChild<LayoutTableRow>(table), "丙丁");
+  layout.Layout({120, 200, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  MockMarkdownCanvas canvas(&loader);
+  for (int count : {1, 2, 3}) {
+    canvas.StartPaint();
+    tree->Draw(&canvas, context.get(), count);
+    canvas.EndPaint();
+    const auto& ops = canvas.GetJson()[0];
+    ASSERT_EQ(ops.Size(), 2u + count);
+    const float height = count <= 2 ? 18 : 32;
+    EXPECT_EQ(ops[0]["rect"]["bottom"].GetFloat(), height);
+    EXPECT_EQ(ops[1]["rect"]["bottom"].GetFloat(), height - 1);
+  }
+  EXPECT_STREQ(canvas.GetJson()[0][4]["text"].GetString(), "丙");
+}
+
 TEST(MarkdownRenderTreeTest, CapturesPunctuationBreaksWhenCreatingParagraphs) {
   auto context = CreateTestMarkdownSharedContext();
   MarkdownLayoutTree tree;
@@ -735,8 +845,10 @@ TEST(MarkdownRenderTreeTest, PaintsInlineAttachmentsAroundTextAndImages) {
 
   MockMarkdownCanvas canvas(&loader);
   canvas.StartPaint();
+  canvas.Save();
   canvas.Translate(4, 6);
   tree->GetRoot()->Draw(&canvas, context.get());
+  canvas.Restore();
   canvas.EndPaint();
   const auto& ops = canvas.GetJson()[0];
   ASSERT_EQ(ops.Size(), 5u);
@@ -754,6 +866,24 @@ TEST(MarkdownRenderTreeTest, PaintsInlineAttachmentsAroundTextAndImages) {
   EXPECT_EQ(ops[4]["p1"]["x"].GetFloat(), 23);
   EXPECT_EQ(ops[4]["p2"]["x"].GetFloat(), 35);
   EXPECT_EQ(ops[4]["p1"]["y"].GetFloat(), 33);
+
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 1);
+  canvas.EndPaint();
+  const auto& before_image = canvas.GetJson()[0];
+  ASSERT_EQ(before_image.Size(), 3u);
+  ASSERT_STREQ(before_image[0]["op"].GetString(), "clip");
+  EXPECT_EQ(before_image[0]["rect"]["right"].GetFloat(), 19);
+  EXPECT_STREQ(before_image[2]["text"].GetString(), "甲");
+
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 2);
+  canvas.EndPaint();
+  const auto& with_image = canvas.GetJson()[0];
+  ASSERT_EQ(with_image.Size(), 5u);
+  EXPECT_EQ(with_image[0]["rect"]["right"].GetFloat(), 31);
+  EXPECT_STREQ(with_image[3]["op"].GetString(), "image");
+  EXPECT_STREQ(with_image[4]["op"].GetString(), "line");
 }
 
 TEST(MarkdownRenderTreeTest, KeepsWrappedAttachmentsWithTheirVisibleLines) {
@@ -801,6 +931,16 @@ TEST(MarkdownRenderTreeTest, KeepsWrappedAttachmentsWithTheirVisibleLines) {
   EXPECT_EQ(ops[4]["painter"]["fill_color"].GetUint(), 0xffabcdefu);
   EXPECT_STREQ(ops[5]["op"].GetString(), "glyphs");
   EXPECT_STREQ(ops[6]["op"].GetString(), "glyphs");
+
+  canvas.StartPaint();
+  full->Draw(&canvas, context.get(), 4);
+  canvas.EndPaint();
+  const auto& prefix = canvas.GetJson()[0];
+  ASSERT_EQ(prefix.Size(), 6u);
+  EXPECT_EQ(prefix[2]["rect"]["right"].GetFloat(), 10);
+  EXPECT_EQ(prefix[3]["rect"]["left"].GetFloat(), -20);
+  EXPECT_EQ(prefix[3]["rect"]["right"].GetFloat(), 20);
+  EXPECT_STREQ(prefix[5]["text"].GetString(), "丁");
 
   canvas.StartPaint();
   clipped->GetRoot()->Draw(&canvas, context.get());

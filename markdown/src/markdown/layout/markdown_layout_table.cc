@@ -11,6 +11,7 @@
 #include <numeric>
 
 #include "markdown/layout/markdown_layout_paragraph.h"
+#include "markdown/render/markdown_render_block.h"
 
 namespace serval::markdown {
 namespace {
@@ -62,6 +63,23 @@ float LayoutTableCell::GetMaxIntrinsicWidth(LayoutConstraints limits) {
     width = std::min(width, box_style_.max_width_);
   }
   return width + HorizontalInsets();
+}
+
+void LayoutTable::ApplyRenderStyle(RenderBlock& block) const {
+  LayoutBlock::ApplyRenderStyle(block);
+  const float bottom = ContentInsets().bottom_;
+  block.table_rows_.reserve(GetLayoutBox().line_count_);
+  for (auto* node = GetFirstChild(); node; node = node->GetNext()) {
+    const auto& row = *static_cast<const LayoutTableRow*>(node);
+    if (row.IsDirty()) {
+      break;
+    }
+    const auto& box = row.GetLayoutBox();
+    if (box.placed_) {
+      block.table_rows_.push_back(
+          {box.char_range_.end_, box.border_rect_.GetBottom() + bottom});
+    }
+  }
 }
 
 void LayoutTable::LayoutChildren(LayoutContent& content,

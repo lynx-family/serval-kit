@@ -39,9 +39,6 @@ class RenderBlock final : public RenderNode {
         content_width_(rect.GetWidth()) {}
   RenderBlock(const RectF& rect, const LayoutBlock& source);
 
-  void Draw(tttext::ICanvasHelper* canvas,
-            MarkdownContext* context) const override;
-
   static bool CanDrawLine(float length, const MarkdownLineStylePart& line);
   void AddLineAttachment(PointF start, PointF end,
                          const MarkdownLineStylePart& line);
@@ -54,6 +51,13 @@ class RenderBlock final : public RenderNode {
   std::vector<RenderLineAttachment> line_attachments_;
   std::unique_ptr<RenderListMarker> marker_;
 
+  // Row boundaries survive flattening of unstyled rows and cells.
+  struct TableRow {
+    int32_t char_end_;
+    float table_height_;
+  };
+  std::vector<TableRow> table_rows_;
+
   bool border_overlay_{false};  // Paint over child backgrounds.
   bool scroll_x_{false};
   RectF viewport_rect_;  // In block-local coordinates.
@@ -61,6 +65,8 @@ class RenderBlock final : public RenderNode {
   float scroll_x_offset_{0};  // Signed translation inside the viewport.
 
  private:
+  void DrawContent(tttext::ICanvasHelper* canvas, MarkdownContext* context,
+                   int32_t max_char_count) const override;
   void DrawBorder(tttext::ICanvasHelper* canvas, const RectF& bounds,
                   float radius) const;
   void DrawAttachments(tttext::ICanvasHelper* canvas,
