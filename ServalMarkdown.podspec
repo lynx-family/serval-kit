@@ -16,14 +16,14 @@ Pod::Spec.new do |s|
   s.license          = { :type => 'Apache 2.0', :file => "LICENSE" }
   s.author           = 'Lynx'
 
-  s.ios.deployment_target    = "10.0"
+  s.ios.deployment_target    = "12.0"
   s.requires_arc             = true
   s.static_framework         = true
 
   s.public_header_files = "markdown/include/markdown/platform/ios/*.h"
   s.private_header_files = "markdown/include/markdown/platform/ios/internal/**/*.h"
 
-  s.dependency 'LynxTextra', '0.3.0-rc.8'
+  s.dependency 'LynxTextra', '0.3.3-SNAPSHOT'
 
   s.source_files =  "markdown/include/markdown/*.h",
                     "markdown/include/markdown/draw/**/*.h",
