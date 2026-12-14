@@ -225,6 +225,8 @@ class MarkdownParserEmbed {
   static void SetTTStyleByMarkdownBaseStyle(
       MarkdownDocument* document, const MarkdownBaseStylePart& base_style_part,
       textra_style_t* style);
+  static void SetTTRangeStyleByMarkdownBaseStyle(
+      const MarkdownBaseStylePart& base_style_part, textra_style_t* style);
   static void SetDecorationStyle(
       const MarkdownDecorationStylePart& decoration_style_part,
       textra_style_t* style);

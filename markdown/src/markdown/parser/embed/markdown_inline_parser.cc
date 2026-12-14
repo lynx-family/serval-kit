@@ -517,7 +517,8 @@ class MarkdownInlineSyntaxParserImpl {
       if (!success || unicode > 0x10ffff || unicode < 0) {
         return "";
       }
-      char32_t unicode_char = unicode;
+      const char32_t unicode_char =
+          unicode >= 0xd800 && unicode <= 0xdfff ? U'\ufffd' : unicode;
       return U32StringToU8({&unicode_char, 1});
     }
     return std::string(DecodeEntity(raw.substr(1, raw.length() - 2)));
