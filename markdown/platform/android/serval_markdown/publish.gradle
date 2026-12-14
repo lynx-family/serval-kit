@@ -29,12 +29,14 @@ afterEvaluate {
     def runTasks = gradle.startParameter.taskNames.toString().toLowerCase()
     // Only tasks whose names contain "publish" can be triggered to avoid other Gradle tasks from executing this section of logic.
     if (runTasks.contains("publish")) {
+        def publishVersion = project.version.toString()
+        def isSnapshot = publishVersion.endsWith("-SNAPSHOT")
         publishing {
             publications {
                 release(MavenPublication) {
                     groupId ARTIFACT_GROUP
                     artifactId ARTIFACT_NAME
-                    version findProperty("version")
+                    version publishVersion
                     artifact(getAARPath("$project.buildDir/outputs/aar"))
                     // Obtain all the so symbol tables of the component.
                     def soSymbolsPathMap = [:]
@@ -78,20 +80,39 @@ afterEvaluate {
                             connection = "scm:git:git://$REPOSITORY_SSH_URL"
                             developerConnection = "scm:git:ssh://$REPOSITORY_SSH_URL"
                         }
-                        signing {
-                            def signingKeyId = findProperty("signing.keyId")
-                            def signingPassword = findProperty("signing.password")
-                            def signingSecretKey = findProperty("signing.secretKey")
-                            useInMemoryPgpKeys(signingKeyId, signingSecretKey, signingPassword)
-                            sign publishing.publications.release
-                        }
                     }
                 }
             }
             repositories {
                 maven {
-                    url = "$project.buildDir/release"
+                    if (isSnapshot) {
+                        url = uri("https://central.sonatype.com/repository/maven-snapshots/")
+                        credentials {
+                            username = findProperty("centralTokenUsername") ?: System.getenv("CENTRAL_TOKEN_USERNAME")
+                            password = findProperty("centralTokenPassword") ?: System.getenv("CENTRAL_TOKEN_PASSWORD")
+                        }
+                    } else {
+                        url = "$project.buildDir/release"
+                    }
                 }
+            }
+        }
+        if (isSnapshot) {
+            tasks.withType(PublishToMavenRepository).configureEach {
+                doFirst {
+                    if (!repository.credentials.username || !repository.credentials.password) {
+                        throw new GradleException("Set CENTRAL_TOKEN_USERNAME and CENTRAL_TOKEN_PASSWORD " +
+                                "or centralTokenUsername and centralTokenPassword to publish snapshots.")
+                    }
+                }
+            }
+        } else {
+            signing {
+                def signingKeyId = findProperty("signing.keyId")
+                def signingPassword = findProperty("signing.password")
+                def signingSecretKey = findProperty("signing.secretKey")
+                useInMemoryPgpKeys(signingKeyId, signingSecretKey, signingPassword)
+                sign publishing.publications.release
             }
         }
     }
