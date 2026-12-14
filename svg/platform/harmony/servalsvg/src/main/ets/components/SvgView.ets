@@ -135,7 +135,7 @@ export class SvgRenderNode extends FrameNode {
     const shouldContinue: boolean = this.native.onFrameTimeNanos(frameTimeInNano);
     this.invalidate();
     if (shouldContinue) {
-      this.startAnimationTimer();
+      this.scheduleAnimationFrame();
     } else {
       this.native.stopAnimation();
     }
@@ -147,17 +147,17 @@ export class SvgRenderNode extends FrameNode {
 
   private updateAnimationTimer(): void {
     if (this.native.hasAnimations()) {
-      this.startAnimationTimer();
+      this.native.startAnimation();
+      this.scheduleAnimationFrame();
     } else {
       this.stopAnimationTimer();
     }
   }
 
-  private startAnimationTimer(): void {
+  private scheduleAnimationFrame(): void {
     if (this.animationFramePending) {
       return;
     }
-    this.native.startAnimation();
     if (!this.native.needsAnimationFrame()) {
       return;
     }
