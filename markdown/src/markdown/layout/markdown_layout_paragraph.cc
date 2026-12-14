@@ -9,6 +9,7 @@
 #include "markdown/element/markdown_context.h"
 #include "markdown/layout/markdown_layout_inline.h"
 #include "markdown/render/markdown_render_tree.h"
+#include "markdown/utils/markdown_float_comparison.h"
 #include "markdown/utils/markdown_platform.h"
 
 namespace serval::markdown {
@@ -35,12 +36,16 @@ float MeasureIntrinsicWidth(tttext::Paragraph& paragraph,
 
 void LayoutParagraph::BuildParagraph(const LayoutConstraints& limits) {
   region_.reset();
+  placeholder_width_.reset();
   paragraph_ = tttext::Paragraph::Create();
   paragraph_->SetParagraphStyle(&paragraph_style_);
   if (limits.context_->GetAllowBreakAroundPunctuation()) {
     paragraph_->GetParagraphStyle().AllowBreakAroundPunctuation(true);
   }
   for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
+    if (child->GetType() == LayoutNodeType::kPlaceholder) {
+      placeholder_width_ = limits.width_;
+    }
     static_cast<const LayoutInline*>(child)->AppendToParagraph(*paragraph_,
                                                                limits);
   }
@@ -51,25 +56,18 @@ float LayoutParagraph::GetMaxIntrinsicWidth(const LayoutConstraints& limits) {
     return 0;
   }
   BuildParagraph(limits);
-  const float max_width = MeasureIntrinsicWidth(*paragraph_, *limits.context_);
-
-  for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
-    if (child->GetType() == LayoutNodeType::kPlaceholder) {
-      // Rebuild width-dependent delegates with the assigned column width.
-      paragraph_.reset();
-      break;
-    }
-  }
-  return max_width;
+  return MeasureIntrinsicWidth(*paragraph_, *limits.context_);
 }
 
 LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
   if (!GetFirstChild()) {
     return {};
   }
-  // Reuse prepared text runs only until the first layout. Published render
-  // trees retain their own paragraph and region across subsequent layouts.
-  if (!paragraph_ || region_) {
+  // Column sizing can prepare runs for the final pass. A completed region
+  // and its paragraph may already belong to a published render tree.
+  if (!paragraph_ || region_ ||
+      (placeholder_width_ &&
+       FloatsNotEqual(*placeholder_width_, limits.width_))) {
     BuildParagraph(limits);
   }
   auto* context = limits.context_;

@@ -55,6 +55,8 @@ class LayoutParagraph : public LayoutBlock {
 
  private:
   void BuildParagraph(const LayoutConstraints& limits);
+  // Only placeholders depend on the width used to prepare the runs.
+  std::optional<float> placeholder_width_;
   std::shared_ptr<tttext::Paragraph> paragraph_;
   std::shared_ptr<tttext::LayoutRegion> region_;
 };

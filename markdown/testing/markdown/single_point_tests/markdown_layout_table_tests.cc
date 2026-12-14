@@ -288,6 +288,42 @@ TEST_F(MarkdownLayoutTableTest, AppliesRowLimitBeforeSizingAndHeightAtLayout) {
   EXPECT_EQ(tree_.BuildRenderTree()->GetNodeCount(), 2u);
 }
 
+TEST_F(MarkdownLayoutTableTest, ReusesPreparedImageAtSameContentWidth) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    std::vector<float> widths_;
+    std::shared_ptr<MarkdownDrawable> LoadImage(const char* src, float width,
+                                                float height, float max_width,
+                                                float max_height,
+                                                float radius) override {
+      widths_.push_back(max_width);
+      return MockMarkdownResourceLoader::LoadImage(
+          src, width, height, max_width, max_height, radius);
+    }
+  } loader;
+  context_->SetResourceLoader(&loader);
+  auto* table = tree_.AppendChild<LayoutTable>(tree_.GetRoot());
+  auto* row = tree_.AppendChild<LayoutTableRow>(table);
+  auto* cell = tree_.AppendChild<LayoutTableCell>(row);
+  cell->box_style_.max_width_ = 40;
+  cell->box_style_.padding_ = {2, 5, 4, 3};
+  auto* p = tree_.AppendChild<LayoutParagraph>(cell, style_);
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree_, p, LayoutPlaceholder::Image{"badge", 20, 10});
+
+  // The assigned column is 48 wide, but its content still has 40 pixels.
+  table->box_style_.min_width_ = 48;
+  tree_.Layout({80, 100, -1, context_.get()});
+  EXPECT_EQ(p->GetLayoutBox().content_rect_.GetWidth(), 40);
+  EXPECT_EQ(loader.widths_, (std::vector<float>{40}));
+
+  loader.widths_.clear();
+  table->box_style_.min_width_ = 0;
+  tree_.Layout({80, 100, -1, context_.get()});
+  EXPECT_EQ(p->GetLayoutBox().content_rect_.GetWidth(), 20);
+  EXPECT_EQ(loader.widths_, (std::vector<float>{40, 20}));
+}
+
 TEST_F(MarkdownLayoutTableTest, OmitsEmptyTableButPreservesCellPadding) {
   auto* table = tree_.AppendChild<LayoutTable>(tree_.GetRoot());
   table->box_style_.border_width_ = {1, 1, 1, 1};
