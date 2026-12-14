@@ -26,7 +26,8 @@ class SkityDemoResourceLoader final : public MarkdownResourceLoader {
   std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id_selector,
                                                    float max_width,
                                                    float max_height) override;
-  void* LoadFont(const char* family, MarkdownFontWeight weight) override;
+  serval::text::FontDescriptor LoadFont(const char* family,
+                                        MarkdownFontWeight weight) override;
   MarkdownReplacementView LoadReplacementView(void* ud, int32_t id,
                                               float max_width,
                                               float max_height) override;

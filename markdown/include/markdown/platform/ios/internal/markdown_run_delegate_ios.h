@@ -33,7 +33,7 @@ class MarkdownRunDelegate : public MarkdownDrawable {
     return delegate_type_;
   }
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
  protected:
   MeasureResult OnMeasure(MeasureSpec spec) override;

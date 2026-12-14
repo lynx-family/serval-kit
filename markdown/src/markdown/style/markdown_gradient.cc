@@ -444,17 +444,17 @@ MarkdownBackgroundImageDrawable::MarkdownBackgroundImageDrawable(
       image_(std::move(image)),
       context_(context) {}
 
-void MarkdownLinearGradientDrawable::DrawOnRect(tttext::ICanvasHelper* canvas,
+void MarkdownLinearGradientDrawable::DrawOnRect(MarkdownCanvas* canvas,
                                                 RectF rect,
-                                                tttext::Painter* painter) {
+                                                MarkdownPaint* painter) {
   auto* canvas_extend =
       context_ == nullptr ? nullptr : context_->GetMarkdownCanvasExtend(canvas);
   if (canvas_extend == nullptr) {
     return;
   }
-  tttext::Painter default_painter;
+  MarkdownPaint default_painter;
   if (painter == nullptr) {
-    default_painter.SetFillColor(tttext::TTColor::WHITE);
+    default_painter.SetFillColor(0xffffffffu);
     painter = &default_painter;
   }
   if (rect.GetWidth() == 0 && rect.GetHeight() == 0) {
@@ -464,10 +464,10 @@ void MarkdownLinearGradientDrawable::DrawOnRect(tttext::ICanvasHelper* canvas,
   canvas_extend->DrawLinearGradientOnRect(&gradient, rect, painter);
 }
 
-void MarkdownLinearGradientDrawable::DrawOnPath(tttext::ICanvasHelper* canvas,
+void MarkdownLinearGradientDrawable::DrawOnPath(MarkdownCanvas* canvas,
                                                 MarkdownPath* path,
                                                 RectF bounds,
-                                                tttext::Painter* painter) {
+                                                MarkdownPaint* painter) {
   if (path == nullptr || painter == nullptr) {
     return;
   }
@@ -481,18 +481,18 @@ void MarkdownLinearGradientDrawable::DrawOnPath(tttext::ICanvasHelper* canvas,
 }
 
 MeasureResult MarkdownLinearGradientDrawable::OnMeasure(MeasureSpec spec) {
-  const float width = spec.width_mode_ == tttext::LayoutMode::kIndefinite
+  const float width = spec.width_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE
                           ? MeasureSpec::LAYOUT_MAX_SIZE
                           : std::max(spec.width_, 0.f);
-  const float height = spec.height_mode_ == tttext::LayoutMode::kIndefinite
+  const float height = spec.height_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE
                            ? MeasureSpec::LAYOUT_MAX_SIZE
                            : std::max(spec.height_, 0.f);
   return {.width_ = width, .height_ = height, .baseline_ = height};
 }
 
-void MarkdownBackgroundImageDrawable::DrawOnRect(tttext::ICanvasHelper* canvas,
+void MarkdownBackgroundImageDrawable::DrawOnRect(MarkdownCanvas* canvas,
                                                  RectF rect,
-                                                 tttext::Painter* painter) {
+                                                 MarkdownPaint* painter) {
   (void)painter;
   auto image = EnsureImage(rect.GetWidth(), rect.GetHeight());
   if (image == nullptr) {
@@ -501,10 +501,10 @@ void MarkdownBackgroundImageDrawable::DrawOnRect(tttext::ICanvasHelper* canvas,
   image->Draw(canvas, rect.GetLeft(), rect.GetTop());
 }
 
-void MarkdownBackgroundImageDrawable::DrawOnPath(tttext::ICanvasHelper* canvas,
+void MarkdownBackgroundImageDrawable::DrawOnPath(MarkdownCanvas* canvas,
                                                  MarkdownPath* path,
                                                  RectF bounds,
-                                                 tttext::Painter* painter) {
+                                                 MarkdownPaint* painter) {
   (void)painter;
   if (path == nullptr) {
     return;
@@ -525,10 +525,10 @@ void MarkdownBackgroundImageDrawable::DrawOnPath(tttext::ICanvasHelper* canvas,
 }
 
 MeasureResult MarkdownBackgroundImageDrawable::OnMeasure(MeasureSpec spec) {
-  const float width = spec.width_mode_ == tttext::LayoutMode::kIndefinite
+  const float width = spec.width_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE
                           ? MeasureSpec::LAYOUT_MAX_SIZE
                           : std::max(spec.width_, 0.f);
-  const float height = spec.height_mode_ == tttext::LayoutMode::kIndefinite
+  const float height = spec.height_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE
                            ? MeasureSpec::LAYOUT_MAX_SIZE
                            : std::max(spec.height_, 0.f);
   auto image = EnsureImage(width, height);
@@ -537,9 +537,9 @@ MeasureResult MarkdownBackgroundImageDrawable::OnMeasure(MeasureSpec spec) {
   }
   const auto result =
       image->Measure({.width_ = width,
-                      .width_mode_ = tttext::LayoutMode::kDefinite,
+                      .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
                       .height_ = height,
-                      .height_mode_ = tttext::LayoutMode::kDefinite});
+                      .height_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE});
   return {.width_ = result.width_,
           .height_ = result.height_,
           .baseline_ = result.height_};

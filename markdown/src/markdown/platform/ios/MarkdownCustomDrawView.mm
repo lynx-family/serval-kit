@@ -67,8 +67,8 @@ const float kServalMarkdownMaxSize = 1e8;
   serval::markdown::MeasureSpec spec;
   spec.width_ = width;
   spec.height_ = height;
-  spec.width_mode_ = static_cast<tttext::LayoutMode>(widthMode);
-  spec.height_mode_ = static_cast<tttext::LayoutMode>(heightMode);
+  spec.width_mode_ = static_cast<textra_layout_mode_t>(widthMode);
+  spec.height_mode_ = static_cast<textra_layout_mode_t>(heightMode);
   const auto size = _drawable->Measure(spec);
   return {size.width_, size.height_, size.baseline_};
 }

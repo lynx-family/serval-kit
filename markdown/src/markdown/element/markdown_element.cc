@@ -14,10 +14,10 @@ size_t MarkdownElement::AddShapeRunAltText(uint32_t offset_in_element,
   return shape_run_alt_texts_.size() - 1;
 }
 
-void MarkdownElement::AppendParagraphText(const tttext::Paragraph& paragraph,
-                                          uint32_t paragraph_offset_in_element,
-                                          uint32_t start, uint32_t end,
-                                          std::string& content) const {
+void MarkdownElement::AppendParagraphText(
+    const MarkdownTextParagraph& paragraph,
+    uint32_t paragraph_offset_in_element, uint32_t start, uint32_t end,
+    std::string& content) const {
   auto alt =
       std::lower_bound(shape_run_alt_texts_.begin(), shape_run_alt_texts_.end(),
                        paragraph_offset_in_element + start,
@@ -29,12 +29,12 @@ void MarkdownElement::AppendParagraphText(const tttext::Paragraph& paragraph,
          alt->offset_in_element < paragraph_offset_in_element + end;
        ++alt) {
     const auto pos = alt->offset_in_element - paragraph_offset_in_element;
-    content += paragraph.GetContentString(next, pos - next);
+    content += paragraph.Text(next, pos - next);
     content += alt->text;
     next = pos + 1;
   }
   if (next < end) {
-    content += paragraph.GetContentString(next, end - next);
+    content += paragraph.Text(next, end - next);
   }
 }
 

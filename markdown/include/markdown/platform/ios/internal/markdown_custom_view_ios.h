@@ -16,7 +16,7 @@ class MarkdownCustomViewIOS : public MarkdownPlatformViewIOS,
   ~MarkdownCustomViewIOS() override;
   void AttachDrawable(std::shared_ptr<MarkdownDrawable> drawable) override;
   void Align(float left, float top) override;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
   MarkdownCustomViewHandle* GetCustomViewHandle() override { return this; }
 
  protected:

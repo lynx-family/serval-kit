@@ -41,7 +41,7 @@ class MarkdownPageParagraphRegion : public MarkdownPageRegion {
   ~MarkdownPageParagraphRegion() override = default;
 
  public:
-  std::unique_ptr<tttext::LayoutRegion> region_{nullptr};
+  std::unique_ptr<MarkdownTextRegion> region_{nullptr};
 };
 
 class MarkdownPageBlockRegion : public MarkdownPageRegion {

@@ -28,4 +28,4 @@ add_subdirectory(../../third_party/googletest googletest)
 add_executable(markdown_tests ${MARKDOWN_TESTS_SOURCES}
         ../../src/markdown/platform/android/buffer_output_stream.cc)
 
-target_link_libraries(markdown_tests PUBLIC markdown mock_textra gtest_main)
+target_link_libraries(markdown_tests PUBLIC markdown markdown_test_textra gtest_main)

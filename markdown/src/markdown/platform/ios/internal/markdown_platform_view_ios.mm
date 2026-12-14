@@ -46,8 +46,7 @@ void MarkdownPlatformViewIOS::Align(float left, float top) {
   }
 }
 
-void MarkdownPlatformViewIOS::Draw(tttext::ICanvasHelper* canvas, float x,
-                                   float y) {}
+void MarkdownPlatformViewIOS::Draw(MarkdownCanvas* canvas, float x, float y) {}
 
 MeasureResult MarkdownPlatformViewIOS::OnMeasure(MeasureSpec spec) {
   if (handle_ == nil) {

@@ -13,12 +13,13 @@ MarkdownJavaCanvasHelper::MarkdownJavaCanvasHelper() {
   stream_ = &GetBuffer();
 }
 MarkdownJavaCanvasHelper::~MarkdownJavaCanvasHelper() = default;
-void MarkdownJavaCanvasHelper::DrawRunDelegate(
-    const tttext::RunDelegate* delegate, float left, float top, float right,
-    float bottom, tttext::Painter* painter) {
+void MarkdownJavaCanvasHelper::DrawInlineObject(
+    const MarkdownInlineObject* delegate, float left, float top, float right,
+    float bottom, const MarkdownPaint* painter) {
   auto* java_delegate = static_cast<const MarkdownRunDelegate*>(delegate);
   float radius = java_delegate->GetRadius();
-  stream_->WriteInt8(static_cast<int8_t>(tttext::CanvasOp::kDrawRunDelegate));
+  stream_->WriteInt8(
+      static_cast<int8_t>(internal::SerializedCanvasOp::kDrawRunDelegate));
   stream_->WriteInt32(java_delegate->GetID());
   stream_->WriteFloat(left);
   stream_->WriteFloat(top);
@@ -34,7 +35,7 @@ void MarkdownJavaCanvasHelper::ClipPath(serval::markdown::MarkdownPath* path) {
 }
 
 void MarkdownJavaCanvasHelper::DrawMarkdownPath(
-    serval::markdown::MarkdownPath* path, tttext::Painter* painter) {
+    serval::markdown::MarkdownPath* path, MarkdownPaint* painter) {
   stream_->WriteInt8(kCanvasOPExtend);
   stream_->WriteInt8(static_cast<int8_t>(MarkdownCanvasOpExtend::kDrawPath));
   WritePath(path);
@@ -42,8 +43,8 @@ void MarkdownJavaCanvasHelper::DrawMarkdownPath(
 }
 
 void MarkdownJavaCanvasHelper::DrawDelegateOnPath(
-    tttext::RunDelegate* run_delegate, serval::markdown::MarkdownPath* path,
-    tttext::Painter* painter) {
+    MarkdownInlineObject* run_delegate, serval::markdown::MarkdownPath* path,
+    MarkdownPaint* painter) {
   stream_->WriteInt8(kCanvasOPExtend);
   stream_->WriteInt8(
       static_cast<int8_t>(MarkdownCanvasOpExtend::kDrawDelegateOnPath));
@@ -55,7 +56,7 @@ void MarkdownJavaCanvasHelper::DrawDelegateOnPath(
 
 void MarkdownJavaCanvasHelper::DrawLinearGradientOnRect(
     serval::markdown::MarkdownLinearGradient* gradient,
-    serval::markdown::RectF rect, tttext::Painter* painter) {
+    serval::markdown::RectF rect, MarkdownPaint* painter) {
   if (gradient == nullptr || painter == nullptr) {
     return;
   }
@@ -70,7 +71,7 @@ void MarkdownJavaCanvasHelper::DrawLinearGradientOnRect(
 void MarkdownJavaCanvasHelper::DrawLinearGradientOnPath(
     serval::markdown::MarkdownLinearGradient* gradient,
     serval::markdown::MarkdownPath* path, serval::markdown::RectF bounds,
-    tttext::Painter* painter) {
+    MarkdownPaint* painter) {
   if (gradient == nullptr || path == nullptr || painter == nullptr) {
     return;
   }
@@ -83,22 +84,12 @@ void MarkdownJavaCanvasHelper::DrawLinearGradientOnPath(
   WritePaint(painter);
 }
 
-void MarkdownJavaCanvasHelper::WritePaint(tttext::Painter* painter) {
+void MarkdownJavaCanvasHelper::WritePaint(MarkdownPaint* painter) {
   stream_->WriteFloat(painter->GetStrokeWidth());
   stream_->WriteInt32(painter->GetFillColor());
   stream_->WriteInt32(painter->GetStrokeColor());
-  stream_->WriteFloat(painter->GetTextSize());
-  int8_t flag = 0;
-  if (painter->IsBold()) {
-    flag = flag | (1 << 2);
-  }
-  if (painter->IsItalic()) {
-    flag = flag | (1 << 3);
-  }
-  if (painter->IsUnderLine()) {
-    flag = flag | (1 << 4);
-  }
-  stream_->WriteInt8(flag);
+  stream_->WriteFloat(14);
+  stream_->WriteInt8(static_cast<int8_t>(painter->GetCap() & 0x3));
 }
 
 void MarkdownJavaCanvasHelper::WriteGradient(

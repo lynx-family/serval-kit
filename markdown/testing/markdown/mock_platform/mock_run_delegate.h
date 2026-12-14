@@ -48,7 +48,7 @@ class MockImage : public MockDelegate {
   }
   ~MockImage() override = default;
 
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
   std::string src_;
   float width_;
@@ -66,7 +66,7 @@ class MockGradient : public MockDelegate {
       : MockDelegate(MockDelegateType::kGradient),
         gradient_(gradient),
         parsed_gradient_(std::move(parsed_gradient)) {}
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {}
+  void Draw(MarkdownCanvas* canvas, float x, float y) override {}
   std::string gradient_;
   std::unique_ptr<Value> parsed_gradient_;
 

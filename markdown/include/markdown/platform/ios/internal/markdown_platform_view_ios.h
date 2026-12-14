@@ -17,7 +17,7 @@ class MarkdownPlatformViewIOS : public MarkdownPlatformView {
   ~MarkdownPlatformViewIOS() override;
   void RequestDraw() override;
   void Align(float left, float top) override;
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(MarkdownCanvas* canvas, float x, float y) override;
 
   void SetVisibility(bool visible) override;
   MarkdownVerticalAlign GetVerticalAlign() const override;

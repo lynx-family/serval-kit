@@ -26,8 +26,7 @@ void SkityDemoPlatformView::Align(float left, float top) {
   }
 }
 
-void SkityDemoPlatformView::Draw(tttext::ICanvasHelper* canvas, float x,
-                                 float y) {
+void SkityDemoPlatformView::Draw(MarkdownCanvas* canvas, float x, float y) {
   if (visible_ && drawable_ != nullptr) {
     canvas->Save();
     canvas->Translate(x, y);
@@ -134,7 +133,7 @@ void SkityDemoMainView::SetViewRectInScreen(RectF rect) {
   view_rect_in_screen_ = rect;
 }
 
-void SkityDemoMainView::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
+void SkityDemoMainView::Draw(MarkdownCanvas* canvas, float x, float y) {
   SkityDemoPlatformView::Draw(canvas, x, y);
   DrawSubViews(canvas, region_views_, x, y);
   DrawSubViews(canvas, overlay_views_, x, y);
@@ -154,7 +153,7 @@ void SkityDemoMainView::RemoveSubViewFrom(
 }
 
 void SkityDemoMainView::DrawSubViews(
-    tttext::ICanvasHelper* canvas,
+    MarkdownCanvas* canvas,
     const std::vector<std::shared_ptr<MarkdownPlatformView>>& views, float x,
     float y) {
   for (const auto& subview : views) {

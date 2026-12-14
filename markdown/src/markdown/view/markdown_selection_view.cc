@@ -55,8 +55,7 @@ MeasureResult MarkdownSelectionHandle::OnMeasure(MeasureSpec spec) {
           .height_ = size.height_,
           .baseline_ = size.height_};
 }
-void MarkdownSelectionHandle::Draw(tttext::ICanvasHelper* canvas, float x,
-                                   float y) {
+void MarkdownSelectionHandle::Draw(MarkdownCanvas* canvas, float x, float y) {
   auto painter = canvas->CreatePainter();
   const auto r = size_ / 2;
   painter->SetFillColor(color_);
@@ -101,7 +100,7 @@ MeasureResult MarkdownSelectionHighlight::OnMeasure(MeasureSpec spec) {
   return {.width_ = w, .height_ = h, .baseline_ = h};
 }
 
-void MarkdownSelectionHighlight::Draw(tttext::ICanvasHelper* canvas, float x,
+void MarkdownSelectionHighlight::Draw(MarkdownCanvas* canvas, float x,
                                       float y) {
   canvas->Translate(-bounding_box_.GetLeft(), -bounding_box_.GetTop());
   auto painter = canvas->CreatePainter();

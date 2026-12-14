@@ -11,14 +11,12 @@ namespace {
 constexpr CGFloat kDegreesToRadians =
     static_cast<CGFloat>(3.14159265358979323846 / 180.0);
 
-bool HasFill(tttext::Painter* painter) {
-  return painter == nullptr ||
-         painter->GetFillColor() != tttext::TTColor::UNDEFINED;
+bool HasFill(MarkdownPaint* painter) {
+  return painter == nullptr || painter->GetFillColor() != 0;
 }
 
-bool HasStroke(tttext::Painter* painter) {
-  return painter != nullptr &&
-         painter->GetStrokeColor() != tttext::TTColor::UNDEFINED &&
+bool HasStroke(MarkdownPaint* painter) {
+  return painter != nullptr && painter->GetStrokeColor() != 0 &&
          painter->GetStrokeWidth() > 0;
 }
 
@@ -30,11 +28,11 @@ std::vector<CGFloat> MakeGradientComponents(
   }
   components.reserve(gradient->colors.size() * 4);
   for (const auto color_value : gradient->colors) {
-    const tttext::TTColor color(color_value);
-    components.emplace_back(color.GetRedRatio());
-    components.emplace_back(color.GetGreenRatio());
-    components.emplace_back(color.GetBlueRatio());
-    components.emplace_back(color.GetAlphaRatio());
+    const auto color = color_value;
+    components.emplace_back(((color >> 16) & 0xff) / 255.0f);
+    components.emplace_back(((color >> 8) & 0xff) / 255.0f);
+    components.emplace_back(((color >> 0) & 0xff) / 255.0f);
+    components.emplace_back(((color >> 24) & 0xff) / 255.0f);
   }
   return components;
 }
@@ -99,7 +97,7 @@ void DrawLinearGradientInPath(
 }  // namespace
 
 MarkdownCanvasIOS::MarkdownCanvasIOS(CGContextRef context, UIView* view)
-    : NativeCanvasHelper(tttext::RenderingBackend::kIOS, context),
+    : NativeCanvasHelper(TEXTRA_RENDERING_BACKEND_IOS, context),
       context_(context),
       view_(view),
       gif_views_([NSMutableSet set]) {}
@@ -115,6 +113,8 @@ void MarkdownCanvasIOS::Restore() {
   if (context_ == nullptr)
     return;
   CGContextRestoreGState(context_);
+  if (translate_stack_.empty())
+    return;
   translate_point_ = translate_stack_.back();
   translate_stack_.pop_back();
 }
@@ -126,10 +126,9 @@ void MarkdownCanvasIOS::Translate(float dx, float dy) {
   translate_point_.Translate(dx, dy);
 }
 
-void MarkdownCanvasIOS::DrawRunDelegate(const tttext::RunDelegate* run_delegate,
-                                        float left, float top, float right,
-                                        float bottom,
-                                        tttext::Painter* painter) {
+void MarkdownCanvasIOS::DrawInlineObject(
+    const MarkdownInlineObject* run_delegate, float left, float top,
+    float right, float bottom, const MarkdownPaint* painter) {
   if (context_ == nullptr)
     return;
   CGRect rect = CGRectMake(left, top, right - left, bottom - top);
@@ -197,7 +196,7 @@ void MarkdownCanvasIOS::ClipPath(serval::markdown::MarkdownPath* path) {
 }
 
 void MarkdownCanvasIOS::DrawMarkdownPath(serval::markdown::MarkdownPath* path,
-                                         tttext::Painter* painter) {
+                                         MarkdownPaint* painter) {
   if (context_ == nullptr || path == nullptr) {
     return;
   }
@@ -211,9 +210,10 @@ void MarkdownCanvasIOS::DrawMarkdownPath(serval::markdown::MarkdownPath* path,
   if (has_fill) {
     if (painter != nullptr) {
       auto fill_color = painter->GetFillColor();
-      CGContextSetRGBFillColor(
-          context_, fill_color.GetRedRatio(), fill_color.GetGreenRatio(),
-          fill_color.GetBlueRatio(), fill_color.GetAlphaRatio());
+      CGContextSetRGBFillColor(context_, ((fill_color >> 16) & 0xff) / 255.0f,
+                               ((fill_color >> 8) & 0xff) / 255.0f,
+                               ((fill_color >> 0) & 0xff) / 255.0f,
+                               ((fill_color >> 24) & 0xff) / 255.0f);
       CGContextSetTextDrawingMode(context_, kCGTextFill);
     }
     CGContextAddPath(context_, p);
@@ -221,9 +221,10 @@ void MarkdownCanvasIOS::DrawMarkdownPath(serval::markdown::MarkdownPath* path,
   }
   if (has_stroke) {
     auto stroke_color = painter->GetStrokeColor();
-    CGContextSetRGBStrokeColor(
-        context_, stroke_color.GetRedRatio(), stroke_color.GetGreenRatio(),
-        stroke_color.GetBlueRatio(), stroke_color.GetAlphaRatio());
+    CGContextSetRGBStrokeColor(context_, ((stroke_color >> 16) & 0xff) / 255.0f,
+                               ((stroke_color >> 8) & 0xff) / 255.0f,
+                               ((stroke_color >> 0) & 0xff) / 255.0f,
+                               ((stroke_color >> 24) & 0xff) / 255.0f);
     CGContextSetLineWidth(context_, painter->GetStrokeWidth());
     CGContextSetTextDrawingMode(context_, kCGTextStroke);
     CGContextAddPath(context_, p);
@@ -232,12 +233,12 @@ void MarkdownCanvasIOS::DrawMarkdownPath(serval::markdown::MarkdownPath* path,
   CGPathRelease(p);
 }
 
-void MarkdownCanvasIOS::DrawDelegateOnPath(tttext::RunDelegate* run_delegate,
+void MarkdownCanvasIOS::DrawDelegateOnPath(MarkdownInlineObject* run_delegate,
                                            serval::markdown::MarkdownPath* path,
-                                           tttext::Painter* painter) {
+                                           MarkdownPaint* painter) {
   CGContextSaveGState(context_);
   CGPathRef p = CreatePath(path);
-  if (painter->GetStrokeColor() != tttext::TTColor::UNDEFINED) {
+  if (painter->GetStrokeColor() != 0) {
     CGPathRef tmp =
         CGPathCreateCopyByStrokingPath(p, NULL, painter->GetStrokeWidth(),
                                        kCGLineCapButt, kCGLineJoinMiter, 0);
@@ -248,15 +249,15 @@ void MarkdownCanvasIOS::DrawDelegateOnPath(tttext::RunDelegate* run_delegate,
   CGContextClip(context_);
   CGRect rect = CGPathGetBoundingBox(p);
   CGContextTranslateCTM(context_, rect.origin.x, rect.origin.y);
-  DrawRunDelegate(run_delegate, 0, 0, rect.size.width, rect.size.height,
-                  painter);
+  DrawInlineObject(run_delegate, 0, 0, rect.size.width, rect.size.height,
+                   painter);
   CGContextRestoreGState(context_);
   CGPathRelease(p);
 }
 
 void MarkdownCanvasIOS::DrawLinearGradientOnRect(
     serval::markdown::MarkdownLinearGradient* gradient,
-    serval::markdown::RectF rect, tttext::Painter* painter) {
+    serval::markdown::RectF rect, MarkdownPaint* painter) {
   (void)painter;
   if (context_ == nullptr || gradient == nullptr) {
     return;
@@ -279,7 +280,7 @@ void MarkdownCanvasIOS::DrawLinearGradientOnRect(
 void MarkdownCanvasIOS::DrawLinearGradientOnPath(
     serval::markdown::MarkdownLinearGradient* gradient,
     serval::markdown::MarkdownPath* path, serval::markdown::RectF bounds,
-    tttext::Painter* painter) {
+    MarkdownPaint* painter) {
   (void)bounds;
   if (context_ == nullptr || gradient == nullptr || path == nullptr) {
     return;
@@ -376,34 +377,34 @@ void MarkdownCanvasIOS::AddPath(serval::markdown::MarkdownPath* path,
   }
 }
 
-CGPathDrawingMode MarkdownCanvasIOS::ApplyPainterStyle(
-    tttext::Painter* painter) {
+CGPathDrawingMode MarkdownCanvasIOS::ApplyPainterStyle(MarkdownPaint* painter) {
   CGPathDrawingMode mode = kCGPathFillStroke;
   auto fill_color = painter->GetFillColor();
   auto stroke_color = painter->GetStrokeColor();
-  if (fill_color != tttext::TTColor::UNDEFINED &&
-      stroke_color != tttext::TTColor::UNDEFINED) {
+  if (fill_color != 0 && stroke_color != 0) {
     mode = kCGPathFillStroke;
     CGContextSetTextDrawingMode(context_, kCGTextFillStroke);
   } else {
-    if (fill_color != tttext::TTColor::UNDEFINED) {
+    if (fill_color != 0) {
       mode = kCGPathFill;
       CGContextSetTextDrawingMode(context_, kCGTextFill);
     }
-    if (stroke_color != tttext::TTColor::UNDEFINED) {
+    if (stroke_color != 0) {
       mode = kCGPathStroke;
       CGContextSetTextDrawingMode(context_, kCGTextStroke);
     }
   }
-  if (fill_color != tttext::TTColor::UNDEFINED) {
-    CGContextSetRGBFillColor(
-        context_, fill_color.GetRedRatio(), fill_color.GetGreenRatio(),
-        fill_color.GetBlueRatio(), fill_color.GetAlphaRatio());
+  if (fill_color != 0) {
+    CGContextSetRGBFillColor(context_, ((fill_color >> 16) & 0xff) / 255.0f,
+                             ((fill_color >> 8) & 0xff) / 255.0f,
+                             ((fill_color >> 0) & 0xff) / 255.0f,
+                             ((fill_color >> 24) & 0xff) / 255.0f);
   }
-  if (stroke_color != tttext::TTColor::UNDEFINED) {
-    CGContextSetRGBStrokeColor(
-        context_, stroke_color.GetRedRatio(), stroke_color.GetGreenRatio(),
-        stroke_color.GetBlueRatio(), stroke_color.GetAlphaRatio());
+  if (stroke_color != 0) {
+    CGContextSetRGBStrokeColor(context_, ((stroke_color >> 16) & 0xff) / 255.0f,
+                               ((stroke_color >> 8) & 0xff) / 255.0f,
+                               ((stroke_color >> 0) & 0xff) / 255.0f,
+                               ((stroke_color >> 24) & 0xff) / 255.0f);
     CGContextSetLineWidth(context_, painter->GetStrokeWidth());
   }
   return mode;
