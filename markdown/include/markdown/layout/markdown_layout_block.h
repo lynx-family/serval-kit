@@ -31,6 +31,7 @@ struct LayoutContent {
   int32_t line_count_{0};
   bool overflow_{false};
   bool layout_children_{false};
+  int32_t char_count_{0};
 };
 
 struct LayoutBox {
@@ -40,6 +41,7 @@ struct LayoutBox {
   LayoutEdges margin_{};
   float space_after_{0};
   int32_t line_count_{0};
+  Range char_range_{};  // [start, end) in the text laid out in this pass.
   bool placed_{false};
   bool overflow_{false};
 };
@@ -53,6 +55,7 @@ class LayoutBlock : public LayoutNode {
   // Each block owns its box. Its parent sets the border box origin.
   const LayoutBox& Layout(const LayoutConstraints& constraints);
   const LayoutBox& GetLayoutBox() const { return box_; }
+  Range GetCharRange() const { return box_.char_range_; }
   bool IsDirty() const { return dirty_; }
   virtual void ApplyRenderStyle(RenderBlock& block) const;
 
@@ -89,7 +92,8 @@ class LayoutBlock : public LayoutNode {
   friend class LayoutTableRow;
   friend class MarkdownLayoutTree;
   void ClearLayout();
-  void LayoutSubtree(LayoutConstraints limits);
+  // Returns the number of characters placed by this subtree.
+  int32_t LayoutSubtree(LayoutConstraints limits, int32_t char_start);
   bool IsGroup() const;
   // A dirty subtree has no layout results left to clear.
   bool dirty_{true};

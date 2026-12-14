@@ -21,8 +21,9 @@ class RenderParagraph final : public RenderNode {
  public:
   RenderParagraph(const RectF& rect,
                   std::shared_ptr<tttext::Paragraph> paragraph,
-                  std::shared_ptr<tttext::LayoutRegion> region)
-      : RenderNode(RenderNodeType::kParagraph, rect),
+                  std::shared_ptr<tttext::LayoutRegion> region,
+                  Range char_range = {})
+      : RenderNode(RenderNodeType::kParagraph, rect, char_range),
         paragraph_(std::move(paragraph)),
         region_(std::move(region)) {}
 

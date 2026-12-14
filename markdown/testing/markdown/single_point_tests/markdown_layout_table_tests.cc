@@ -79,6 +79,10 @@ TEST_F(MarkdownLayoutTableTest, SharesColumnWidthsAndAlignsToTallestCell) {
   ASSERT_EQ(narrow->GetNodeCount(), 7u);
   EXPECT_EQ(narrow->GetNode(1)->GetRect(), RectF(5, 9, 40, 14));
   EXPECT_EQ(narrow->GetNode(4)->GetRect(), RectF(0, 33, 50, 19));
+  EXPECT_EQ(empty->GetCharRange().start_, 40);
+  EXPECT_EQ(empty->GetCharRange().end_, 40);
+  EXPECT_EQ(narrow->GetNode(4)->GetCharRange().start_, 40);
+  EXPECT_EQ(second->GetCharRange().start_, 40);
 
   a->vertical_align_ = MarkdownVerticalAlign::kBottom;
   tree_.Layout({320, 200, -1, context_.get()});
@@ -115,9 +119,22 @@ TEST_F(MarkdownLayoutTableTest, SizesColumnBeforeApplyingParagraphLineLimit) {
   const auto* first = static_cast<const RenderParagraph*>(render->GetNode(1));
   EXPECT_FLOAT_EQ(first->GetParagraph()->GetMaxIntrinsicWidth(), 50);
   EXPECT_EQ(first->GetRegion()->GetLineCount(), 1u);
+  // The second cell follows the laid-out line, even though both lines were
+  // measured for column sizing.
+  const auto end =
+      static_cast<int32_t>(first->GetRegion()->GetLine(0)->GetEndCharPos());
+  EXPECT_LT(end, 6);
+  EXPECT_EQ(first->GetCharRange().end_, end);
+  EXPECT_EQ(next->GetCharRange().start_, end);
+  EXPECT_EQ(render->GetNode(2)->GetCharRange().start_, end);
+  EXPECT_EQ(row->GetCharRange().end_, end + 2);
+  EXPECT_EQ(table->GetCharRange().end_, end + 2);
 
   paragraph->paragraph_style_.SetMaxLines(2);
   tree_.Layout({100, 100, -1, context_.get()});
+  EXPECT_EQ(next->GetCharRange().start_, 6);
+  EXPECT_EQ(table->GetCharRange().end_, 8);
+  EXPECT_EQ(render->GetRoot()->GetCharRange().end_, end + 2);
   EXPECT_EQ(cell->GetLayoutBox().border_rect_, RectF(0, 0, 55, 28));
   EXPECT_EQ(first->GetRegion()->GetLineCount(), 1u);
 }
@@ -249,13 +266,20 @@ TEST_F(MarkdownLayoutTableTest, AppliesRowLimitBeforeSizingAndHeightAtLayout) {
   EXPECT_EQ(cell->GetLayoutBox().border_rect_.GetWidth(), 10);
   EXPECT_TRUE(next->IsDirty());
   EXPECT_TRUE(loader.widths_.empty());
+  EXPECT_EQ(next->GetCharRange().end_, 0);
+  EXPECT_EQ(table->GetCharRange().end_, 3);
   EXPECT_FALSE(tree_.Layout({80, 100, 2, context_.get()}).overflow_);
+  EXPECT_EQ(image->GetCharRange().start_, 3);
+  EXPECT_EQ(table->GetCharRange().end_, 4);
   EXPECT_EQ(loader.widths_, (std::vector<float>{40, 18}));
   EXPECT_EQ(next->GetLayoutBox().border_rect_.GetTop(), 28);
   loader.widths_.clear();
   // The second row contributes its intrinsic width but is never laid out.
   EXPECT_TRUE(tree_.Layout({80, 28, -1, context_.get()}).overflow_);
   EXPECT_TRUE(next->IsDirty());
+  EXPECT_EQ(image->GetCharRange().start_, 0);
+  EXPECT_EQ(image->GetCharRange().end_, 0);
+  EXPECT_EQ(table->GetCharRange().end_, 3);
   EXPECT_EQ(loader.widths_, (std::vector<float>{40}));
   EXPECT_EQ(cell->GetLayoutBox().border_rect_.GetWidth(), 18);
   EXPECT_EQ(tree_.BuildRenderTree()->GetNodeCount(), 2u);

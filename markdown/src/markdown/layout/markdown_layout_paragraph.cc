@@ -72,14 +72,17 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
                                      text_context);
   style.SetMaxLines(max_lines);
   const auto lines = region_->GetLineCount();
+  const auto char_count =
+      lines ? region_->GetLine(lines - 1)->GetEndCharPos() : 0;
   const bool overflow =
       region_->DidExceedMaxLines() ||
       (region_->IsFullFilled() &&
-       (lines == 0 || region_->GetLine(lines - 1)->GetEndCharPos() <
-                          paragraph_->GetCharCount()));
-  return {MarkdownPlatform::GetMdLayoutRegionWidth(region_.get()),
-          MarkdownPlatform::GetMdLayoutRegionHeight(region_.get()),
-          static_cast<int32_t>(lines), overflow};
+       (lines == 0 || char_count < paragraph_->GetCharCount()));
+  return {.width_ = MarkdownPlatform::GetMdLayoutRegionWidth(region_.get()),
+          .height_ = MarkdownPlatform::GetMdLayoutRegionHeight(region_.get()),
+          .line_count_ = static_cast<int32_t>(lines),
+          .overflow_ = overflow,
+          .char_count_ = static_cast<int32_t>(char_count)};
 }
 
 RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
@@ -89,8 +92,8 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
   if (region_) {
     auto rect = GetLayoutBox().content_rect_;
     rect.Offset(offset.x_, offset.y_);
-    auto* paragraph =
-        tree.AppendChild<RenderParagraph>(block, rect, paragraph_, region_);
+    auto* paragraph = tree.AppendChild<RenderParagraph>(
+        block, rect, paragraph_, region_, GetCharRange());
     for (const auto& attachment : inline_attachments_) {
       paragraph->AddInlineAttachment(attachment);
     }

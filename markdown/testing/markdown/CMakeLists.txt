@@ -29,4 +29,6 @@ add_executable(markdown_tests ${MARKDOWN_TESTS_SOURCES}
         ../../src/markdown/platform/android/buffer_output_stream.cc
         ../../src/markdown/platform/android/markdown_java_canvas_helper.cc)
 
+# Test subclasses of layout nodes must match the library's RTTI setting.
+target_compile_options(markdown_tests PRIVATE -fno-rtti)
 target_link_libraries(markdown_tests PUBLIC markdown mock_textra gtest_main)

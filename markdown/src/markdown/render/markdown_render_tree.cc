@@ -12,8 +12,9 @@ namespace serval::markdown {
 MarkdownRenderTree::MarkdownRenderTree(SizeF size)
     : MarkdownRenderTree(RectF::MakeWH(size.width_, size.height_)) {}
 
-MarkdownRenderTree::MarkdownRenderTree(const RectF& root_rect) {
-  nodes_.push_back(std::make_unique<RenderBlock>(root_rect));
+MarkdownRenderTree::MarkdownRenderTree(const RectF& root_rect,
+                                       Range char_range) {
+  nodes_.push_back(std::make_unique<RenderBlock>(root_rect, char_range));
 }
 
 void MarkdownRenderTree::AppendNode(RenderBlock& parent,

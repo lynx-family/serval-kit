@@ -31,7 +31,8 @@ std::unique_ptr<MarkdownRenderTree> MarkdownLayoutTree::BuildRenderTree()
     const {
   const auto* root = GetRoot();
   const auto& box = root->GetLayoutBox();
-  auto tree = std::make_unique<MarkdownRenderTree>(box.border_rect_);
+  auto tree = std::make_unique<MarkdownRenderTree>(box.border_rect_,
+                                                   root->GetCharRange());
   if (!box.placed_) {
     return tree;
   }

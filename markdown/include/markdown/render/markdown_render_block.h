@@ -33,8 +33,8 @@ struct RenderListMarker {
 
 class RenderBlock final : public RenderNode {
  public:
-  explicit RenderBlock(const RectF& rect)
-      : RenderNode(RenderNodeType::kBlock, rect),
+  explicit RenderBlock(const RectF& rect, Range char_range = {})
+      : RenderNode(RenderNodeType::kBlock, rect, char_range),
         viewport_rect_(RectF::MakeWH(rect.GetWidth(), rect.GetHeight())),
         content_width_(rect.GetWidth()) {}
   RenderBlock(const RectF& rect, const LayoutBlock& source);

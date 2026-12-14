@@ -30,6 +30,8 @@ class RenderNode : private MarkdownNode {
 
   RenderNodeType GetType() const { return type_; }
   size_t GetId() const { return id_; }
+  // Snapshot of the layout node's global [start, end) character range.
+  Range GetCharRange() const { return char_range_; }
   // The rect is relative to the parent. Page coordinates exclude scrolling.
   const RectF& GetRect() const { return rect_; }
   PointF GetPageOrigin() const { return page_origin_; }
@@ -57,8 +59,11 @@ class RenderNode : private MarkdownNode {
   }
 
  protected:
-  RenderNode(RenderNodeType type, const RectF& rect)
-      : type_(type), rect_(rect), page_origin_{rect.GetLeft(), rect.GetTop()} {}
+  RenderNode(RenderNodeType type, const RectF& rect, Range char_range)
+      : type_(type),
+        char_range_(char_range),
+        rect_(rect),
+        page_origin_{rect.GetLeft(), rect.GetTop()} {}
 
   void SaveAndTranslate(tttext::ICanvasHelper* canvas) const {
     canvas->Save();
@@ -70,6 +75,7 @@ class RenderNode : private MarkdownNode {
 
   RenderNodeType type_;
   size_t id_{0};
+  Range char_range_;
   RectF rect_;
   PointF page_origin_;
 };

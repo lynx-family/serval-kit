@@ -244,6 +244,63 @@ TEST(MarkdownRenderTreeTest, FlattensPlainGroupsAndPreservesPaintOrder) {
   EXPECT_EQ(split->GetLayoutBox().border_rect_, RectF(3, 5, 160, 2));
 }
 
+TEST(MarkdownRenderTreeTest, SnapshotsLaidOutCharRangesAcrossFlattenedGroups) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  auto* first = layout.AppendChild<LayoutParagraph>(root);
+  auto* group = layout.AppendChild<LayoutBlock>(root);
+  auto* body = layout.AppendChild<LayoutParagraph>(group);
+  body->background_color_ = 0xff123456;
+  auto* split = layout.AppendChild<LayoutSplit>(root);
+  split->line_style_.width_ = 2;
+  // Only the image advances the character position among these placeholders.
+  layout.AppendText(body, "Hi");
+  layout.AppendPlaceholder(body, LayoutPlaceholder::InlineSpace{3});
+  layout.AppendPlaceholder(body, LayoutPlaceholder::Image{"img"}, "alt");
+  auto* lead = layout.AppendText(first, "中😀");
+
+  layout.Layout({200, 200, -1, context.get()});
+  auto expect_range = [](const auto* node, int32_t start, int32_t end) {
+    SCOPED_TRACE(node->GetId());
+    EXPECT_EQ(node->GetCharRange().start_, start);
+    EXPECT_EQ(node->GetCharRange().end_, end);
+  };
+  expect_range(root, 0, 5);
+  expect_range(first, 0, 2);
+  expect_range(group, 2, 5);
+  expect_range(body, 2, 5);
+  expect_range(split, 5, 5);
+
+  auto tree = layout.BuildRenderTree();
+  ASSERT_EQ(tree->GetNodeCount(), 5u);
+  expect_range(tree->GetRoot(), 0, 5);
+  expect_range(tree->GetNode(1), 0, 2);
+  expect_range(tree->GetNode(2), 2, 5);  // Paragraph background.
+  expect_range(tree->GetNode(3), 2, 5);  // Paragraph text.
+  expect_range(tree->GetNode(4), 5, 5);
+
+  lead->text_ = "A\nB";
+  layout.Layout({200, 200, 1, context.get()});
+  auto clipped = layout.BuildRenderTree();
+  ASSERT_EQ(clipped->GetNodeCount(), 2u);
+  const auto end = static_cast<int32_t>(first->GetFirstLine()->GetEndCharPos());
+  EXPECT_LT(end, 3);
+  expect_range(root, 0, end);
+  expect_range(first, 0, end);
+  expect_range(clipped->GetRoot(), 0, end);
+  expect_range(clipped->GetNode(1), 0, end);
+  expect_range(group, 0, 0);
+  expect_range(body, 0, 0);
+  expect_range(split, 0, 0);
+  expect_range(tree->GetRoot(), 0, 5);
+  expect_range(tree->GetNode(3), 2, 5);
+
+  layout.Layout({200, 200, 0, context.get()});
+  expect_range(first, 0, 0);
+  expect_range(layout.BuildRenderTree()->GetRoot(), 0, 0);
+}
+
 TEST(MarkdownRenderTreeTest, KeepsOnlyBlocksWithDrawableLines) {
   MarkdownLayoutTree layout;
   auto* quote = layout.AppendChild<LayoutQuote>(layout.GetRoot());
@@ -952,6 +1009,8 @@ TEST(MarkdownRenderTreeTest, PlacesBulletAtStartOfFirstVisibleParagraph) {
   EXPECT_EQ(left->GetPageOrigin(), (PointF{5, 2}));
   EXPECT_EQ(left->marker_->rect_, RectF(6, 9, 8, 8));
   ASSERT_EQ(left->GetChildCount(), 2);
+  EXPECT_EQ(left->GetCharRange().end_, 4);
+  EXPECT_EQ(left->GetFirstChild()->GetCharRange().start_, 0);
   EXPECT_EQ(left->GetFirstChild()->GetRect(), RectF(17, 5, 30, 32));
   EXPECT_EQ(left->GetLastChild()->GetRect(), RectF(17, 37, 30, 3));
 
@@ -1127,6 +1186,9 @@ TEST(MarkdownRenderTreeTest, DrawsListMarkerReferenceAndFallbackText) {
       static_cast<const RenderParagraph*>(block->GetFirstChild());
   EXPECT_EQ(block->marker_->rect_.GetWidth(), 40);
   EXPECT_EQ(text->GetRect().GetLeft(), 40);
+  EXPECT_EQ(block->GetCharRange().end_, 3);
+  EXPECT_EQ(text->GetCharRange().start_, 0);
+  EXPECT_EQ(text->GetCharRange().end_, 3);
   EXPECT_EQ(text->GetParagraph()->GetCharCount(), 3u);
   EXPECT_EQ(text->GetParagraph()->GetContentString(0, 1), "A");
   MockMarkdownCanvas canvas(&loader);

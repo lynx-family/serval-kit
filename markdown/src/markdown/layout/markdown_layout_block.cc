@@ -105,7 +105,8 @@ void LayoutBlock::LayoutChildren(LayoutContent& content,
     }
 
     const float top = content.height_ + gap;
-    child.LayoutSubtree(remaining);
+    content.char_count_ += child.LayoutSubtree(
+        remaining, box_.char_range_.start_ + content.char_count_);
     auto& box = child.box_;
     content.overflow_ = box.overflow_;
     if (box.placed_) {
@@ -131,8 +132,10 @@ void LayoutBlock::LayoutChildren(LayoutContent& content,
   }
 }
 
-void LayoutBlock::LayoutSubtree(LayoutConstraints limits) {
+int32_t LayoutBlock::LayoutSubtree(LayoutConstraints limits,
+                                   int32_t char_start) {
   dirty_ = false;
+  box_.char_range_ = {char_start, char_start};
   const auto insets = ContentInsets();
   const auto& margin = box_style_.margin_;
   const float horizontal = insets.left_ + insets.right_;
@@ -169,7 +172,7 @@ void LayoutBlock::LayoutSubtree(LayoutConstraints limits) {
       content.height_ > 0 || content.line_count_ > 0 ||
       (vertical > 0 && !box_.overflow_ && GetType() != LayoutNodeType::kTable);
   if (!box_.placed_) {
-    return;
+    return 0;
   }
 
   content.width_ = std::max(content.width_, box_style_.min_width_);
@@ -189,6 +192,8 @@ void LayoutBlock::LayoutSubtree(LayoutConstraints limits) {
       std::max(0.f, box_.border_rect_.GetHeight() - vertical)};
   box_.scroll_width_ = std::max(viewport, content.width_) + horizontal;
   box_.line_count_ = content.line_count_;
+  box_.char_range_.end_ += content.char_count_;
+  return content.char_count_;
 }
 
 const LayoutBox& LayoutBlock::Layout(const LayoutConstraints& constraints) {
@@ -196,7 +201,7 @@ const LayoutBox& LayoutBlock::Layout(const LayoutConstraints& constraints) {
   auto available = constraints;
   available.height_ =
       RemainingSpace(constraints.height_, box_style_.margin_.top_);
-  LayoutSubtree(available);
+  LayoutSubtree(available, 0);
   box_.border_rect_.OffsetTo(box_.margin_.left_, box_.margin_.top_);
 
   // A directly laid-out subtree must remain reachable from the root.
