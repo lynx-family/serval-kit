@@ -13,6 +13,7 @@
 #include "markdown/element/markdown_attachments.h"
 #include "markdown/parser/embed/markdown_parser_discount.h"
 #include "markdown/style/markdown_style_initializer.h"
+#include "markdown/utils/markdown_screen_metrics.h"
 #include "markdown/view/markdown_view_measurer.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
@@ -170,6 +171,38 @@ TEST(MarkdownLayoutTreeBuilderTest, FlattensStylesAndKeepsLocalLinkOffsets) {
   auto context = CreateTestMarkdownSharedContext();
   tree->Layout({300, 300, -1, context.get()});
   EXPECT_EQ(p->GetCharRange().end_, 7);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ScalesOnlyExplicitImageDimensions) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    std::vector<std::pair<float, float>> sizes_;
+    std::shared_ptr<MarkdownDrawable> LoadImage(const char* src, float width,
+                                                float height, float max_width,
+                                                float max_height,
+                                                float radius) override {
+      sizes_.emplace_back(width, height);
+      return MockMarkdownResourceLoader::LoadImage(
+          src, width, height, max_width, max_height, radius);
+    }
+  } loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = MakeStyle();
+  style.image_.size_.width_ = 13;
+  style.image_.size_.height_ = 7;
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse(
+      "![alt](img width=20 height=10) "
+      "![b](img width=12.5) ![c](img)");
+  const float density = MarkdownScreenMetrics::GetDensity();
+  MarkdownScreenMetrics::SetDensity(2);
+  auto tree = MarkdownLayoutTreeBuilder::Build(source, style, context.get());
+  tree->Layout({300, 1000, -1, context.get()});
+  MarkdownScreenMetrics::SetDensity(density);
+
+  EXPECT_EQ(loader.sizes_,
+            (std::vector<std::pair<float, float>>{{40, 20}, {25, 7}, {13, 7}}));
 }
 
 TEST(MarkdownLayoutTreeBuilderTest, RestoresTextStyleAfterNestedInlines) {

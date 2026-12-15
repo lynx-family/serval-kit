@@ -16,6 +16,7 @@
 #include "markdown/element/markdown_context.h"
 #include "markdown/parser/builder/markdown_layout_tree_builder.h"
 #include "markdown/parser/embed/markdown_parser_embed.h"
+#include "markdown/utils/markdown_screen_metrics.h"
 #include "markdown/utils/markdown_string_utils.h"
 
 namespace serval::markdown {
@@ -204,8 +205,10 @@ LayoutPlaceholder::Payload MarkdownLayoutInlineBuilder::ImagePayload(
   const auto& defaults = builder_.style_.image_;
   LayoutPlaceholder::Image payload{
       std::string(url),
-      image.GetWidth() > 0 ? image.GetWidth() : defaults.size_.width_,
-      image.GetHeight() > 0 ? image.GetHeight() : defaults.size_.height_,
+      image.GetWidth() > 0 ? MarkdownScreenMetrics::DPToPx(image.GetWidth())
+                           : defaults.size_.width_,
+      image.GetHeight() > 0 ? MarkdownScreenMetrics::DPToPx(image.GetHeight())
+                            : defaults.size_.height_,
       std::nullopt, defaults.image_};
   if (!image.GetCaption().empty()) {
     const auto& caption = builder_.style_.image_caption_;
