@@ -36,6 +36,8 @@ class RenderNode : private MarkdownNode {
   // The rect is relative to the parent. Page coordinates exclude scrolling.
   const RectF& GetRect() const { return rect_; }
   PointF GetPageOrigin() const { return page_origin_; }
+  // Snapshot of this rect's top left in host coordinates at Align time.
+  PointF GetOrigin() const { return origin_; }
 
   static constexpr int32_t kAllChars = std::numeric_limits<int32_t>::max();
 
@@ -64,11 +66,13 @@ class RenderNode : private MarkdownNode {
   }
 
  protected:
-  RenderNode(RenderNodeType type, const RectF& rect, Range char_range)
+  RenderNode(RenderNodeType type, const RectF& rect, Range char_range,
+             PointF origin)
       : type_(type),
         char_range_(char_range),
         rect_(rect),
-        page_origin_{rect.GetLeft(), rect.GetTop()} {}
+        page_origin_{rect.GetLeft(), rect.GetTop()},
+        origin_(origin) {}
 
  private:
   friend class MarkdownRenderTree;
@@ -98,6 +102,7 @@ class RenderNode : private MarkdownNode {
   Range char_range_;
   RectF rect_;
   PointF page_origin_;
+  PointF origin_;
 };
 
 }  // namespace serval::markdown

@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "markdown/layout/markdown_layout_block.h"
+#include "markdown/layout/markdown_layout_inline.h"
+#include "markdown/render/markdown_render_paragraph.h"
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 
@@ -42,6 +44,9 @@ class LayoutParagraph : public LayoutBlock {
       inline_attachments_;
 
   float GetMaxIntrinsicWidth(const LayoutConstraints& limits);
+  const std::vector<BlockViewPlacement>& GetBlockViews() const {
+    return block_views_;
+  }
 
   const tttext::TextLine* GetFirstLine() const {
     return region_ && GetLayoutBox().line_count_ ? region_->GetLine(0)
@@ -49,7 +54,9 @@ class LayoutParagraph : public LayoutBlock {
   }
 
  protected:
+  void ClearLayout() override;
   LayoutContent MeasureContent(const LayoutConstraints& constraints) override;
+  void AlignContent(PointF document_origin) override;
   RenderBlock* AppendRenderNode(MarkdownRenderTree& tree, RenderBlock& parent,
                                 PointF& offset) const override;
 
@@ -57,6 +64,9 @@ class LayoutParagraph : public LayoutBlock {
   void BuildParagraph(const LayoutConstraints& limits);
   // Only placeholders depend on the width used to prepare the runs.
   std::optional<float> placeholder_width_;
+  std::optional<float> block_view_width_;
+  std::vector<LayoutObject> objects_;
+  std::vector<BlockViewPlacement> block_views_;
   std::shared_ptr<tttext::Paragraph> paragraph_;
   std::shared_ptr<tttext::LayoutRegion> region_;
 };

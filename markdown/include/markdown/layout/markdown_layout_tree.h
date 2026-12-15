@@ -40,6 +40,8 @@ class L_EXPORT MarkdownLayoutTree {
   const LayoutNode* GetNode(size_t id) const { return nodes_[id].get(); }
 
   const LayoutBox& Layout(const LayoutConstraints& constraints);
+  // Block views start at the document origin, before the root's margins.
+  void Align(PointF origin = {});
   std::unique_ptr<MarkdownRenderTree> BuildRenderTree() const;
 
   // The builder supplies a valid parent from this tree for the child type.

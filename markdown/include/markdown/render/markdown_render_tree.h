@@ -22,7 +22,8 @@ namespace serval::markdown {
 class L_EXPORT MarkdownRenderTree {
  public:
   explicit MarkdownRenderTree(SizeF size = {});
-  explicit MarkdownRenderTree(const RectF& root_rect, Range char_range = {});
+  explicit MarkdownRenderTree(const RectF& root_rect, Range char_range = {},
+                              PointF origin = {});
   MarkdownRenderTree(const MarkdownRenderTree&) = delete;
   MarkdownRenderTree& operator=(const MarkdownRenderTree&) = delete;
 

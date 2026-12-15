@@ -378,7 +378,7 @@ BoxResult   = {contentRect, borderRect, viewportRect, inkBounds,
 
 - 图片按来源保留请求参数和回退次序。内置图先尝试原 URL，再按配置用备用图，失败后按 alt 子段落或空占位处理。外部图沿用其 alt 文本策略。Caption、角标、alt 内部排版有独立局部范围，不污染正文索引。
 - 公式传给 Loader 时去掉分隔符，保存字号、颜色和展示模式。未就绪时以相同样式绘制完整源码，仍占一个槽。宿主显式刷新后重试。图文和公式的内部文本布局必须在冻结前完成。
-- 内联视图按周围字体和垂直对齐计算基线，保留原始测量基线，避免反复重排累加偏移。块视图沿用现有横向起点和自身基线。图片与原生视图分别保存真实内容矩形。
+- 内联视图按周围字体和垂直对齐计算基线，保留原始测量基线，避免反复重排累加偏移。块视图保留自身基线，按[通栏方案](markdown_block_view_layout.md)分别计算宿主宽度和行内占位宽度。图片与原生视图分别保存真实内容矩形。
 - 截断视图从独立通道提取。旧适配器需要同时遍历 `GetInlineViews()`、图片和 `GetTruncationDelegate()`，用 `GetTruncationOrigin()` 读取末行位置。新实现由末段原点加实际截断偏移生成。自定义动画光标也有独立条目，按当前步决定是否出现。
 
 `AlignItem = {placementId, measureEndpointId, unscrolledOrigin}` 只留在排版侧。`RenderPlacement = {placementId, ownerNode, localBounds, paintId, optionalViewKey}` 随树发布。两者从同一份最终几何导出。渲染侧无需等待 Align 即可调用 `SetBounds`，滚动只更新渲染位置。不可见原生视图设空 Bounds 或按平台约定隐藏，不能缩小 Bounds 使图片被拉伸，部分可见时通过父视口裁剪。

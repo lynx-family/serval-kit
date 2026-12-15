@@ -18,6 +18,7 @@
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
 #include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
+#include "testing/markdown/mock_platform/mock_run_delegate.h"
 
 namespace serval::markdown::testing {
 namespace {
@@ -1647,6 +1648,353 @@ TEST(MarkdownLayoutTreeBuilderTest, ImageAltTextRespectsStyleOnLoadFailure) {
     }
     EXPECT_EQ(text, enabled ? "aaltb" : "ab");
   }
+}
+
+class AlignedObject final : public MockImage {
+ public:
+  AlignedObject(const char* id, float width)
+      : MockImage(id, 12, 20, width, 100, 0), load_width_(width) {}
+
+  void Align(float x, float y) override { origins_.push_back({x, y}); }
+  MeasureResult OnMeasure(MeasureSpec spec) override {
+    spec_ = spec;
+    if (spec.width_mode_ == tttext::LayoutMode::kDefinite) {
+      width_ = spec.width_;
+    }
+    return {.width_ = width_, .height_ = height_, .baseline_ = 13};
+  }
+
+  float load_width_;
+  MeasureSpec spec_;
+  std::vector<PointF> origins_;
+};
+
+class AligningLoader final : public MockMarkdownResourceLoader {
+ public:
+  std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id, float width,
+                                                   float height) override {
+    objects_.push_back(std::make_shared<AlignedObject>(id, width));
+    return objects_.back();
+  }
+  std::shared_ptr<MarkdownDrawable> LoadImage(const char* src, float, float,
+                                              float width, float height,
+                                              float) override {
+    return LoadInlineView(src, width, height);
+  }
+  std::vector<std::shared_ptr<AlignedObject>> objects_;
+};
+
+TEST(MarkdownLayoutTreeBuilderTest, AlignsBlockViewAcrossNestedListColumns) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree tree;
+  auto* root = tree.GetRoot();
+  root->box_style_.margin_ = {4, 7, 0, 3};
+  root->box_style_.padding_ = {5, 24, 0, 16};
+  auto* quote = tree.AppendChild<LayoutQuote>(root);
+  quote->box_style_.padding_ = {6, 8, 0, 12};
+  LayoutBlock* parent = quote;
+  for (float gap : {0.f, 4.f}) {
+    auto* item = tree.AppendChild<LayoutListItem>(parent);
+    tttext::Style number;
+    number.SetTextSize(10);
+    item->marker_.emplace(LayoutListMarker::Ordered{"1.", number});
+    item->marker_->margin_.right_ = gap;
+    parent = item;
+  }
+  auto* first = tree.AppendChild<LayoutParagraph>(parent);
+  MarkdownLayoutTreeBuilder::AppendText(tree, first, "A");
+  auto* p = tree.AppendChild<LayoutParagraph>(parent);
+  p->box_style_.padding_.top_ = 7;
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, p, LayoutPlaceholder::InlineView{"card", true});
+
+  tree.Layout({370, 300, -1, context.get()});
+  ASSERT_EQ(loader.objects_.size(), 1u);
+  const auto view = loader.objects_.front();
+  EXPECT_EQ(view->load_width_, 370);
+  EXPECT_EQ(view->spec_.width_, 370);
+  EXPECT_EQ(view->spec_.width_mode_, tttext::LayoutMode::kDefinite);
+  EXPECT_TRUE(view->origins_.empty());
+  ASSERT_NE(p->GetFirstLine(), nullptr);
+  EXPECT_EQ(p->GetFirstLine()->GetLineWidth(), 256);
+  tree.Align({100, 50});
+  auto render = tree.BuildRenderTree();
+  const auto* para = static_cast<const RenderParagraph*>(
+      render->GetNode(render->GetNodeCount() - 1));
+  const float y =
+      para->GetPageOrigin().y_ + p->GetFirstLine()->GetLineBaseLine() - 13;
+  EXPECT_EQ(root->GetOrigin(), (PointF{103, 54}));
+  EXPECT_EQ(root->GetContentOrigin(), (PointF{119, 59}));
+  EXPECT_EQ(quote->GetOrigin(), root->GetContentOrigin());
+  EXPECT_EQ(quote->GetContentOrigin(), (PointF{131, 65}));
+  EXPECT_EQ(parent->GetOrigin().x_, 151);
+  EXPECT_EQ(p->GetOrigin().x_, 175);
+  EXPECT_EQ(p->GetContentOrigin(), (para->GetPageOrigin() + PointF{100, 50}));
+  EXPECT_EQ(para->GetOrigin(), p->GetContentOrigin());
+  ASSERT_EQ(view->origins_.size(), 1u);
+  EXPECT_EQ(view->origins_[0], (PointF{100, 50 + y}));
+  ASSERT_EQ(para->GetBlockViews().size(), 1u);
+  const auto& placement = para->GetBlockViews().front();
+  EXPECT_EQ(placement.char_index_, 1);
+  EXPECT_EQ(placement.rect_, RectF(100, 50 + y, 370, 20));
+  tree.Align({20, 10});
+  EXPECT_EQ(p->GetContentOrigin(), (para->GetPageOrigin() + PointF{20, 10}));
+  EXPECT_EQ(para->GetOrigin(), (para->GetPageOrigin() + PointF{100, 50}));
+  ASSERT_EQ(view->origins_.size(), 2u);
+  EXPECT_EQ(view->origins_.back(), (PointF{20, 10 + y}));
+  EXPECT_EQ(p->GetBlockViews().front().rect_, RectF(20, 10 + y, 370, 20));
+  EXPECT_EQ(placement.rect_, RectF(100, 50 + y, 370, 20));
+
+  tree.Layout({330, 300, -1, context.get()});
+  tree.Align();
+  EXPECT_EQ(loader.objects_.back()->load_width_, 330);
+  EXPECT_EQ(p->GetBlockViews().front().rect_.GetWidth(), 330);
+  tree.Layout({330, 300, 1, context.get()});
+  tree.Align();
+  EXPECT_EQ(p->GetOrigin(), PointF{});
+  EXPECT_TRUE(p->GetBlockViews().empty());
+  for (int prefix : {1, 2}) {
+    MockMarkdownCanvas canvas(&loader);
+    canvas.StartPaint();
+    render->Draw(&canvas, context.get(), prefix);
+    canvas.EndPaint();
+    int images = 0;
+    for (const auto& op : canvas.GetJson()[0].GetArray()) {
+      if (op.HasMember("src")) {
+        ++images;
+        EXPECT_EQ(op["rect"]["left"].GetFloat(), 0);
+        EXPECT_EQ(op["rect"]["right"].GetFloat(), 370);
+        EXPECT_EQ(op["rect"]["top"].GetFloat(), y);
+      }
+    }
+    EXPECT_EQ(images, prefix - 1);
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ListMarkerSharesFirstLineWithInlineView) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree tree;
+  tree.GetRoot()->box_style_.margin_ = {0, 7, 0, 3};
+  tree.GetRoot()->box_style_.padding_ = {0, 4, 0, 6};
+  auto* item = tree.AppendChild<LayoutListItem>(tree.GetRoot());
+  tttext::Style number;
+  number.SetTextSize(10);
+  item->marker_.emplace(LayoutListMarker::Ordered{"1.", number});
+  auto* p = tree.AppendChild<LayoutParagraph>(item);
+  for (const char* id : {"first", "second"}) {
+    MarkdownLayoutTreeBuilder::AppendPlaceholder(
+        tree, p, LayoutPlaceholder::InlineView{id, true});
+  }
+  for (auto direction :
+       {tttext::WriteDirection::kLTR, tttext::WriteDirection::kRTL}) {
+    loader.objects_.clear();
+    item->write_direction_ = direction;
+    const auto& box = tree.Layout({140, 200, -1, context.get()});
+    EXPECT_EQ(box.line_count_, 2);
+    ASSERT_EQ(loader.objects_.size(), 2u);
+    const auto& first = loader.objects_[0];
+    EXPECT_EQ(first->load_width_, 100);
+    EXPECT_EQ(first->spec_.width_mode_, tttext::LayoutMode::kAtMost);
+    EXPECT_EQ(first->GetAdvance(), 12);
+    tree.Align({5, 6});
+    ASSERT_EQ(first->origins_.size(), 1u);
+    EXPECT_EQ(first->origins_[0].x_,
+              direction == tttext::WriteDirection::kLTR ? 34 : 14);
+    ASSERT_EQ(p->GetBlockViews().size(), 1u);
+    const auto& second = p->GetBlockViews().front();
+    EXPECT_EQ(second.char_index_, 1);
+    EXPECT_EQ(second.rect_.GetLeft(), 5);
+    EXPECT_EQ(second.rect_.GetWidth(), 140);
+  }
+
+  loader.objects_.clear();
+  tree.Layout({140, 200, 1, context.get()});
+  tree.Align();
+  ASSERT_EQ(loader.objects_.size(), 2u);
+  EXPECT_TRUE(loader.objects_[1]->origins_.empty());
+  EXPECT_TRUE(p->GetBlockViews().empty());
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, TableBlockViewUsesInlineCellConstraints) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree tree;
+  auto* table = tree.AppendChild<LayoutTable>(tree.GetRoot());
+  auto* row = tree.AppendChild<LayoutTableRow>(table);
+  auto* cell = tree.AppendChild<LayoutTableCell>(row);
+  cell->box_style_.max_width_ = 40;
+  cell->box_style_.padding_.left_ = 3;
+  auto* p = tree.AppendChild<LayoutParagraph>(cell);
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, p, LayoutPlaceholder::InlineView{"cell", true});
+  tree.Layout({300, 200, -1, context.get()});
+  tree.Align({10, 20});
+  ASSERT_EQ(loader.objects_.size(), 2u);
+  EXPECT_EQ(loader.objects_[0]->load_width_, 40);
+  EXPECT_TRUE(loader.objects_[0]->origins_.empty());
+  const auto& view = loader.objects_[1];
+  EXPECT_EQ(view->load_width_, 12);
+  EXPECT_EQ(view->spec_.width_mode_, tttext::LayoutMode::kAtMost);
+  ASSERT_EQ(view->origins_.size(), 1u);
+  EXPECT_EQ(view->origins_[0].x_, 13);
+  EXPECT_EQ(table->GetOrigin(), (PointF{10, 20}));
+  EXPECT_EQ(row->GetOrigin(), (PointF{10, 20}));
+  EXPECT_EQ(cell->GetOrigin(), (PointF{10, 20}));
+  EXPECT_EQ(cell->GetContentOrigin(), (PointF{13, 20}));
+  EXPECT_EQ(p->GetOrigin(), cell->GetContentOrigin());
+  EXPECT_TRUE(p->GetBlockViews().empty());
+}
+
+TEST(MarkdownLayoutTreeBuilderTest,
+     BlockViewUsesExternalWidthBeyondRootMaxWidth) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = MakeStyle();
+  style.root_.block_.padding_left_ = 5;
+  style.root_.block_.max_width_ = 200;
+  style.normal_text_.block_.padding_left_ = 10;
+  style.normal_text_.block_.max_width_ = 65;
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("![](blockview://card)"), style, context.get());
+  for (const auto& [width, root_width] :
+       {std::pair{120.f, 120.f}, std::pair{240.f, 205.f},
+        std::pair{300.f, 205.f}}) {
+    const auto& box = tree->Layout({width, 100, -1, context.get()});
+    EXPECT_EQ(box.border_rect_.GetWidth(), root_width);
+    const auto& view = loader.objects_.back();
+    EXPECT_EQ(view->load_width_, width);
+    EXPECT_EQ(view->spec_.width_, width);
+    tree->Align({12, 13});
+    auto render = tree->BuildRenderTree();
+    MockMarkdownCanvas canvas(&loader);
+    canvas.StartPaint();
+    render->Draw(&canvas, context.get());
+    canvas.EndPaint();
+    const auto& ops = canvas.GetJson()[0];
+    ASSERT_EQ(ops.Size(), 1u);
+    EXPECT_EQ(ops[0]["rect"]["left"].GetFloat(), 0);
+    EXPECT_EQ(ops[0]["rect"]["right"].GetFloat(), width);
+    ASSERT_EQ(view->origins_.size(), 1u);
+    EXPECT_EQ(view->origins_.front().x_, 12);
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, AlignsVisibleObjectsAtTheirDrawnPositions) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownParserDiscount parser;
+  auto style = MakeStyle();
+  style.normal_text_.base_.text_align_ = MarkdownTextAlign::kRight;
+  style.image_caption_.image_caption_.caption_position_ =
+      MarkdownCaptionPosition::kTop;
+  auto* source = parser.Parse(
+      "A![](inlineview://badge)![x](pic 'caption')\n\n![](blockview://card)");
+  auto tree = MarkdownLayoutTreeBuilder::Build(source, style, context.get());
+  tree->Layout({300, 200, 1, context.get()});
+  tree->Align({12, 13});
+  ASSERT_EQ(loader.objects_.size(), 2u);
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->BuildRenderTree()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  size_t images = 0;
+  for (const auto& op : canvas.GetJson()[0].GetArray()) {
+    if (op.HasMember("src")) {
+      const auto& obj = loader.objects_[images++];
+      ASSERT_EQ(obj->origins_.size(), 1u);
+      EXPECT_EQ(obj->spec_.width_mode_, tttext::LayoutMode::kAtMost);
+      EXPECT_EQ(obj->origins_[0], (PointF{op["rect"]["left"].GetFloat() + 12,
+                                          op["rect"]["top"].GetFloat() + 13}));
+    }
+  }
+  EXPECT_EQ(images, 2u);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ResolvesBlockViewsBeforeLayout) {
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse(
+      "- ![](blockview://first)![](blockview://second)\n"
+      "- A![](blockview://after-text)\n"
+      "- [[1]]![](blockview://after-ref)\n"
+      "- > ![](blockview://quoted)\n\n"
+      "| ![](blockview://header) |\n"
+      "| --- |\n"
+      "| A![](blockview://body) |\n\n"
+      "![](blockview://outside)");
+  auto tree = MarkdownLayoutTreeBuilder::Build(source, MakeStyle());
+  std::vector<std::pair<std::string, bool>> views;
+  for (size_t i = 0; i < tree->GetNodeCount(); ++i) {
+    const auto* node = tree->GetNode(i);
+    if (node->GetType() != LayoutNodeType::kPlaceholder) {
+      continue;
+    }
+    const auto& payload = static_cast<const LayoutPlaceholder*>(node)->payload_;
+    if (const auto* view =
+            std::get_if<LayoutPlaceholder::InlineView>(&payload)) {
+      views.emplace_back(view->id_, view->is_block_);
+    }
+  }
+  const std::vector<std::pair<std::string, bool>> expected = {
+      {"first", false},     {"second", true},  {"after-text", true},
+      {"after-ref", false}, {"quoted", false}, {"header", false},
+      {"body", false},      {"outside", true}};
+  EXPECT_EQ(views, expected);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, AlignsVisibleViewsAfterTextAndSpacing) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree tree;
+  auto* root = tree.GetRoot();
+  root->box_style_.padding_ = {3, 0, 0, 4};
+  auto* split = tree.AppendChild<LayoutSplit>(root);
+  split->line_style_.width_ = 2;
+  auto* p = tree.AppendChild<LayoutParagraph>(root);
+  p->box_style_.margin_.left_ = 6;
+  p->box_style_.border_width_ = {2, 0, 0, 3};
+  p->box_style_.padding_.top_ = 5;
+  MarkdownLayoutTreeBuilder::AppendText(tree, p, "甲");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, p, LayoutPlaceholder::InlineSpace{7});
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, p, LayoutPlaceholder::InlineView{"first"});
+  MarkdownLayoutTreeBuilder::AppendText(tree, p, "\n");
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      tree, p, LayoutPlaceholder::InlineView{"second"});
+  tree.Layout({200, 200, -1, context.get()});
+  tree.Align({10, 20});
+  EXPECT_EQ(split->GetOrigin(), (PointF{14, 23}));
+  EXPECT_EQ(p->GetOrigin(), (PointF{20, 25}));
+  EXPECT_EQ(p->GetContentOrigin(), (PointF{23, 32}));
+  auto render = tree.BuildRenderTree();
+  const auto* para = static_cast<const RenderParagraph*>(
+      render->GetNode(render->GetNodeCount() - 1));
+  const auto* region = para->GetRegion();
+  ASSERT_EQ(region->GetLineCount(), 2u);
+  ASSERT_EQ(loader.objects_.size(), 2u);
+  for (uint32_t i = 0; i < 2; ++i) {
+    float rect[4];
+    region->GetLine(i)->GetCharBoundingRect(rect, i == 0 ? 1 : 3);
+    const auto& origins = loader.objects_[i]->origins_;
+    ASSERT_EQ(origins.size(), 1u);
+    EXPECT_EQ(origins.front(), (PointF{23 + rect[0], 32 + rect[1]}));
+  }
+
+  loader.objects_.clear();
+  tree.Layout({200, 200, 1, context.get()});
+  tree.Align({10, 20});
+  ASSERT_EQ(loader.objects_.size(), 2u);
+  EXPECT_EQ(loader.objects_[0]->origins_.size(), 1u);
+  EXPECT_TRUE(loader.objects_[1]->origins_.empty());
 }
 
 }  // namespace

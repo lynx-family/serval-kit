@@ -148,6 +148,34 @@ void TrimEdge(LayoutBlock* root, bool top) {
   }
 }
 
+bool StartsListItem(const LayoutParagraph& paragraph) {
+  // Spacing and reference badges leave the first character offset at zero.
+  for (auto* run = paragraph.GetLastChild(); run; run = run->GetPrevious()) {
+    if (run->GetType() != LayoutNodeType::kPlaceholder ||
+        !static_cast<const LayoutPlaceholder*>(run)->IsGhost()) {
+      return false;
+    }
+  }
+  // The line beside the marker can be inside a quote or another group.
+  for (const LayoutNode* block = &paragraph; block->GetParent();
+       block = block->GetParent()) {
+    for (auto* prev = block->GetPrevious(); prev; prev = prev->GetPrevious()) {
+      const bool empty_paragraph =
+          prev->GetType() == LayoutNodeType::kParagraph &&
+          !prev->GetFirstChild();
+      if (prev->GetType() != LayoutNodeType::kSplit && !empty_paragraph) {
+        return false;
+      }
+    }
+    const auto* parent = block->GetParent();
+    if (parent->GetType() == LayoutNodeType::kListItem &&
+        static_cast<const LayoutListItem*>(parent)->marker_) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 struct MarkdownLayoutTreeBuilder::BlockFrame {
@@ -207,6 +235,12 @@ LayoutPlaceholder* MarkdownLayoutTreeBuilder::AppendPlaceholder(
     MarkdownLayoutTree& tree, LayoutParagraph* paragraph,
     LayoutPlaceholder::Payload payload, std::string alt_text,
     const tttext::Style* style) {
+  if (auto* view = std::get_if<LayoutPlaceholder::InlineView>(&payload);
+      view && view->is_block_ &&
+      (paragraph->GetParent()->GetType() == LayoutNodeType::kTableCell ||
+       StartsListItem(*paragraph))) {
+    view->is_block_ = false;
+  }
   return tree.AppendChild<LayoutPlaceholder>(
       paragraph, style ? *style : paragraph->paragraph_style_.GetDefaultStyle(),
       std::move(payload), std::move(alt_text));

@@ -35,7 +35,7 @@ void DrawBox(tttext::ICanvasHelper* canvas, const RectF& rect, float radius,
 }  // namespace
 
 RenderBlock::RenderBlock(const RectF& rect, const LayoutBlock& source)
-    : RenderBlock(rect, source.GetCharRange()) {
+    : RenderBlock(rect, source.GetCharRange(), source.GetOrigin()) {
   source.ApplyRenderStyle(*this);
 }
 

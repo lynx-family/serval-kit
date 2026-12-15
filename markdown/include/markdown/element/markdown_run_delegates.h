@@ -285,16 +285,20 @@ class BlockViewWrapper : public MarkdownDrawable {
                    float hanging_indent)
       : delegate_(std::move(delegate)), hanging_indent_(hanging_indent) {}
 
+  void Align(float x, float y) override { delegate_->Align(ContentLeft(x), y); }
+
   void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
-    // TTText has already moved x past the hanging indent on this line.
-    const float content_left = x - hanging_indent_;
-    const float content_width = GetAdvance() + hanging_indent_;
-    delegate_->Draw(
-        canvas, content_left + (content_width - delegate_->GetAdvance()) / 2,
-        y);
+    delegate_->Draw(canvas, ContentLeft(x), y);
   }
 
  private:
+  float ContentLeft(float x) const {
+    // TTText has already moved x past the hanging indent on this line.
+    const float content_left = x - hanging_indent_;
+    const float content_width = GetAdvance() + hanging_indent_;
+    return content_left + (content_width - delegate_->GetAdvance()) / 2;
+  }
+
   std::shared_ptr<MarkdownDrawable> delegate_;
   float hanging_indent_;
 
@@ -358,9 +362,12 @@ class ImageWithCaption final : public MarkdownDrawable {
         caption_(std::move(caption)),
         caption_position_(position),
         align_(align) {}
+  void Align(float x, float y) override;
   void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
 
  private:
+  float ContentLeft(float width) const;
+  float ImageTop() const;
   MarkdownContext* context_{nullptr};
   std::shared_ptr<MarkdownDrawable> image_;
   std::unique_ptr<tttext::Paragraph> caption_;

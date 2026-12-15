@@ -34,20 +34,33 @@ float MeasureIntrinsicWidth(tttext::Paragraph& paragraph,
 
 }  // namespace
 
+void LayoutParagraph::ClearLayout() {
+  // A tighter line budget may skip this paragraph entirely on the next pass.
+  block_views_.clear();
+  LayoutBlock::ClearLayout();
+}
+
 void LayoutParagraph::BuildParagraph(const LayoutConstraints& limits) {
   region_.reset();
   placeholder_width_.reset();
+  block_view_width_.reset();
+  objects_.clear();
   paragraph_ = tttext::Paragraph::Create();
   paragraph_->SetParagraphStyle(&paragraph_style_);
   if (limits.context_->GetAllowBreakAroundPunctuation()) {
     paragraph_->GetParagraphStyle().AllowBreakAroundPunctuation(true);
   }
   for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
-    if (child->GetType() == LayoutNodeType::kPlaceholder) {
-      placeholder_width_ = limits.width_;
+    if (child->GetType() == LayoutNodeType::kText) {
+      static_cast<const LayoutText*>(child)->AppendToParagraph(*paragraph_);
+      continue;
     }
-    static_cast<const LayoutInline*>(child)->AppendToParagraph(*paragraph_,
-                                                               limits);
+    placeholder_width_ = limits.width_;
+    const auto& placeholder = *static_cast<const LayoutPlaceholder*>(child);
+    if (placeholder.IsBlockView()) {
+      block_view_width_ = limits.block_view_width_;
+    }
+    placeholder.AppendToParagraph(*paragraph_, limits, objects_);
   }
 }
 
@@ -67,7 +80,9 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
   // and its paragraph may already belong to a published render tree.
   if (!paragraph_ || region_ ||
       (placeholder_width_ &&
-       FloatsNotEqual(*placeholder_width_, limits.width_))) {
+       FloatsNotEqual(*placeholder_width_, limits.width_)) ||
+      (block_view_width_ &&
+       FloatsNotEqual(*block_view_width_, limits.block_view_width_))) {
     BuildParagraph(limits);
   }
   auto* context = limits.context_;
@@ -119,6 +134,12 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
     last_line->ModifyHorizontalAlignment(*last_line_alignment_);
   }
   const auto char_count = last_line ? last_line->GetEndCharPos() : 0;
+  const bool has_block_view =
+      block_view_width_ && std::any_of(objects_.begin(), objects_.end(),
+                                       [char_count](const auto& object) {
+                                         return object.block_slot_ &&
+                                                object.char_index_ < char_count;
+                                       });
   const bool overflow =
       region_->DidExceedMaxLines() ||
       (region_->IsFullFilled() &&
@@ -127,7 +148,35 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
           .height_ = MarkdownPlatform::GetMdLayoutRegionHeight(region_.get()),
           .line_count_ = static_cast<int32_t>(lines),
           .overflow_ = overflow,
-          .char_count_ = static_cast<int32_t>(char_count)};
+          .char_count_ = static_cast<int32_t>(char_count),
+          .has_block_view_ = has_block_view};
+}
+
+void LayoutParagraph::AlignContent(PointF document_origin) {
+  const auto origin = GetContentOrigin();
+  block_views_.clear();
+  const auto range = GetCharRange();
+  const auto char_count = static_cast<uint32_t>(range.end_ - range.start_);
+  for (const auto& object : objects_) {
+    if (object.char_index_ >= char_count) {
+      break;
+    }
+    auto& drawable = *object.drawable_;
+    auto* slot = object.block_slot_;
+    const PointF position =
+        slot ? PointF{document_origin.x_, origin.y_ + slot->GetYOffset()}
+             : PointF{origin.x_ + drawable.GetXOffset(),
+                      origin.y_ + drawable.GetYOffset()};
+    drawable.Align(position.x_, position.y_);
+    if (slot) {
+      const auto index =
+          range.start_ + static_cast<int32_t>(object.char_index_);
+      block_views_.push_back({index,
+                              {position.x_, position.y_, drawable.GetAdvance(),
+                               drawable.GetDescent() - drawable.GetAscent()},
+                              object.drawable_});
+    }
+  }
 }
 
 RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
@@ -138,7 +187,8 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
     auto rect = GetLayoutBox().content_rect_;
     rect.Offset(offset.x_, offset.y_);
     auto* paragraph = tree.AppendChild<RenderParagraph>(
-        block, rect, paragraph_, region_, GetCharRange());
+        block, rect, paragraph_, region_, GetCharRange(), GetContentOrigin(),
+        block_views_);
     for (const auto& attachment : inline_attachments_) {
       paragraph->AddInlineAttachment(attachment);
     }

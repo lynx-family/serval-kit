@@ -17,20 +17,33 @@ namespace serval::markdown {
 
 enum class AttachmentLayer;
 class MarkdownTextAttachment;
+class MarkdownDrawable;
+
+struct BlockViewPlacement {
+  int32_t char_index_;  // Document character index.
+  RectF rect_;          // Absolute host coordinates at alignment time.
+  std::shared_ptr<MarkdownDrawable> drawable_;
+};
 
 class RenderParagraph final : public RenderNode {
  public:
   RenderParagraph(const RectF& rect,
                   std::shared_ptr<tttext::Paragraph> paragraph,
                   std::shared_ptr<tttext::LayoutRegion> region,
-                  Range char_range = {})
-      : RenderNode(RenderNodeType::kParagraph, rect, char_range),
+                  Range char_range = {}, PointF origin = {},
+                  std::vector<BlockViewPlacement> block_views = {})
+      : RenderNode(RenderNodeType::kParagraph, rect, char_range, origin),
         paragraph_(std::move(paragraph)),
-        region_(std::move(region)) {}
+        region_(std::move(region)),
+        block_views_(std::move(block_views)) {}
 
   const tttext::Paragraph* GetParagraph() const { return paragraph_.get(); }
   // Textra's LayoutDrawer takes a mutable region pointer.
   tttext::LayoutRegion* GetRegion() const { return region_.get(); }
+
+  const std::vector<BlockViewPlacement>& GetBlockViews() const {
+    return block_views_;
+  }
 
   void AddInlineAttachment(
       const std::shared_ptr<const MarkdownTextAttachment>& attachment);
@@ -51,6 +64,7 @@ class RenderParagraph final : public RenderNode {
   std::shared_ptr<tttext::Paragraph> paragraph_;
   std::shared_ptr<tttext::LayoutRegion> region_;
   std::vector<InlineAttachment> inline_attachments_;
+  std::vector<BlockViewPlacement> block_views_;
 };
 
 }  // namespace serval::markdown

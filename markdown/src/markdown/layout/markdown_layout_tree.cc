@@ -14,15 +14,21 @@ MarkdownLayoutTree::MarkdownLayoutTree() {
 
 const LayoutBox& MarkdownLayoutTree::Layout(
     const LayoutConstraints& constraints) {
-  return GetRoot()->Layout(constraints);
+  auto limits = constraints;
+  limits.block_view_width_ = constraints.width_;
+  return GetRoot()->Layout(limits);
+}
+
+void MarkdownLayoutTree::Align(PointF origin) {
+  GetRoot()->Align(origin);
 }
 
 std::unique_ptr<MarkdownRenderTree> MarkdownLayoutTree::BuildRenderTree()
     const {
   const auto* root = GetRoot();
   const auto& box = root->GetLayoutBox();
-  auto tree = std::make_unique<MarkdownRenderTree>(box.border_rect_,
-                                                   root->GetCharRange());
+  auto tree = std::make_unique<MarkdownRenderTree>(
+      box.border_rect_, root->GetCharRange(), root->GetOrigin());
   if (!box.placed_) {
     return tree;
   }

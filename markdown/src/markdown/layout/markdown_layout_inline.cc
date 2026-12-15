@@ -12,16 +12,54 @@
 #include "markdown/parser/markdown_resource_loader.h"
 
 namespace serval::markdown {
+namespace {
 
-void LayoutText::AppendToParagraph(tttext::Paragraph& paragraph,
-                                   const LayoutConstraints&) const {
+// Textra lays out the column-sized slot. RenderParagraph draws the full view.
+class BlockViewSlot final : public tttext::RunDelegate {
+ public:
+  BlockViewSlot(float width, MeasureResult size) : width_(width), size_(size) {}
+  float GetAdvance() const override { return width_; }
+  float GetAscent() const override { return -size_.baseline_; }
+  float GetDescent() const override { return size_.height_ - size_.baseline_; }
+
+ private:
+  float width_;
+  MeasureResult size_;
+};
+
+}  // namespace
+
+void LayoutText::AppendToParagraph(tttext::Paragraph& paragraph) const {
   paragraph.AddTextRun(&style_, text_.data(),
                        static_cast<uint32_t>(text_.size()));
 }
 
 void LayoutPlaceholder::AppendToParagraph(
-    tttext::Paragraph& paragraph, const LayoutConstraints& limits) const {
+    tttext::Paragraph& paragraph, const LayoutConstraints& limits,
+    std::vector<LayoutObject>& objects) const {
+  const auto index = paragraph.GetCharCount();
   auto drawable = CreateDrawable(limits);
+  if (drawable && IsBlockView()) {
+    auto size =
+        drawable->Measure({.width_ = limits.block_view_width_,
+                           .width_mode_ = tttext::LayoutMode::kDefinite,
+                           .height_ = limits.height_,
+                           .height_mode_ = tttext::LayoutMode::kAtMost});
+    auto slot = std::make_shared<BlockViewSlot>(limits.width_, size);
+    objects.push_back({index, std::move(drawable), slot.get()});
+    paragraph.AddShapeRun(&style_, std::move(slot), false);
+    return;
+  }
+  if (!drawable) {
+    const auto* image = std::get_if<Image>(&payload_);
+    if (!alt_text_.empty() &&
+        (!image || image->image_style_.enable_alt_text_)) {
+      drawable =
+          MarkdownTextDelegate::FromText(limits.context_, alt_text_, style_);
+    } else {
+      drawable = std::make_shared<MarkdownEmptySpaceDelegate>(0);
+    }
+  }
   drawable->Measure({.width_ = limits.width_,
                      .width_mode_ = tttext::LayoutMode::kAtMost,
                      .height_ = limits.height_,
@@ -30,6 +68,7 @@ void LayoutPlaceholder::AppendToParagraph(
   if (IsGhost()) {
     paragraph.AddGhostShapeRun(&style_, std::move(drawable));
   } else {
+    objects.push_back({index, drawable});
     paragraph.AddShapeRun(&style_, std::move(drawable), false);
   }
 }
@@ -82,12 +121,10 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
                                                  std::move(element),
                                                  ref->style_, font_size);
   }
-  const auto* image = std::get_if<Image>(&payload_);
-  if (image) {
-    if (auto drawable = LoadImage(*image, limits)) {
-      return drawable;
-    }
-  } else if (auto* formula = std::get_if<Formula>(&payload_)) {
+  if (const auto* image = std::get_if<Image>(&payload_)) {
+    return LoadImage(*image, limits);
+  }
+  if (auto* formula = std::get_if<Formula>(&payload_)) {
     if (loader) {
       auto drawable = loader->LoadFormula(formula->text_.c_str(), font_size,
                                           style_.GetForegroundColor(), width,
@@ -101,29 +138,27 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
   } else if (loader) {
     const auto* view = std::get_if<InlineView>(&payload_);
     std::shared_ptr<MarkdownDrawable> drawable;
-    bool is_block;
     if (view) {
+      if (view->is_block_) {
+        return loader->LoadInlineView(view->id_.c_str(),
+                                      limits.block_view_width_, -1);
+      }
       drawable = loader->LoadInlineView(view->id_.c_str(), width, -1);
-      is_block = view->is_block_;
     } else {
       const auto& replacement = std::get<Replacement>(payload_);
       auto result = loader->LoadReplacementView(
           replacement.data_, replacement.node_id_, width, limits.height_);
       drawable = std::move(result.view_);
-      is_block = replacement.is_block_;
-    }
-    if (drawable) {
-      if (is_block) {
+      if (drawable && replacement.is_block_) {
         return std::make_shared<BlockViewWrapper>(std::move(drawable), 0);
       }
+    }
+    if (drawable) {
       return std::make_shared<MarkdownInlineViewWrapper>(
           std::move(drawable), font_size, view != nullptr);
     }
   }
-  if (!alt_text_.empty() && (!image || image->image_style_.enable_alt_text_)) {
-    return MarkdownTextDelegate::FromText(context, alt_text_, style_);
-  }
-  return std::make_shared<MarkdownEmptySpaceDelegate>(0);
+  return nullptr;
 }
 
 }  // namespace serval::markdown

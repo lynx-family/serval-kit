@@ -330,7 +330,8 @@ MeasureResult ImageWithCaption::OnMeasure(MeasureSpec spec) {
   height_ = image_->GetDescent() - image_->GetAscent() + content_height;
   return {.width_ = width_, .height_ = height_, .baseline_ = height_};
 }
-void ImageWithCaption::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
+
+float ImageWithCaption::ContentLeft(float width) const {
   auto align = align_;
   if (align == MarkdownTextAlign::kStart || align == MarkdownTextAlign::kEnd) {
     const bool is_rtl =
@@ -339,25 +340,26 @@ void ImageWithCaption::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
                 ? MarkdownTextAlign::kRight
                 : MarkdownTextAlign::kLeft;
   }
-  float image_x_offset = x;
   if (align == MarkdownTextAlign::kLeft) {
-  } else if (align == MarkdownTextAlign::kRight) {
-    image_x_offset += std::max(0.f, width_ - image_->GetAdvance());
-  } else {
-    image_x_offset += std::max(0.f, (width_ - image_->GetAdvance()) / 2);
+    return 0;
   }
-  const float image_y_offset =
-      y + (caption_position_ == MarkdownCaptionPosition::kBottom
-               ? 0
-               : region_->GetPageHeight());
-  image_->Draw(canvas, image_x_offset, image_y_offset);
-  float text_x_offset = x;
-  if (align == MarkdownTextAlign::kLeft) {
-  } else if (align == MarkdownTextAlign::kRight) {
-    text_x_offset += std::max(0.f, (width_ - region_->GetPageWidth()));
-  } else {
-    text_x_offset += std::max(0.f, (width_ - region_->GetPageWidth()) / 2);
-  }
+  const float remaining = std::max(0.f, width_ - width);
+  return align == MarkdownTextAlign::kRight ? remaining : remaining / 2;
+}
+
+float ImageWithCaption::ImageTop() const {
+  return caption_position_ == MarkdownCaptionPosition::kBottom
+             ? 0
+             : region_->GetPageHeight();
+}
+
+void ImageWithCaption::Align(float x, float y) {
+  image_->Align(x + ContentLeft(image_->GetAdvance()), y + ImageTop());
+}
+
+void ImageWithCaption::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
+  image_->Draw(canvas, x + ContentLeft(image_->GetAdvance()), y + ImageTop());
+  const float text_x_offset = x + ContentLeft(region_->GetPageWidth());
   const float text_y_offset =
       y + (caption_position_ == MarkdownCaptionPosition::kBottom
                ? image_->GetDescent() - image_->GetAscent()

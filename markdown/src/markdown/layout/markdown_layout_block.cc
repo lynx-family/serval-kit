@@ -26,6 +26,7 @@ void LayoutBlock::ClearLayout() {
   if (dirty_) {
     return;
   }
+  origin_ = {};
   box_ = {};
   dirty_ = true;
   for (auto* child = GetFirstChild(); child && !child->IsInline();
@@ -36,6 +37,24 @@ void LayoutBlock::ClearLayout() {
 
 LayoutContent LayoutBlock::MeasureContent(const LayoutConstraints&) {
   return {.layout_children_ = HasContent()};
+}
+
+void LayoutBlock::Align(PointF document_origin) {
+  const auto* parent = static_cast<const LayoutBlock*>(GetParent());
+  const auto parent_origin = parent ? parent->GetOrigin() : document_origin;
+  const auto& border = box_.border_rect_;
+  origin_ = parent_origin + PointF{border.GetLeft(), border.GetTop()};
+  AlignContent(document_origin);
+}
+
+void LayoutBlock::AlignContent(PointF document_origin) {
+  // Child border boxes already include their parent's insets and list column.
+  for (auto* node = GetFirstChild(); node; node = node->GetNext()) {
+    auto& child = *static_cast<LayoutBlock*>(node);
+    if (child.box_.placed_) {
+      child.Align(document_origin);
+    }
+  }
 }
 
 void LayoutBlock::ApplyRenderStyle(RenderBlock& block) const {
@@ -116,6 +135,7 @@ void LayoutBlock::LayoutChildren(LayoutContent& content,
     auto& box = child.box_;
     content.overflow_ = box.overflow_;
     if (box.placed_) {
+      content.has_block_view_ |= box.has_block_view_;
       auto& rect = box.border_rect_;
       rect.OffsetTo(insets.left_ + margin.left_, insets.top_ + top);
       // Negative margins can reduce the height of a nonempty group to zero.
@@ -181,6 +201,11 @@ int32_t LayoutBlock::LayoutSubtree(LayoutConstraints limits,
     return 0;
   }
 
+  box_.has_block_view_ = content.has_block_view_;
+  if (content.has_block_view_ &&
+      GetSyntaxType() == MarkdownSyntaxType::kSource) {
+    content.width_ = limits.width_;
+  }
   content.width_ = std::max(content.width_, box_style_.min_width_);
   if (!scroll_x_ || box_style_.max_width_ > 0) {
     content.width_ = std::min(

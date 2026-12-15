@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "markdown/element/markdown_attachments.h"
+#include "markdown/element/markdown_drawable.h"
 
 namespace serval::markdown {
 namespace {
@@ -98,6 +99,14 @@ void RenderParagraph::DrawContent(tttext::ICanvasHelper* canvas,
       drawer.DrawTextLine(line, 0,
                           std::min(limit, line->GetEndCharPos()) - start);
     }
+  }
+  const auto origin = GetOrigin();
+  for (const auto& view : block_views_) {
+    if (view.char_index_ >= max_char_count) {
+      break;
+    }
+    view.drawable_->Draw(canvas, view.rect_.GetLeft() - origin.x_,
+                         view.rect_.GetTop() - origin.y_);
   }
   DrawAttachments(canvas, context, AttachmentLayer::kForeGround, end);
 }

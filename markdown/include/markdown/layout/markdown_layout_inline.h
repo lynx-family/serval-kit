@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "markdown/layout/markdown_layout_node.h"
 #include "markdown/style/markdown_style.h"
@@ -21,10 +22,15 @@ namespace serval::markdown {
 struct LayoutConstraints;
 class MarkdownDrawable;
 
+struct LayoutObject {
+  uint32_t char_index_;
+  std::shared_ptr<MarkdownDrawable> drawable_;
+  // Only block views have a separate, column-sized run owned by the paragraph.
+  tttext::RunDelegate* block_slot_{nullptr};
+};
+
 class LayoutInline : public LayoutNode {
  public:
-  virtual void AppendToParagraph(tttext::Paragraph& paragraph,
-                                 const LayoutConstraints& limits) const = 0;
   tttext::Style style_;
 
  protected:
@@ -37,8 +43,7 @@ class LayoutText final : public LayoutInline {
   LayoutText(const tttext::Style& style, std::string text)
       : LayoutInline(LayoutNodeType::kText, style), text_(std::move(text)) {}
 
-  void AppendToParagraph(tttext::Paragraph& paragraph,
-                         const LayoutConstraints& limits) const override;
+  void AppendToParagraph(tttext::Paragraph& paragraph) const;
   std::string text_;
 };
 
@@ -91,8 +96,14 @@ class LayoutPlaceholder final : public LayoutInline {
            std::holds_alternative<DoubleBracketRef>(payload_);
   }
 
+  bool IsBlockView() const {
+    const auto* view = std::get_if<InlineView>(&payload_);
+    return view && view->is_block_;
+  }
+
   void AppendToParagraph(tttext::Paragraph& paragraph,
-                         const LayoutConstraints& limits) const override;
+                         const LayoutConstraints& limits,
+                         std::vector<LayoutObject>& objects) const;
   Payload payload_;
   std::string alt_text_;
 

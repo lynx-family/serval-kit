@@ -227,24 +227,41 @@ TEST(MarkdownRenderTreeTest, FlattensPlainGroupsAndPreservesPaintOrder) {
   tail->line_style_.width_ = 3;
 
   layout.Layout({200, 200, -1, context.get()});
+  layout.Align({100, 50});
   auto tree = layout.BuildRenderTree();
   const auto* page = tree->GetRoot();
   ASSERT_EQ(tree->GetNodeCount(), 5u);
+  EXPECT_EQ(page->GetOrigin(), (PointF{103, 52}));
   ASSERT_EQ(page->GetChildCount(), 3);
   const auto* paragraph = page->GetFirstChild();
   ASSERT_EQ(paragraph->GetType(), RenderNodeType::kParagraph);
   EXPECT_EQ(paragraph->GetRect(), RectF(28, 18, 32, 10));
   EXPECT_EQ(paragraph->GetPageOrigin(), (PointF{31, 20}));
+  EXPECT_EQ(paragraph->GetOrigin(), text->GetContentOrigin());
+  EXPECT_EQ(paragraph->GetOrigin(), (PointF{131, 70}));
   const auto* block = paragraph->GetNext();
   ASSERT_EQ(block->GetType(), RenderNodeType::kBlock);
   EXPECT_EQ(block->GetRect(), RectF(27, 35, 170, 13));
+  EXPECT_EQ(block->GetOrigin(), painted->GetOrigin());
   ASSERT_EQ(block->GetChildCount(), 1);
   const auto* divider = block->GetFirstChild();
   EXPECT_EQ(divider->GetRect(), RectF(10, 11, 160, 2));
   EXPECT_EQ(divider->GetPageOrigin(), (PointF{40, 48}));
+  EXPECT_EQ(divider->GetOrigin(), (PointF{140, 98}));
   EXPECT_EQ(block->GetNext(), page->GetLastChild());
   EXPECT_EQ(page->GetLastChild()->GetRect(), RectF(5, 51, 192, 3));
   EXPECT_EQ(split->GetLayoutBox().border_rect_, RectF(3, 5, 160, 2));
+
+  layout.Align({10, 20});
+  auto realigned = layout.BuildRenderTree();
+  ASSERT_EQ(realigned->GetNodeCount(), tree->GetNodeCount());
+  for (size_t i = 0; i < tree->GetNodeCount(); ++i) {
+    const auto* before = tree->GetNode(i);
+    const auto* after = realigned->GetNode(i);
+    EXPECT_EQ(before->GetPageOrigin(), after->GetPageOrigin());
+    EXPECT_EQ(before->GetOrigin(), (before->GetPageOrigin() + PointF{100, 50}));
+    EXPECT_EQ(after->GetOrigin(), (after->GetPageOrigin() + PointF{10, 20}));
+  }
 }
 
 TEST(MarkdownRenderTreeTest, SnapshotsLaidOutCharRangesAcrossFlattenedGroups) {
