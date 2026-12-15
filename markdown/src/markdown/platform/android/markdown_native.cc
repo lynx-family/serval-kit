@@ -18,6 +18,7 @@
 #include "markdown/platform/android/markdown_java_canvas_helper.h"
 #include "markdown/platform/android/markdown_platform_android.h"
 #include "markdown/utils/markdown_screen_metrics.h"
+#include "markdown/utils/markdown_string_utils.h"
 #include "markdown/view/markdown_view.h"
 #include "markdown/view/markdown_view_gesture.h"
 #include "markdown/view/markdown_view_measurer.h"
@@ -133,6 +134,16 @@ jbyteArray CreateMeasureResultBuffer(JNIEnv* env, serval::markdown::SizeF size,
       static_cast<jsize>(writer.GetSize()));
 }
 
+static std::string ReadMarkdownContent(JNIEnv* env, jstring content) {
+  // JNI's modified UTF-8 is not valid Textra input. Replace embedded NULs
+  // before passing the content through the Markdown parser.
+  const auto length = env->GetStringLength(content);
+  std::u16string text(length, u'\0');
+  env->GetStringRegion(content, 0, length,
+                       reinterpret_cast<jchar*>(text.data()));
+  return serval::markdown::U16StringToU8(text, u'\ufffd');
+}
+
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_lynx_markdown_MarkdownMeasurer_nativeMeasureLegacy(
     JNIEnv* env, jclass clazz, jstring markdown, jbyteArray style,
@@ -154,10 +165,7 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeMeasureLegacy(
     }
   }
   if (markdown != nullptr) {
-    const auto length = env->GetStringUTFLength(markdown);
-    const auto* chars = env->GetStringUTFChars(markdown, nullptr);
-    measurer.SetContent({chars, static_cast<size_t>(length)});
-    env->ReleaseStringUTFChars(markdown, chars);
+    measurer.SetContent(ReadMarkdownContent(env, markdown));
   }
   measurer.SetTextMaxLines(max_lines);
   MeasureSpec spec{
@@ -244,10 +252,7 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeSetContent(JNIEnv* env,
   if (markdown_view == nullptr || content == nullptr) {
     return;
   }
-  auto length = env->GetStringUTFLength(content);
-  auto* chars = env->GetStringUTFChars(content, nullptr);
-  markdown_view->SetContent({chars, static_cast<size_t>(length)});
-  env->ReleaseStringUTFChars(content, chars);
+  markdown_view->SetContent(ReadMarkdownContent(env, content));
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_lynx_markdown_MarkdownMeasurer_nativeMarkDirty(JNIEnv* env,

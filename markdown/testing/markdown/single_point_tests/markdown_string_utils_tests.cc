@@ -7,6 +7,11 @@
 
 namespace serval::markdown {
 
+TEST(MarkdownStringUtilsTest, Utf16PreservesNulAndReplacesTrailingSurrogate) {
+  const std::u16string text = {u'\0', u'é', u'文', 0xd800};
+  EXPECT_EQ(U16StringToU8(text), std::string(1, '\0') + "é文\ufffd");
+}
+
 TEST(MarkdownStringUtilsTest, TrimAndToLower) {
   EXPECT_EQ(Trim(" \tHello World\n"), "Hello World");
   EXPECT_EQ(ToLower("LiNeAr-GrAdIeNt"), "linear-gradient");

@@ -70,6 +70,24 @@ std::u16string U32StringToU16(std::u32string_view u32_string) {
   return u16;
 }
 
+void AppendUtf8(std::string& utf8, uint32_t codepoint) {
+  if (codepoint <= 0x7F) {
+    utf8.push_back(static_cast<char>(codepoint));
+  } else if (codepoint <= 0x7FF) {
+    utf8.push_back(static_cast<char>(0xC0 | (codepoint >> 6)));
+    utf8.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+  } else if (codepoint <= 0xFFFF) {
+    utf8.push_back(static_cast<char>(0xE0 | (codepoint >> 12)));
+    utf8.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
+    utf8.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+  } else {
+    utf8.push_back(static_cast<char>(0xF0 | (codepoint >> 18)));
+    utf8.push_back(static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F)));
+    utf8.push_back(static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F)));
+    utf8.push_back(static_cast<char>(0x80 | (codepoint & 0x3F)));
+  }
+}
+
 }  // namespace
 
 bool StringToFloat(const std::string& input, float& output,
@@ -196,47 +214,41 @@ std::u16string U8StringToU16(std::string_view u8_string) {
 }
 
 std::string U16StringToU8(std::u16string_view u16_string) {
-  std::u32string codepoints;
-  codepoints.reserve(u16_string.size());
+  return U16StringToU8(u16_string, u'\0');
+}
+
+std::string U16StringToU8(std::u16string_view u16_string,
+                          char16_t nul_replacement) {
+  std::string utf8;
+  utf8.reserve(u16_string.size());
   for (size_t i = 0; i < u16_string.size(); ++i) {
     uint32_t codepoint = u16_string[i];
-    if (codepoint >= 0xD800 && codepoint <= 0xDBFF) {
-      if (i + 1 == u16_string.size()) {
-        continue;
-      }
+    if (codepoint >= 0xD800 && codepoint <= 0xDBFF &&
+        i + 1 < u16_string.size()) {
       const uint32_t low = u16_string[i + 1];
-      if (low < 0xDC00 || low > 0xDFFF) {
-        continue;
+      if (low >= 0xDC00 && low <= 0xDFFF) {
+        codepoint = ((codepoint - 0xD800) << 10) + (low - 0xDC00) + 0x10000;
+        ++i;
       }
-      codepoint = ((codepoint - 0xD800) << 10) + (low - 0xDC00) + 0x10000;
-      ++i;
     }
-    codepoints.push_back(static_cast<char32_t>(codepoint));
+    if (codepoint >= 0xD800 && codepoint <= 0xDFFF) {
+      codepoint = U'\ufffd';
+    } else if (codepoint == 0) {
+      codepoint = nul_replacement;
+    }
+    AppendUtf8(utf8, codepoint);
   }
-  return U32StringToU8(codepoints);
+  return utf8;
 }
 
 std::string U32StringToU8(std::u32string_view u32_string) {
   std::string utf8;
   utf8.reserve(u32_string.size());
   for (uint32_t utf32 : u32_string) {
-    if (utf32 <= 0x7F) {
-      utf8.push_back(static_cast<char>(utf32));
-    } else if (utf32 <= 0x7FF) {
-      utf8.push_back(static_cast<char>(0xC0 | ((utf32 >> 6u) & 0x1Fu)));
-      utf8.push_back(static_cast<char>(0x80 | (utf32 & 0x3Fu)));
-    } else if (utf32 <= 0xFFFF) {
-      utf8.push_back(static_cast<char>(0xE0 | ((utf32 >> 12u) & 0x0Fu)));
-      utf8.push_back(static_cast<char>(0x80 | ((utf32 >> 6u) & 0x3Fu)));
-      utf8.push_back(static_cast<char>(0x80 | (utf32 & 0x3Fu)));
-    } else if (utf32 <= 0x10FFFF) {
-      utf8.push_back(static_cast<char>(0xF0 | ((utf32 >> 18u) & 0x07u)));
-      utf8.push_back(static_cast<char>(0x80 | ((utf32 >> 12u) & 0x3Fu)));
-      utf8.push_back(static_cast<char>(0x80 | ((utf32 >> 6u) & 0x3Fu)));
-      utf8.push_back(static_cast<char>(0x80 | (utf32 & 0x3Fu)));
-    } else {
+    if (utf32 > 0x10FFFF) {
       return "";
     }
+    AppendUtf8(utf8, utf32);
   }
   return utf8;
 }
