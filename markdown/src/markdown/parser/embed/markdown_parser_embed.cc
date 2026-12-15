@@ -1664,8 +1664,9 @@ void MarkdownParserEmbed::ParsePlainText(const char* src, int size) {
     auto para_element = std::make_unique<MarkdownParagraphElement>();
     para_element->SetBlockStyle(style.block_);
     para_element->SetCharStart(char_count);
-    auto char_count_after = char_count + para->CharCount();
-    para_element->SetCharCount(char_count_after);
+    const auto line_length = para->CharCount();
+    para_element->SetCharCount(line_length);
+    const auto char_count_after = char_count + line_length;
     para_element->SetMarkdownSourceRange(
         {static_cast<int32_t>(char_count),
          static_cast<int32_t>(char_count_after)});

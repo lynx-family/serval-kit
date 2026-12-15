@@ -367,6 +367,47 @@ TEST(MarkdownViewMeasurerTest, MeasurePlainTextBasic) {
   EXPECT_LE(size.width_, 200);
 }
 
+TEST(MarkdownViewMeasurerTest, PaintRangeAcrossPlainTextParagraphs) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  testing::MockMarkdownResourceLoader loader;
+  MarkdownViewMeasurer measurer(context, &loader);
+  measurer.SetSourceType(SourceType::kPlainText);
+  measurer.SetContent("abc\ndef\nghi");
+  measurer.Measure({});
+  auto document = measurer.GetDocument();
+  auto style = document->GetStyle().normal_text_.base_;
+  style.color_ = 0xff112233;
+  document->ApplyStyleInRange(style, {0, 11});
+
+  testing::MockMarkdownCanvas canvas(&loader);
+  MarkdownDrawer drawer(&canvas, context.get());
+  canvas.StartPaint();
+  drawer.DrawPage(*document->GetPage());
+  canvas.EndPaint();
+  ASSERT_EQ(canvas.GetJson().Size(), 1u);
+  std::string painted;
+  for (const auto& op : canvas.GetJson()[0].GetArray()) {
+    if (std::string_view(op["op"].GetString()) != "glyphs")
+      continue;
+    EXPECT_EQ(op["painter"]["fill_color"].GetUint(), 0xff112233u)
+        << op["text"].GetString();
+    painted += op["text"].GetString();
+  }
+  EXPECT_EQ(painted, "abcdefghi");
+}
+
+TEST(MarkdownViewMeasurerTest, Utf16ContentPreservesFollowingParagraph) {
+  MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
+  std::u16string content = u"ok **test** ";
+  content += {0, 0xd800, u'X', 0xdc00};
+  content += u" \U0001f600\n\ntail";
+  measurer.SetContent(U16StringToU8(content, u'\ufffd'));
+  measurer.Measure({});
+  EXPECT_EQ(measurer.GetDocument()->GetLineTexts(),
+            (std::vector<std::string>{"ok test \ufffd\ufffdX\ufffd \U0001f600",
+                                      "tail"}));
+}
+
 TEST(MarkdownViewMeasurerTest, SettersPreservePreviouslyMeasuredDocument) {
   MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
   measurer.SetContent("original content");
