@@ -135,13 +135,12 @@ jbyteArray CreateMeasureResultBuffer(JNIEnv* env, serval::markdown::SizeF size,
 }
 
 static std::string ReadMarkdownContent(JNIEnv* env, jstring content) {
-  // JNI's modified UTF-8 is not valid Textra input. Replace embedded NULs
-  // before passing the content through the Markdown parser.
+  // Read UTF-16 so Textra receives standard UTF-8 instead of JNI modified UTF-8.
   const auto length = env->GetStringLength(content);
   std::u16string text(length, u'\0');
   env->GetStringRegion(content, 0, length,
                        reinterpret_cast<jchar*>(text.data()));
-  return serval::markdown::U16StringToU8(text, u'\ufffd');
+  return serval::markdown::U16StringToU8(text);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL

@@ -214,11 +214,6 @@ std::u16string U8StringToU16(std::string_view u8_string) {
 }
 
 std::string U16StringToU8(std::u16string_view u16_string) {
-  return U16StringToU8(u16_string, u'\0');
-}
-
-std::string U16StringToU8(std::u16string_view u16_string,
-                          char16_t nul_replacement) {
   std::string utf8;
   utf8.reserve(u16_string.size());
   for (size_t i = 0; i < u16_string.size(); ++i) {
@@ -231,10 +226,8 @@ std::string U16StringToU8(std::u16string_view u16_string,
         ++i;
       }
     }
-    if (codepoint >= 0xD800 && codepoint <= 0xDFFF) {
-      codepoint = U'\ufffd';
-    } else if (codepoint == 0) {
-      codepoint = nul_replacement;
+    if (codepoint == 0 || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
+      continue;
     }
     AppendUtf8(utf8, codepoint);
   }

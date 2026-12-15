@@ -401,11 +401,10 @@ TEST(MarkdownViewMeasurerTest, Utf16ContentPreservesFollowingParagraph) {
   std::u16string content = u"ok **test** ";
   content += {0, 0xd800, u'X', 0xdc00};
   content += u" \U0001f600\n\ntail";
-  measurer.SetContent(U16StringToU8(content, u'\ufffd'));
+  measurer.SetContent(U16StringToU8(content));
   measurer.Measure({});
   EXPECT_EQ(measurer.GetDocument()->GetLineTexts(),
-            (std::vector<std::string>{"ok test \ufffd\ufffdX\ufffd \U0001f600",
-                                      "tail"}));
+            (std::vector<std::string>{"ok test X \U0001f600", "tail"}));
 }
 
 TEST(MarkdownViewMeasurerTest, SettersPreservePreviouslyMeasuredDocument) {
