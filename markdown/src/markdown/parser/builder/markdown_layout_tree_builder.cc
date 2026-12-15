@@ -388,9 +388,10 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
       !is_code && node.GetChildCount() == 1
           ? static_cast<const MarkdownDomNode*>(node.GetFirstChild())
           : nullptr;
+  const bool single_child_paragraph =
+      only_child && node.GetType() == Type::kParagraph;
   MarkdownLayoutInlineBuilder inlines(*this, paragraph);
-  if (only_child && node.GetType() == Type::kParagraph &&
-      only_child->GetType() == Type::kDoubleBraces) {
+  if (single_child_paragraph && only_child->GetType() == Type::kDoubleBraces) {
     const auto& braces = style_.double_braces_;
     ApplyStandaloneStyle(*paragraph, braces.base_, braces.block_,
                          braces.border_, braces.background_);
@@ -407,6 +408,18 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
     if (only_child && only_child->GetType() == Type::kInlineHtml) {
       ApplyParagraphTag(static_cast<const MarkdownDomHtmlNode&>(*only_child),
                         *paragraph);
+    } else if (single_child_paragraph &&
+               only_child->GetType() == Type::kImage) {
+      // Inline and block views also use the image syntax.
+      const auto* run =
+          static_cast<const LayoutPlaceholder*>(paragraph->GetFirstChild());
+      if (std::holds_alternative<LayoutPlaceholder::Image>(run->payload_)) {
+        paragraph->paragraph_style_.SetHorizontalAlign(
+            tttext::ParagraphHorizontalAlignment::kCenter);
+        paragraph->paragraph_style_.SetVerticalAlign(
+            tttext::ParagraphVerticalAlignment::kCenter);
+        paragraph->last_line_alignment_.reset();
+      }
     }
   }
   if (node.IsTight()) {

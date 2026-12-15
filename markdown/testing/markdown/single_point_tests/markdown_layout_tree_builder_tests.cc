@@ -1574,5 +1574,48 @@ TEST(MarkdownLayoutTreeBuilderTest, ImageCaptionInheritsInlineStyle) {
   EXPECT_EQ(image->style_.GetForegroundColor(), 0xff123456u);
 }
 
+TEST(MarkdownLayoutTreeBuilderTest, CentersSingleImageParagraphAtBuildTime) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = MakeStyle();
+  style.normal_text_.base_.text_align_ = MarkdownTextAlign::kJustify;
+  style.normal_text_.base_.last_line_alignment_ = MarkdownTextAlign::kRight;
+  style.image_.size_.width_ = 20;
+  style.image_.size_.height_ = 10;
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("![alt](img)"),
+                                               style, context.get());
+  const auto* paragraph =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  EXPECT_EQ(paragraph->paragraph_style_.GetHorizontalAlign(),
+            tttext::ParagraphHorizontalAlignment::kCenter);
+  EXPECT_EQ(paragraph->paragraph_style_.GetVerticalAlign(),
+            tttext::ParagraphVerticalAlignment::kCenter);
+  for (float width : {100.f, 200.f}) {
+    tree->Layout({width, 100, -1, context.get()});
+    const auto* line = paragraph->GetFirstLine();
+    ASSERT_NE(line, nullptr);
+    EXPECT_FLOAT_EQ(line->GetLineLeft(), (width - 20) / 2);
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, KeepsAlignmentUnlessOnlyChildIsAnImage) {
+  auto style = MakeStyle();
+  style.normal_text_.base_.text_align_ = MarkdownTextAlign::kRight;
+  style.h1_.base_.text_align_ = MarkdownTextAlign::kRight;
+  for (const auto* input :
+       {"text ![a](img)", "![a](img)![b](img)", "[![a](img)](url)",
+        "# ![a](img)", "![a](inlineview://badge)", "![a](blockview://card)"}) {
+    SCOPED_TRACE(input);
+    MarkdownParserDiscount parser;
+    auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse(input), style);
+    const auto* paragraph =
+        static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+    EXPECT_EQ(paragraph->paragraph_style_.GetHorizontalAlign(),
+              tttext::ParagraphHorizontalAlignment::kRight);
+  }
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing
