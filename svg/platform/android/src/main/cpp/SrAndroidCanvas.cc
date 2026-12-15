@@ -76,48 +76,6 @@ static inline void CopyTransformArray(const std::array<float, 6>& src,
   }
 }
 
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeFillPaintModel_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeStrokePaintModel_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeStopModel_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_op_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeMutablePath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeRectPath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeCirclePath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeLinePath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeEllipsePath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makePolygonPath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makePolyLinePath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makePath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeStrokePath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeTransformedStrokePath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_setFillType_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeLinearGradient_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeRadialGradient_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_setViewBox_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_save_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_restore_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_translate_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_transform_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_draw_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_draw_image_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_clipPath_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_clipRect_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_saveLayer_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_restoreLayer_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_beginOpacityLayer_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_beginFilterLayer_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_endFilterLayer_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_beginMaskLayer_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_beginMaskContentLayer_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_endMaskContentLayer_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_endMaskLayer_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_calculatePathBoundsArray_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_applyTransform_ = 0;
-
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_makeSpanStringBuilder_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRenderEngine_appendSpan_ = 0;
-intptr_t SrAndroidCanvas::g_SVGRender_drawText_ = 0;
-
 void SrAndroidCanvas::SetViewBox(float x, float y, float width, float height) {
   JavaLocalRef<jclass> j_render_clazz = GetClass(jni_env_, j_render_);
   if (j_render_clazz.IsNull()) {

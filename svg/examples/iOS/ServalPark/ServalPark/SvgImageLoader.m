@@ -4,9 +4,10 @@
 
 #import "SvgImageLoader.h"
 
+#import <ServalSVG/SrSVGView.h>
+
 @interface SvgImageLoader ()
 
-@property(nonatomic, strong) NSMutableDictionary<NSString*, UIImage*>* cache;
 @property(nonatomic, strong)
     NSMutableDictionary<NSString*, NSHashTable<UIView*>*>* pending;
 @property(nonatomic, strong) NSMutableSet<NSString*>* failed;
@@ -19,7 +20,7 @@
 - (instancetype)init {
   self = [super init];
   if (self) {
-    _cache = [NSMutableDictionary dictionary];
+    _cache = [[SrSVGImageCache alloc] init];
     _pending = [NSMutableDictionary dictionary];
     _failed = [NSMutableSet set];
     NSURLSessionConfiguration* configuration =
@@ -41,7 +42,7 @@
   if (href.length == 0 || [self.failed containsObject:href]) {
     return nil;
   }
-  UIImage* cached = self.cache[href];
+  UIImage* cached = [self.cache imageForHref:href];
   if (cached) {
     return cached;
   }
@@ -58,7 +59,7 @@
     }
     UIImage* image = data.length > 0 ? [UIImage imageWithData:data] : nil;
     if (image) {
-      self.cache[href] = image;
+      [self.cache setImage:image forHref:href];
     } else {
       [self.failed addObject:href];
       NSLog(@"Failed to decode embedded SVG image.");
@@ -128,9 +129,13 @@
           errorMessage ?: @"No image data.");
     return;
   }
-  self.cache[href] = image;
+  [self.cache setImage:image forHref:href];
   for (UIView* view in listeners) {
-    [view setNeedsDisplay];
+    if ([view isKindOfClass:SrSVGView.class]) {
+      [(SrSVGView*)view invalidateResources];
+    } else {
+      [view setNeedsDisplay];
+    }
   }
 }
 

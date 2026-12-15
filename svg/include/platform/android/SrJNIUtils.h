@@ -6,6 +6,7 @@
 #define SVG_INCLUDE_PLATFORM_ANDROID_SRJNIUTILS_H_
 
 #include <jni.h>
+#include <atomic>
 #include <string>
 
 #include "platform/android/SrScopedJavaRef.h"
@@ -13,6 +14,8 @@
 namespace serval {
 namespace svg {
 namespace android {
+
+using CachedMethodId = std::atomic<jmethodID>;
 
 enum MethodType {
   STATIC_METHOD,
@@ -32,7 +35,7 @@ jmethodID GetMethod(JNIEnv* env, jclass clazz, MethodType type,
 
 jmethodID GetMethod(JNIEnv* env, jclass clazz, MethodType type,
                     const char* method_name, const char* jni_signature,
-                    intptr_t* method_id);
+                    CachedMethodId* method_id);
 
 bool HasException(JNIEnv* env);
 

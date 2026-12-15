@@ -4,11 +4,15 @@
 
 #import <UIKit/UIKit.h>
 
+@class SrSVGImageCache;
+
 NS_ASSUME_NONNULL_BEGIN
 
 @interface SvgImageLoader : NSObject
 
-// For the demo's main-thread SrSVG bitmap preview, not background renders.
+@property(nonatomic, strong, readonly) SrSVGImageCache* cache;
+
+// Used by the demo on the main thread after the SVG draw finishes.
 // Remote images return nil until ready, then redraw each requesting view.
 - (nullable UIImage*)imageForHref:(nullable NSString*)href view:(UIView*)view;
 - (void)clearCallbacks;

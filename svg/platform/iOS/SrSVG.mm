@@ -63,6 +63,7 @@ static void SrSVGApplyDefaultColor(SrSVGDOM& svgDom, NSString* color) {
                              andColor:(NSString*)color
                          renderAtTime:(BOOL)renderAtTime
                               seconds:(NSTimeInterval)seconds
+                           staticOnly:(BOOL)staticOnly
                           andCallback:(SrSvgImageCallback)imageCb
                                result:(SrSVGRenderResult* _Nullable* _Nullable)
                                           result;
@@ -125,6 +126,7 @@ static void SrSVGApplyDefaultColor(SrSVGDOM& svgDom, NSString* color) {
                                 andColor:color
                             renderAtTime:NO
                                  seconds:0
+                              staticOnly:NO
                              andCallback:imageCb
                                   result:result];
 }
@@ -141,6 +143,7 @@ static void SrSVGApplyDefaultColor(SrSVGDOM& svgDom, NSString* color) {
                                 andColor:color
                             renderAtTime:YES
                                  seconds:seconds
+                              staticOnly:NO
                              andCallback:imageCb
                                   result:result];
 }
@@ -150,6 +153,7 @@ static void SrSVGApplyDefaultColor(SrSVGDOM& svgDom, NSString* color) {
                              andColor:(NSString*)color
                          renderAtTime:(BOOL)renderAtTime
                               seconds:(NSTimeInterval)seconds
+                           staticOnly:(BOOL)staticOnly
                           andCallback:(SrSvgImageCallback)imageCb
                                result:(SrSVGRenderResult* _Nullable* _Nullable)
                                           result {
@@ -165,6 +169,13 @@ static void SrSVGApplyDefaultColor(SrSVGDOM& svgDom, NSString* color) {
       !serval::svg::parser::SrSVGTraversalState::OffscreenPixels(size.width,
                                                                  size.height))
     return nil;
+  std::vector<SrSVGDiagnostic> diagnostics;
+  // Keep this draw's DOM alive across concurrent or reentrant draws.
+  auto svgDom = SrSVGParseSVGStringDoc(dataString, &diagnostics);
+  self.parsedDocumentHasAnimations = svgDom && svgDom->HasAnimations();
+  if (staticOnly && (!svgDom || self.parsedDocumentHasAnimations)) {
+    return nil;
+  }
   CGColorSpaceRef cgColorSpace = CGColorSpaceCreateDeviceRGB();
   if (!cgColorSpace)
     return nil;
@@ -181,10 +192,6 @@ static void SrSVGApplyDefaultColor(SrSVGDOM& svgDom, NSString* color) {
   // Translate and flip the coordinate system, moving the drawing origin from the bottom-left to the top-left, while changing the Y-axis from incrementing upwards to incrementing downwards.
   CGContextTranslateCTM(cgContext, 0, size.height);
   CGContextScaleCTM(cgContext, 1, -1);
-  std::vector<SrSVGDiagnostic> diagnostics;
-  // Keep this draw's DOM alive across concurrent or reentrant draws.
-  auto svgDom = SrSVGParseSVGStringDoc(dataString, &diagnostics);
-  self.parsedDocumentHasAnimations = svgDom && svgDom->HasAnimations();
   if (svgDom) {
     SrSVGApplyDefaultColor(*svgDom, color);
     SrIOSCanvas canvas(cgContext, imageCb);
@@ -207,6 +214,24 @@ static void SrSVGApplyDefaultColor(SrSVGDOM& svgDom, NSString* color) {
     *result = SrSVGMakeRenderResult(diagnostics);
   }
   return renderImage;
+}
+
++ (UIImage*)renderStaticImageWithData:(NSData*)data
+                                 size:(CGSize)size
+                                color:(NSString*)color
+                        imageCallback:(SrSvgImageCallback)imageCb
+                        hasAnimations:(BOOL*)hasAnimations {
+  SrSVG* renderer = [[self alloc] init];
+  UIImage* image = [renderer getSrSvgDrawImageWithData:data
+                                               andSize:size
+                                              andColor:color
+                                          renderAtTime:NO
+                                               seconds:0
+                                            staticOnly:YES
+                                           andCallback:imageCb
+                                                result:nullptr];
+  *hasAnimations = renderer.hasAnimations;
+  return image;
 }
 
 - (BOOL)hasAnimations {
