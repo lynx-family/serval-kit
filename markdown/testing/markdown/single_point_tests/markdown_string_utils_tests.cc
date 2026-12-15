@@ -7,9 +7,10 @@
 
 namespace serval::markdown {
 
-TEST(MarkdownStringUtilsTest, Utf16PreservesNulAndReplacesTrailingSurrogate) {
-  const std::u16string text = {u'\0', u'é', u'文', 0xd800};
-  EXPECT_EQ(U16StringToU8(text), std::string(1, '\0') + "é文\ufffd");
+TEST(MarkdownStringUtilsTest, Utf16SkipsNulsAndUnpairedSurrogates) {
+  const std::u16string text = {u'é',   0,      0xdc00,    u'文', 0xd800,
+                               0xd83d, 0xde00, u'\ufffd', 0xd800};
+  EXPECT_EQ(U16StringToU8(text), "é文\U0001f600\ufffd");
 }
 
 TEST(MarkdownStringUtilsTest, TrimAndToLower) {
