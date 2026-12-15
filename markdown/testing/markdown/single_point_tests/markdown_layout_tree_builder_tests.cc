@@ -1660,6 +1660,7 @@ class AlignedObject final : public MockImage {
       : MockImage(id, 12, 20, width, 100, 0), load_width_(width) {}
 
   void Align(float x, float y) override { origins_.push_back({x, y}); }
+  void SetBounds(RectF bounds) override { bounds_ = bounds; }
   MeasureResult OnMeasure(MeasureSpec spec) override {
     spec_ = spec;
     if (spec.width_mode_ == tttext::LayoutMode::kDefinite) {
@@ -1671,6 +1672,7 @@ class AlignedObject final : public MockImage {
   float load_width_;
   MeasureSpec spec_;
   std::vector<PointF> origins_;
+  RectF bounds_;
 };
 
 class AligningLoader final : public MockMarkdownResourceLoader {
@@ -2233,6 +2235,173 @@ TEST(MarkdownLayoutTreeBuilderTest, PageClipPreservesFullWidthBlockView) {
   EXPECT_EQ(ops[1]["rect"]["left"].GetFloat(), 0);
   EXPECT_EQ(ops[1]["rect"]["right"].GetFloat(), 100);
   EXPECT_GT(ops[1]["rect"]["bottom"].GetFloat(), 12);
+}
+
+MarkdownStyle TruncationViewStyle() {
+  auto style = MakeStyle();
+  style.normal_text_.base_.font_size_ = 10;
+  style.normal_text_.base_.line_height_ = 24;
+  style.truncation_.truncation_.truncation_type_ =
+      MarkdownTruncationType::kView;
+  style.truncation_.truncation_.content_ = "more";
+  return style;
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, PlacesTruncationViewAtLastParagraphWidth) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = TruncationViewStyle();
+  style.root_.block_.padding_left_ = 5;
+  style.normal_text_.block_.padding_left_ = 3;
+  style.normal_text_.block_.padding_right_ = 2;
+  style.normal_text_.base_.paragraph_space_ = 4;
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲\n\n乙丙\n\n丁"),
+                                               style, context.get());
+  EXPECT_FALSE(tree->Layout({100, 200, -1, context.get()}).overflow_);
+  EXPECT_TRUE(loader.objects_.empty());
+
+  const auto& box = tree->Layout({100, 200, 2, context.get()});
+  ASSERT_TRUE(box.overflow_);
+  ASSERT_EQ(loader.objects_.size(), 1u);
+  const auto view = loader.objects_.front();
+  EXPECT_EQ(view->src_, "more");
+  EXPECT_EQ(view->load_width_, 90);
+  EXPECT_EQ(view->spec_.width_, 90);
+  EXPECT_EQ(view->spec_.width_mode_, tttext::LayoutMode::kAtMost);
+  EXPECT_EQ(box.border_rect_.GetWidth(), 42);
+  EXPECT_EQ(box.char_range_.end_, 3);
+  const auto* last = static_cast<const LayoutParagraph*>(
+      tree->GetRoot()->GetFirstChild()->GetNext());
+  const auto* line = last->GetFirstLine();
+  const float top = 28 + line->GetLineBaseLine() - 13;
+  EXPECT_EQ(line->GetLineRight(), 32);
+
+  auto render = tree->BuildRenderTree();
+  render->UpdateTruncationBounds();
+  EXPECT_EQ(view->bounds_, RectF(28, top, 12, 20));
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  render->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  EXPECT_TRUE(view->origins_.empty());
+  EXPECT_EQ(view->bounds_, RectF(28, top, 12, 20));
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 4u);
+  EXPECT_STREQ(ops[3]["src"].GetString(), "more");
+  EXPECT_EQ(ops[3]["rect"]["left"].GetFloat(), 28);
+  EXPECT_EQ(ops[3]["rect"]["top"].GetFloat(), top);
+  canvas.StartPaint();
+  render->Draw(&canvas, context.get(), 1);
+  canvas.EndPaint();
+  EXPECT_TRUE(view->bounds_.IsEmpty());
+  tree->Align({10, 20});
+  ASSERT_EQ(view->origins_.size(), 1u);
+  EXPECT_EQ(view->origins_.front(), (PointF{38, top + 20}));
+  tree->Layout({100, 200, -1, context.get()});
+  tree->Align();
+  EXPECT_EQ(view->origins_.size(), 1u);
+  EXPECT_EQ(loader.objects_.size(), 1u);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲乙丙丁");
+  render->UpdateTruncationBounds();
+  EXPECT_EQ(view->bounds_, RectF(28, top, 12, 20));
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, TruncationViewReservesSpaceOnlyAtEnd) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = TruncationViewStyle();
+  style.normal_text_.base_.text_align_ = MarkdownTextAlign::kJustify;
+  style.normal_text_.base_.last_line_alignment_ = MarkdownTextAlign::kRight;
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲乙丙丁戊己"),
+                                               style, context.get());
+  const auto& box = tree->Layout({42, 100, 1, context.get()});
+  EXPECT_TRUE(box.overflow_);
+  ASSERT_EQ(loader.objects_.size(), 1u);
+  EXPECT_EQ(box.char_range_.end_, 3);
+  tree->Align();
+  const auto view = loader.objects_.front();
+  ASSERT_EQ(view->origins_.size(), 1u);
+  EXPECT_EQ(view->origins_.front().x_, 30);
+  auto render = tree->BuildRenderTree();
+  tree.reset();
+  MockMarkdownCanvas canvas(&loader);
+  for (int count : {2, 3}) {
+    canvas.StartPaint();
+    render->Draw(&canvas, context.get(), count);
+    canvas.EndPaint();
+    std::string text;
+    int views = 0;
+    for (const auto& op : canvas.GetJson()[0].GetArray()) {
+      if (op.HasMember("text")) {
+        text += op["text"].GetString();
+      } else if (op.HasMember("src")) {
+        EXPECT_STREQ(op["src"].GetString(), "more");
+        ++views;
+      }
+    }
+    EXPECT_EQ(text, count == 2 ? "甲乙" : "甲乙丙");
+    EXPECT_EQ(views, count == 3 ? 1 : 0);
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, SkipsUnavailableOrHiddenTruncationView) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = TruncationViewStyle();
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse("甲\n\n乙");
+  auto tree = MarkdownLayoutTreeBuilder::Build(source, style);
+  ASSERT_TRUE(tree->Layout({100, 100, 1, context.get()}).overflow_);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲");
+  MockMarkdownResourceLoader unavailable;
+  context->SetResourceLoader(&unavailable);
+  ASSERT_TRUE(tree->Layout({100, 100, 1, context.get()}).overflow_);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲");
+  context->SetResourceLoader(&loader);
+  tree->Layout({100, 100, 0, context.get()});
+  EXPECT_TRUE(loader.objects_.empty());
+  tree->Layout({10, 100, 1, context.get()});
+  tree->Align();
+  ASSERT_EQ(loader.objects_.size(), 1u);
+  EXPECT_TRUE(loader.objects_[0]->origins_.empty());
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲");
+  style.normal_text_.base_.text_overflow_ = MarkdownTextOverflow::kClip;
+  tree = MarkdownLayoutTreeBuilder::Build(source, style);
+  tree->Layout({100, 100, 1, context.get()});
+  EXPECT_EQ(loader.objects_.size(), 1u);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, TruncationViewReplacesClippedInlineView) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = TruncationViewStyle();
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("甲![](inlineview://badge)\n\n乙"), style, context.get());
+  const auto& box = tree->Layout({22, 25, -1, context.get()});
+  ASSERT_TRUE(box.overflow_);
+  ASSERT_EQ(loader.objects_.size(), 2u);
+  EXPECT_EQ(box.char_range_.end_, 1);
+  tree->Align({7, 9});
+  const auto& badge = loader.objects_[0];
+  const auto& more = loader.objects_[1];
+  EXPECT_TRUE(badge->origins_.empty());
+  ASSERT_EQ(more->origins_.size(), 1u);
+  EXPECT_EQ(more->origins_[0].x_, 17);
+  auto render = tree->BuildRenderTree();
+  const auto* last = static_cast<const RenderParagraph*>(render->GetNode(1));
+  const auto* placement = last->GetTruncationView();
+  ASSERT_NE(placement, nullptr);
+  EXPECT_EQ(placement->drawable_, more);
+  EXPECT_EQ(placement->rect_.GetLeft(), 10);
+  render->UpdateTruncationBounds();
+  EXPECT_EQ(more->bounds_, placement->rect_);
 }
 
 }  // namespace

@@ -12,22 +12,6 @@
 #include "markdown/parser/markdown_resource_loader.h"
 
 namespace serval::markdown {
-namespace {
-
-// Textra lays out the column-sized slot. RenderParagraph draws the full view.
-class BlockViewSlot final : public tttext::RunDelegate {
- public:
-  BlockViewSlot(float width, MeasureResult size) : width_(width), size_(size) {}
-  float GetAdvance() const override { return width_; }
-  float GetAscent() const override { return -size_.baseline_; }
-  float GetDescent() const override { return size_.height_ - size_.baseline_; }
-
- private:
-  float width_;
-  MeasureResult size_;
-};
-
-}  // namespace
 
 void LayoutText::AppendToParagraph(tttext::Paragraph& paragraph) const {
   paragraph.AddTextRun(&style_, text_.data(),
@@ -45,7 +29,8 @@ void LayoutPlaceholder::AppendToParagraph(
                            .width_mode_ = tttext::LayoutMode::kDefinite,
                            .height_ = limits.height_,
                            .height_mode_ = tttext::LayoutMode::kAtMost});
-    auto slot = std::make_shared<BlockViewSlot>(limits.width_, size);
+    size.width_ = limits.width_;
+    auto slot = std::make_shared<LayoutViewSlot>(size);
     objects.push_back({index, std::move(drawable), slot.get()});
     paragraph.AddShapeRun(&style_, std::move(slot), false);
     return;

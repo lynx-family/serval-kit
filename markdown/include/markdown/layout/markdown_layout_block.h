@@ -28,6 +28,7 @@ struct LayoutConstraints {
   MarkdownContext* context_{nullptr};
   // Width passed to the tree before applying any box spacing or width limits.
   float block_view_width_{0};
+  const char* truncation_view_id_{nullptr};  // Borrowed from the layout tree.
 };
 
 struct LayoutContent {
@@ -38,7 +39,7 @@ struct LayoutContent {
   bool layout_children_{false};
   int32_t char_count_{0};
   bool has_block_view_{false};
-  // Only a fully laid out final paragraph can accept a document ellipsis.
+  // Last visible paragraph that still needs a document truncation marker.
   LayoutParagraph* truncation_target_{nullptr};
 };
 
@@ -112,7 +113,8 @@ class LayoutBlock : public LayoutNode {
   friend class MarkdownLayoutTree;
   void Align(PointF document_origin);
   LayoutContent LayoutSubtree(LayoutConstraints limits, int32_t char_start);
-  void AppendTruncation(LayoutParagraph& paragraph, MarkdownContext& context);
+  void AppendTruncation(LayoutParagraph& paragraph,
+                        const LayoutConstraints& limits);
   bool FitsContentWidth() const;
   bool IsGroup() const;
   // A dirty subtree has no layout results left to clear.

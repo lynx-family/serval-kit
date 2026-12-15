@@ -64,13 +64,14 @@ class LayoutParagraph : public LayoutBlock {
 
  private:
   friend class LayoutBlock;
-  LayoutContent AppendTruncation(MarkdownContext& context);
+  LayoutContent AppendTruncation(const LayoutConstraints& limits);
   void BuildParagraph(const LayoutConstraints& limits);
   // Only placeholders depend on the width used to prepare the runs.
   std::optional<float> placeholder_width_;
   std::optional<float> block_view_width_;
   std::vector<LayoutObject> objects_;
   std::vector<BlockViewPlacement> block_views_;
+  std::shared_ptr<const TruncationPlacement> truncation_;
   std::shared_ptr<tttext::Paragraph> paragraph_;
   std::shared_ptr<tttext::LayoutRegion> region_;
 };

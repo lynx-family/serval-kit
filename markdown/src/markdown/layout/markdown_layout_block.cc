@@ -237,7 +237,7 @@ const LayoutBox& LayoutBlock::Layout(const LayoutConstraints& constraints) {
       RemainingSpace(constraints.height_, box_style_.margin_.top_);
   const auto content = LayoutSubtree(available, 0);
   if (box_.overflow_ && content.truncation_target_) {
-    AppendTruncation(*content.truncation_target_, *constraints.context_);
+    AppendTruncation(*content.truncation_target_, constraints);
   }
   box_.border_rect_.OffsetTo(box_.margin_.left_, box_.margin_.top_);
 
@@ -261,8 +261,8 @@ bool LayoutBlock::FitsContentWidth() const {
 }
 
 void LayoutBlock::AppendTruncation(LayoutParagraph& paragraph,
-                                   MarkdownContext& context) {
-  const auto result = paragraph.AppendTruncation(context);
+                                   const LayoutConstraints& limits) {
+  const auto result = paragraph.AppendTruncation(limits);
   const auto end = paragraph.GetCharRange().start_ + result.char_count_;
   // Only the last branch can lose characters or grow to fit the ellipsis.
   float width = result.width_;

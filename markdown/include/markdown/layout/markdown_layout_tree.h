@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,7 @@ class L_EXPORT MarkdownLayoutTree {
   // Use an ID issued by this tree.
   const LayoutNode* GetNode(size_t id) const { return nodes_[id].get(); }
 
+  void SetTruncationViewId(const std::string& id) { truncation_view_id_ = id; }
   const LayoutBox& Layout(const LayoutConstraints& constraints);
   // Block views start at the document origin, before the root's margins.
   void Align(PointF origin = {});
@@ -58,6 +60,7 @@ class L_EXPORT MarkdownLayoutTree {
 
   std::vector<std::unique_ptr<LayoutNode>> nodes_;
   SizeF page_limit_;
+  std::string truncation_view_id_;
 };
 
 }  // namespace serval::markdown

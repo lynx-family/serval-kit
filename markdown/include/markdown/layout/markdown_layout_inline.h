@@ -22,6 +22,18 @@ namespace serval::markdown {
 struct LayoutConstraints;
 class MarkdownDrawable;
 
+// Textra positions the slot. RenderParagraph controls when to draw the view.
+class LayoutViewSlot final : public tttext::RunDelegate {
+ public:
+  explicit LayoutViewSlot(MeasureResult size) : size_(size) {}
+  float GetAdvance() const override { return size_.width_; }
+  float GetAscent() const override { return -size_.baseline_; }
+  float GetDescent() const override { return size_.height_ - size_.baseline_; }
+
+ private:
+  MeasureResult size_;
+};
+
 struct LayoutObject {
   uint32_t char_index_;
   std::shared_ptr<MarkdownDrawable> drawable_;

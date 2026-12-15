@@ -5,9 +5,12 @@
 #include "markdown/layout/markdown_layout_paragraph.h"
 
 #include <algorithm>
+#include <limits>
+#include <utility>
 
 #include "markdown/element/markdown_context.h"
 #include "markdown/layout/markdown_layout_inline.h"
+#include "markdown/parser/markdown_resource_loader.h"
 #include "markdown/render/markdown_render_tree.h"
 #include "markdown/utils/markdown_float_comparison.h"
 #include "markdown/utils/markdown_platform.h"
@@ -38,6 +41,7 @@ float MeasureIntrinsicWidth(tttext::Paragraph& paragraph,
 void LayoutParagraph::ClearLayout() {
   // A tighter line budget may skip this paragraph entirely on the next pass.
   block_views_.clear();
+  truncation_.reset();
   LayoutBlock::ClearLayout();
 }
 
@@ -157,9 +161,11 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
       region_->DidExceedMaxLines() ||
       (region_->IsFullFilled() &&
        (lines == 0 || char_count < paragraph_->GetCharCount()));
-  // Textra already handles truncation within a paragraph.
-  const bool can_append =
-      last_line && !overflow && !style.GetEllipsis().empty();
+  // Textra already inserts text ellipses within a paragraph. Load the single
+  // custom view only after the document's last visible paragraph is known.
+  const bool can_append = last_line && !clip &&
+                          (limits.truncation_view_id_ ||
+                           (!overflow && !style.GetEllipsis().empty()));
   return {.width_ = MarkdownPlatform::GetMdLayoutRegionWidth(region_.get()),
           .height_ = MarkdownPlatform::GetMdLayoutRegionHeight(region_.get()),
           .line_count_ = static_cast<int32_t>(lines),
@@ -194,6 +200,11 @@ void LayoutParagraph::AlignContent(PointF document_origin) {
                               object.drawable_});
     }
   }
+  if (truncation_) {
+    const auto& rect = truncation_->rect_;
+    truncation_->drawable_->Align(origin.x_ + rect.GetLeft(),
+                                  origin.y_ + rect.GetTop());
+  }
 }
 
 RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
@@ -209,7 +220,7 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
     rect.Offset(offset.x_, offset.y_);
     auto* paragraph = tree.AppendChild<RenderParagraph>(
         block, rect, paragraph_, region_, GetCharRange(), GetContentOrigin(),
-        block_views_);
+        block_views_, truncation_);
     for (const auto& attachment : inline_attachments_) {
       paragraph->AddInlineAttachment(attachment);
     }
@@ -218,7 +229,24 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
   return nullptr;
 }
 
-LayoutContent LayoutParagraph::AppendTruncation(MarkdownContext& context) {
+LayoutContent LayoutParagraph::AppendTruncation(
+    const LayoutConstraints& limits) {
+  auto& context = *limits.context_;
+  auto& style = paragraph_->GetParagraphStyle();
+  std::shared_ptr<MarkdownDrawable> view;
+  auto* loader = context.GetResourceLoader();
+  if (limits.truncation_view_id_ && loader) {
+    const float width =
+        scroll_x_ ? GetLayoutBox().border_rect_.GetWidth() - HorizontalInsets()
+                  : region_->GetPageWidth();
+    view = loader->LoadInlineView(limits.truncation_view_id_, width,
+                                  MeasureSpec::LAYOUT_MAX_SIZE);
+    if (view) {
+      const auto size = view->Measure(
+          {.width_ = width, .width_mode_ = tttext::LayoutMode::kAtMost});
+      style.SetEllipsis(std::make_shared<LayoutViewSlot>(size));
+    }
+  }
   // Textra's shared shaper borrows the context of the latest LayoutEx.
   // Bind a live context for the ellipsis without breaking lines again.
   tttext::TTTextContext text_context;
@@ -228,6 +256,14 @@ LayoutContent LayoutParagraph::AppendTruncation(MarkdownContext& context) {
   line->StripByEllipsis(nullptr);
   if (last_line_alignment_) {
     line->ModifyHorizontalAlignment(*last_line_alignment_);
+  }
+  // A slot that did not fit keeps Textra's unset offset.
+  const auto& slot = style.GetEllipsisDelegate();
+  if (view && slot->GetXOffset() != std::numeric_limits<float>::lowest()) {
+    const RectF rect{slot->GetXOffset(), slot->GetYOffset(), slot->GetAdvance(),
+                     slot->GetDescent() - slot->GetAscent()};
+    truncation_ = std::make_shared<TruncationPlacement>(
+        TruncationPlacement{rect, std::move(view)});
   }
   region_->UpdateLayoutedSize(line, text_context);
   const float width = MarkdownPlatform::GetMdLayoutRegionWidth(region_.get());

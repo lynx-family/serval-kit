@@ -34,9 +34,14 @@ class L_EXPORT MarkdownRenderTree {
   size_t GetNodeCount() const { return nodes_.size(); }
   const RenderNode* GetNode(size_t id) const { return nodes_[id].get(); }
 
+  // Publish the native view even when a prefix skips its paragraph.
+  void UpdateTruncationBounds(
+      int32_t max_char_count = RenderNode::kAllChars) const;
+
   // Draw the first max_char_count laid-out characters without relayout.
   void Draw(tttext::ICanvasHelper* canvas, MarkdownContext* context,
             int32_t max_char_count = RenderNode::kAllChars) const {
+    UpdateTruncationBounds(max_char_count);
     GetRoot()->Draw(canvas, context, max_char_count);
   }
 
@@ -53,6 +58,7 @@ class L_EXPORT MarkdownRenderTree {
   void AppendNode(RenderBlock& parent, std::unique_ptr<RenderNode> node);
 
   std::vector<std::unique_ptr<RenderNode>> nodes_;
+  const RenderParagraph* truncation_paragraph_{nullptr};
 };
 
 }  // namespace serval::markdown

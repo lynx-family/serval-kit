@@ -198,6 +198,10 @@ std::unique_ptr<MarkdownLayoutTree> MarkdownLayoutTreeBuilder::Build(
     return nullptr;
   }
   auto tree = std::make_unique<MarkdownLayoutTree>();
+  const auto& truncation = style.truncation_.truncation_;
+  if (truncation.truncation_type_ == MarkdownTruncationType::kView) {
+    tree->SetTruncationViewId(truncation.content_);
+  }
   MarkdownLayoutTreeBuilder builder(*tree, style, context);
   builder.BuildBlocks(root);
   if (context && context->GetTrimParagraphSpaces()) {

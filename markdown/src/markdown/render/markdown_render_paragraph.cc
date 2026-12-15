@@ -108,6 +108,10 @@ void RenderParagraph::DrawContent(tttext::ICanvasHelper* canvas,
     view.drawable_->Draw(canvas, view.rect_.GetLeft() - origin.x_,
                          view.rect_.GetTop() - origin.y_);
   }
+  if (truncation_ && end == kAllChars) {
+    const auto& rect = truncation_->rect_;
+    truncation_->drawable_->Draw(canvas, rect.GetLeft(), rect.GetTop());
+  }
   DrawAttachments(canvas, context, AttachmentLayer::kForeGround, end);
 }
 

@@ -18,6 +18,9 @@ const LayoutBox& MarkdownLayoutTree::Layout(
   page_limit_ = {constraints.width_, constraints.height_};
   auto limits = constraints;
   limits.block_view_width_ = constraints.width_;
+  if (!truncation_view_id_.empty()) {
+    limits.truncation_view_id_ = truncation_view_id_.c_str();
+  }
   return GetRoot()->Layout(limits);
 }
 

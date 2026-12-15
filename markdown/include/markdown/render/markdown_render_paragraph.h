@@ -25,17 +25,24 @@ struct BlockViewPlacement {
   std::shared_ptr<MarkdownDrawable> drawable_;
 };
 
+struct TruncationPlacement {
+  RectF rect_;  // Relative to the paragraph content origin.
+  std::shared_ptr<MarkdownDrawable> drawable_;
+};
+
 class RenderParagraph final : public RenderNode {
  public:
   RenderParagraph(const RectF& rect,
                   std::shared_ptr<tttext::Paragraph> paragraph,
                   std::shared_ptr<tttext::LayoutRegion> region,
                   Range char_range = {}, PointF origin = {},
-                  std::vector<BlockViewPlacement> block_views = {})
+                  std::vector<BlockViewPlacement> block_views = {},
+                  std::shared_ptr<const TruncationPlacement> truncation = {})
       : RenderNode(RenderNodeType::kParagraph, rect, char_range, origin),
         paragraph_(std::move(paragraph)),
         region_(std::move(region)),
-        block_views_(std::move(block_views)) {}
+        block_views_(std::move(block_views)),
+        truncation_(std::move(truncation)) {}
 
   const tttext::Paragraph* GetParagraph() const { return paragraph_.get(); }
   // Textra's LayoutDrawer takes a mutable region pointer.
@@ -43,6 +50,10 @@ class RenderParagraph final : public RenderNode {
 
   const std::vector<BlockViewPlacement>& GetBlockViews() const {
     return block_views_;
+  }
+
+  const TruncationPlacement* GetTruncationView() const {
+    return truncation_.get();
   }
 
   void AddInlineAttachment(
@@ -65,6 +76,7 @@ class RenderParagraph final : public RenderNode {
   std::shared_ptr<tttext::LayoutRegion> region_;
   std::vector<InlineAttachment> inline_attachments_;
   std::vector<BlockViewPlacement> block_views_;
+  std::shared_ptr<const TruncationPlacement> truncation_;
 };
 
 }  // namespace serval::markdown
