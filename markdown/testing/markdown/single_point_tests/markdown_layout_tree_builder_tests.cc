@@ -1552,5 +1552,27 @@ TEST(MarkdownLayoutTreeBuilderTest, ScrollingParagraphSizesViewsToViewport) {
   EXPECT_EQ(p->GetLayoutBox().scroll_width_, 208);
 }
 
+TEST(MarkdownLayoutTreeBuilderTest, ImageCaptionInheritsInlineStyle) {
+  auto style = MakeStyle();
+  style.normal_text_.base_.color_ = 0xff123456;
+  style.image_caption_.base_.color_ = 0xff654321;
+  style.image_caption_.base_.font_size_ = 12;
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse("***![alt](img 'caption')***");
+  auto tree = MarkdownLayoutTreeBuilder::Build(source, style);
+  const auto* paragraph = tree->GetRoot()->GetFirstChild();
+  const auto* image =
+      static_cast<const LayoutPlaceholder*>(paragraph->GetFirstChild());
+  const auto& caption =
+      std::get<LayoutPlaceholder::Image>(image->payload_).caption_;
+  ASSERT_TRUE(caption);
+  const auto& text = caption->style_.GetDefaultStyle();
+  EXPECT_TRUE(text.GetBold());
+  EXPECT_TRUE(text.GetItalic());
+  EXPECT_EQ(text.GetForegroundColor(), 0xff654321u);
+  EXPECT_EQ(text.GetTextSize(), 12);
+  EXPECT_EQ(image->style_.GetForegroundColor(), 0xff123456u);
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing

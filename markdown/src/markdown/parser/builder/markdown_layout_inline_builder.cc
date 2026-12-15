@@ -122,7 +122,7 @@ void MarkdownLayoutInlineBuilder::Build(const MarkdownDomNode& parent,
         break;
       case Type::kImage: {
         const auto& image = static_cast<const MarkdownDomImage&>(*node);
-        AppendObject(image, frame.style, ImagePayload(image),
+        AppendObject(image, frame.style, ImagePayload(image, frame.style),
                      std::string(image.GetAltText()));
         break;
       }
@@ -192,7 +192,7 @@ void MarkdownLayoutInlineBuilder::AppendObject(
 }
 
 LayoutPlaceholder::Payload MarkdownLayoutInlineBuilder::ImagePayload(
-    const MarkdownDomImage& image) const {
+    const MarkdownDomImage& image, const tttext::Style& run_style) const {
   const auto url = image.GetUrl();
   constexpr std::string_view kInline = "inlineview://";
   constexpr std::string_view kBlock = "blockview://";
@@ -214,6 +214,7 @@ LayoutPlaceholder::Payload MarkdownLayoutInlineBuilder::ImagePayload(
     const auto& caption = builder_.style_.image_caption_;
     // The caption is part of the inline image and has no block of its own.
     tttext::ParagraphStyle style;
+    style.SetDefaultStyle(run_style);
     builder_.ApplyParagraphStyle(caption.base_, style,
                                  /*include_background=*/true);
     payload.caption_ = LayoutPlaceholder::ImageCaption{

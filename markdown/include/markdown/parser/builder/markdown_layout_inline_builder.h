@@ -37,7 +37,8 @@ class MarkdownLayoutInlineBuilder {
   void AppendObject(const MarkdownDomNode& node, const tttext::Style& style,
                     LayoutPlaceholder::Payload payload,
                     std::string alt_text = {});
-  LayoutPlaceholder::Payload ImagePayload(const MarkdownDomImage& image) const;
+  LayoutPlaceholder::Payload ImagePayload(const MarkdownDomImage& image,
+                                          const tttext::Style& run_style) const;
   void AppendReference(const MarkdownDomNode& node, tttext::Style style);
   void AppendSpace(float width, const tttext::Style& style);
 
