@@ -60,6 +60,7 @@ class RenderBlock final : public RenderNode {
   std::vector<TableRow> table_rows_;
 
   bool border_overlay_{false};  // Paint over child backgrounds.
+  bool clip_to_viewport_{false};
   bool scroll_x_{false};
   RectF viewport_rect_;  // In block-local coordinates.
   float content_width_;

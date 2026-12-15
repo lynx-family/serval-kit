@@ -320,6 +320,7 @@ TEST(MarkdownLayoutTreeBuilderTest, ResolvesNestedListMarkersAndQuoteStyles) {
 TEST(MarkdownLayoutTreeBuilderTest, PreservesTableStructureAndCellOverrides) {
   auto style = MakeStyle();
   style.table_header_.base_.font_size_ = 21;
+  style.table_header_.base_.text_overflow_ = MarkdownTextOverflow::kEllipsis;
   style.table_header_.base_.background_color_ = 0xff123456;
   style.table_header_.block_.padding_left_ = 17;
   style.table_cell_.base_.background_color_ = 0;
@@ -354,6 +355,7 @@ TEST(MarkdownLayoutTreeBuilderTest, PreservesTableStructureAndCellOverrides) {
   EXPECT_EQ(head->GetSourceRange().start_, 1);
   EXPECT_EQ(head->align_, MarkdownTextAlign::kRight);
   auto* title = static_cast<const LayoutParagraph*>(head->GetFirstChild());
+  EXPECT_EQ(title->text_overflow_, MarkdownTextOverflow::kEllipsis);
   EXPECT_EQ(title->paragraph_style_.GetDefaultStyle().GetTextSize(), 21);
   EXPECT_EQ(first->background_color_, 0xff123456u);
   EXPECT_EQ(title->paragraph_style_.GetDefaultStyle().GetBackgroundColor(), 0u);
@@ -362,6 +364,7 @@ TEST(MarkdownLayoutTreeBuilderTest, PreservesTableStructureAndCellOverrides) {
             0u);
   auto* body = static_cast<const LayoutParagraph*>(
       grid->GetLastChild()->GetFirstChild()->GetFirstChild());
+  EXPECT_EQ(body->text_overflow_, MarkdownTextOverflow::kClip);
   EXPECT_EQ(body->paragraph_style_.GetHorizontalAlign(),
             tttext::ParagraphHorizontalAlignment::kCenter);
   const auto* side =
@@ -2112,6 +2115,124 @@ TEST(MarkdownLayoutTreeBuilderTest, PreservesParagraphTruncationAndClip) {
   tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲\n\n乙"), style);
   ASSERT_TRUE(tree->Layout({100, 100, 1, context.get()}).overflow_);
   EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ClipsPartiallyVisibleLastLineAtPageBounds) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  auto& base = style.normal_text_.base_;
+  base.font_size_ = 10;
+  base.line_height_ = 14;
+  base.text_overflow_ = MarkdownTextOverflow::kClip;
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲乙丙丁"), style);
+  const auto& box = tree->Layout({20, 18, -1, context.get()});
+  EXPECT_TRUE(box.overflow_);
+  EXPECT_EQ(box.line_count_, 2);
+  EXPECT_EQ(box.char_range_.end_, 4);
+  EXPECT_EQ(box.border_rect_, RectF::MakeWH(20, 18));
+  tree->Align({50, 60});
+  auto render = tree->BuildRenderTree();
+  const auto* paragraph =
+      static_cast<const RenderParagraph*>(render->GetNode(1));
+  EXPECT_EQ(paragraph->GetRegion()->GetLayoutedHeight(), 28);
+
+  // The line limit must not include a line that starts at the bottom edge.
+  EXPECT_EQ(tree->Layout({20, 14, 2, context.get()}).line_count_, 1);
+  EXPECT_EQ(tree->GetRoot()->GetCharRange().end_, 2);
+  EXPECT_FALSE(tree->Layout({20, 28, -1, context.get()}).overflow_);
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  for (int count : {3, 4}) {
+    canvas.StartPaint();
+    canvas.Save();
+    canvas.Translate(3, 5);
+    render->Draw(&canvas, context.get(), count);
+    canvas.Restore();
+    canvas.EndPaint();
+    const auto& ops = canvas.GetJson()[0];
+    ASSERT_EQ(ops.Size(), 3u);
+    ASSERT_STREQ(ops[0]["op"].GetString(), "clip");
+    const auto& clip = ops[0]["rect"];
+    EXPECT_EQ(clip["left"].GetFloat(), 3);
+    EXPECT_EQ(clip["top"].GetFloat(), 5);
+    EXPECT_EQ(clip["right"].GetFloat(), 23);
+    EXPECT_EQ(clip["bottom"].GetFloat(), 23);
+    EXPECT_STREQ(ops[1]["text"].GetString(), "甲乙");
+    EXPECT_STREQ(ops[2]["text"].GetString(), count == 3 ? "丙" : "丙丁");
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, StandaloneClipOverridesParagraphEllipsis) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  auto& card = style.span_styles_["card"];
+  MarkdownStyleInitializer::InitializeSpanStyle(&card);
+  card.base_.text_overflow_ = MarkdownTextOverflow::kClip;
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("<p class='card'>甲</p>\n\n乙"), style);
+  ASSERT_TRUE(tree->Layout({100, 100, 1, context.get()}).overflow_);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲");
+  ASSERT_EQ(tree->Layout({100, 5, -1, context.get()}).line_count_, 1);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲");
+
+  // An empty marker alone does not enable partial lines.
+  style.truncation_.truncation_.content_.clear();
+  tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲"), style);
+  EXPECT_EQ(tree->Layout({100, 5, -1, context.get()}).line_count_, 0);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ClipsWideGlyphWithoutStoppingLayout) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.normal_text_.base_.font_size_ = 10;
+  style.normal_text_.base_.text_overflow_ = MarkdownTextOverflow::kClip;
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲\n\n乙"), style);
+  const auto& box = tree->Layout({6, 100, -1, context.get()});
+  ASSERT_EQ(box.line_count_, 2);
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->BuildRenderTree()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 3u);
+  ASSERT_STREQ(ops[0]["op"].GetString(), "clip");
+  EXPECT_EQ(ops[0]["rect"]["right"].GetFloat(), 6);
+  EXPECT_EQ(ops[0]["rect"]["bottom"].GetFloat(), box.border_rect_.GetHeight());
+  EXPECT_STREQ(ops[1]["text"].GetString(), "甲");
+  EXPECT_STREQ(ops[2]["text"].GetString(), "乙");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, PageClipPreservesFullWidthBlockView) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = MakeStyle();
+  style.root_.block_.margin_left_ = 5;
+  style.root_.block_.margin_top_ = 2;
+  style.root_.block_.max_width_ = 60;
+  style.normal_text_.base_.text_overflow_ = MarkdownTextOverflow::kClip;
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("![](blockview://card)"), style, context.get());
+  ASSERT_TRUE(tree->Layout({100, 12, -1, context.get()}).overflow_);
+  tree->Align({30, 40});
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->BuildRenderTree()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 2u);
+  ASSERT_STREQ(ops[0]["op"].GetString(), "clip");
+  EXPECT_EQ(ops[0]["rect"]["left"].GetFloat(), 0);
+  EXPECT_EQ(ops[0]["rect"]["right"].GetFloat(), 100);
+  EXPECT_EQ(ops[0]["rect"]["bottom"].GetFloat(), 12);
+  EXPECT_EQ(ops[1]["rect"]["left"].GetFloat(), 0);
+  EXPECT_EQ(ops[1]["rect"]["right"].GetFloat(), 100);
+  EXPECT_GT(ops[1]["rect"]["bottom"].GetFloat(), 12);
 }
 
 }  // namespace

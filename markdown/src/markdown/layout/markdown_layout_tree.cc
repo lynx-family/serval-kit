@@ -4,6 +4,7 @@
 
 #include "markdown/layout/markdown_layout_tree.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace serval::markdown {
@@ -14,6 +15,7 @@ MarkdownLayoutTree::MarkdownLayoutTree() {
 
 const LayoutBox& MarkdownLayoutTree::Layout(
     const LayoutConstraints& constraints) {
+  page_limit_ = {constraints.width_, constraints.height_};
   auto limits = constraints;
   limits.block_view_width_ = constraints.width_;
   return GetRoot()->Layout(limits);
@@ -35,6 +37,7 @@ std::unique_ptr<MarkdownRenderTree> MarkdownLayoutTree::BuildRenderTree()
   auto& render_root = *tree->GetRoot();
   root->ApplyRenderStyle(render_root);
   render_root.content_width_ = box.scroll_width_;
+  render_root.clip_to_viewport_ = box.overflow_;
 
   struct Frame {
     const LayoutNode* next;
@@ -58,6 +61,16 @@ std::unique_ptr<MarkdownRenderTree> MarkdownLayoutTree::BuildRenderTree()
     if (child_parent && block->GetFirstChild()) {
       stack.push_back({block->GetFirstChild(), *child_parent, offset});
     }
+  }
+  if (render_root.clip_to_viewport_) {
+    // The page starts before the root margins. Block views span its full width.
+    const auto& rect = box.border_rect_;
+    const float width = box.has_block_view_
+                            ? page_limit_.width_
+                            : std::min(rect.GetRight(), page_limit_.width_);
+    render_root.viewport_rect_ = {
+        -rect.GetLeft(), -rect.GetTop(), width,
+        std::min(rect.GetBottom(), page_limit_.height_)};
   }
   return tree;
 }

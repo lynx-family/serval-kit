@@ -492,6 +492,7 @@ void MarkdownLayoutTreeBuilder::BuildTable(LayoutBlock* parent,
       tttext::ParagraphStyle style;
       ApplyParagraphStyle(base, style);
       auto* paragraph = builder.AppendParagraph(layout_cell, style);
+      paragraph->text_overflow_ = base.text_overflow_;
       paragraph->SetSourceRange(cell.GetSourceRange());
       MarkdownLayoutInlineBuilder(*this, paragraph).Build(cell);
     }
@@ -500,6 +501,7 @@ void MarkdownLayoutTreeBuilder::BuildTable(LayoutBlock* parent,
 
 void MarkdownLayoutTreeBuilder::ApplyParagraphStyle(
     const MarkdownBaseStylePart& base, LayoutParagraph& paragraph) const {
+  paragraph.text_overflow_ = base.text_overflow_;
   ApplyParagraphStyle(base, paragraph.paragraph_style_);
   if (base.last_line_alignment_ != MarkdownTextAlign::kUndefined) {
     paragraph.last_line_alignment_ =
@@ -515,10 +517,11 @@ void MarkdownLayoutTreeBuilder::ApplyParagraphStyle(
                         : tttext::RulerType::kExact;
   MarkdownParserEmbed::SetParagraphMetrics(base, &paragraph, rule);
   const auto& truncation = style_.truncation_.truncation_;
-  if (base.text_overflow_ == MarkdownTextOverflow::kEllipsis &&
-      truncation.truncation_type_ == MarkdownTruncationType::kText) {
-    paragraph.SetEllipsis(truncation.content_.c_str());
-  }
+  // A standalone style can override a previously applied paragraph ellipsis.
+  const bool ellipsis =
+      base.text_overflow_ == MarkdownTextOverflow::kEllipsis &&
+      truncation.truncation_type_ == MarkdownTruncationType::kText;
+  paragraph.SetEllipsis(ellipsis ? truncation.content_.c_str() : "");
   auto text = paragraph.GetDefaultStyle();
   ApplyTextStyle(base, text, include_background);
   paragraph.SetDefaultStyle(text);

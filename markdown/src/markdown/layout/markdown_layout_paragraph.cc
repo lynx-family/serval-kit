@@ -20,8 +20,6 @@ void LayoutIntoRegion(tttext::Paragraph& paragraph,
                       tttext::TTTextContext& text_context) {
   text_context.SetHarmonyShaperForceLowAPI(
       context.IsHarmonyShaperForceLowAPI());
-  text_context.SetLastLineCanOverflow(
-      paragraph.GetParagraphStyle().GetEllipsis().empty());
   context.GetTextLayout()->LayoutEx(&paragraph, &region, text_context);
 }
 
@@ -108,10 +106,12 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
   } else if (scroll_x_ && width <= 0) {
     width = natural_width(MeasureIntrinsicWidth(*paragraph_, *context));
   }
+  const bool clip = text_overflow_ == MarkdownTextOverflow::kClip;
   const auto layout = [&](float region_width, tttext::LayoutMode mode) {
     region_ = std::make_shared<tttext::LayoutRegion>(
         region_width, limits.height_, mode, tttext::LayoutMode::kAtMost);
     tttext::TTTextContext text_context;
+    text_context.SetLastLineCanOverflow(clip);
     LayoutIntoRegion(*paragraph_, *region_, *context, text_context);
   };
   const auto max_lines = style.GetMaxLines();
@@ -131,12 +131,14 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
     }
     layout(width, tttext::LayoutMode::kDefinite);
   }
-  // Textra checks max lines before height. If that last line does not fit,
-  // let the tighter height limit decide where to truncate.
-  const bool ellipsis = !style.GetEllipsis().empty();
-  if (ellipsis && FloatsLarger(region_->GetLayoutedHeight(), limits.height_)) {
-    style.SetMaxLines(0);
-    layout(width, region_->GetWidthMode());
+  // Textra checks max lines before height. Clip keeps a partially visible
+  // line, but a line starting at the bottom edge is entirely hidden.
+  if (FloatsLarger(region_->GetLayoutedHeight(), limits.height_)) {
+    const auto* last = region_->GetLine(region_->GetLineCount() - 1);
+    if (!clip || FloatsLargerOrEqual(last->GetLineTop(), limits.height_)) {
+      style.SetMaxLines(0);
+      layout(width, region_->GetWidthMode());
+    }
   }
   style.SetMaxLines(max_lines);
   const auto lines = region_->GetLineCount();
@@ -156,7 +158,8 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
       (region_->IsFullFilled() &&
        (lines == 0 || char_count < paragraph_->GetCharCount()));
   // Textra already handles truncation within a paragraph.
-  const bool can_append = ellipsis && last_line && !overflow;
+  const bool can_append =
+      last_line && !overflow && !style.GetEllipsis().empty();
   return {.width_ = MarkdownPlatform::GetMdLayoutRegionWidth(region_.get()),
           .height_ = MarkdownPlatform::GetMdLayoutRegionHeight(region_.get()),
           .line_count_ = static_cast<int32_t>(lines),
@@ -198,6 +201,10 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
                                                PointF& offset) const {
   auto* block = LayoutBlock::AppendRenderNode(tree, parent, offset);
   if (region_) {
+    // A single glyph can exceed its line width without stopping later blocks.
+    if (FloatsLarger(region_->GetLayoutedWidth(), region_->GetPageWidth())) {
+      tree.GetRoot()->clip_to_viewport_ = true;
+    }
     auto rect = GetLayoutBox().content_rect_;
     rect.Offset(offset.x_, offset.y_);
     auto* paragraph = tree.AppendChild<RenderParagraph>(

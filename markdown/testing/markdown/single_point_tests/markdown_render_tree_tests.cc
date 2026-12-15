@@ -974,12 +974,15 @@ TEST(MarkdownRenderTreeTest, KeepsWrappedAttachmentsWithTheirVisibleLines) {
   clipped->GetRoot()->Draw(&canvas, context.get());
   canvas.EndPaint();
   const auto& visible = canvas.GetJson()[0];
-  ASSERT_EQ(visible.Size(), 2u);
-  ASSERT_STREQ(visible[0]["op"].GetString(), "rect");
-  EXPECT_EQ(visible[0]["painter"]["fill_color"].GetUint(), 0xff123456u);
-  EXPECT_EQ(visible[0]["rect"]["left"].GetFloat(), 10);
+  ASSERT_EQ(visible.Size(), 3u);
+  ASSERT_STREQ(visible[0]["op"].GetString(), "clip");
   EXPECT_EQ(visible[0]["rect"]["right"].GetFloat(), 30);
-  EXPECT_STREQ(visible[1]["op"].GetString(), "glyphs");
+  EXPECT_EQ(visible[0]["rect"]["bottom"].GetFloat(), 14);
+  ASSERT_STREQ(visible[1]["op"].GetString(), "rect");
+  EXPECT_EQ(visible[1]["painter"]["fill_color"].GetUint(), 0xff123456u);
+  EXPECT_EQ(visible[1]["rect"]["left"].GetFloat(), 10);
+  EXPECT_EQ(visible[1]["rect"]["right"].GetFloat(), 30);
+  EXPECT_STREQ(visible[2]["op"].GetString(), "glyphs");
 }
 
 TEST(MarkdownRenderTreeTest, LoadsStyledImageUsingTheLayoutContext) {

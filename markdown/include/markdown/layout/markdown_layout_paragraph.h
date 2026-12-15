@@ -13,6 +13,7 @@
 #include "markdown/layout/markdown_layout_block.h"
 #include "markdown/layout/markdown_layout_inline.h"
 #include "markdown/render/markdown_render_paragraph.h"
+#include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 
@@ -32,6 +33,7 @@ class LayoutParagraph : public LayoutBlock {
         paragraph_style_(style) {}
 
   tttext::ParagraphStyle paragraph_style_;
+  MarkdownTextOverflow text_overflow_{MarkdownTextOverflow::kEllipsis};
   std::optional<tttext::ParagraphHorizontalAlignment> last_line_alignment_;
   // Resolved [start, end) character offsets within this paragraph.
   struct Link {

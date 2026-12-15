@@ -57,6 +57,7 @@ class L_EXPORT MarkdownLayoutTree {
   void AppendNode(LayoutNode& parent, std::unique_ptr<LayoutNode> node);
 
   std::vector<std::unique_ptr<LayoutNode>> nodes_;
+  SizeF page_limit_;
 };
 
 }  // namespace serval::markdown

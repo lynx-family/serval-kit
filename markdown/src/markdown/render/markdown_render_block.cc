@@ -65,10 +65,12 @@ void RenderBlock::AddLineAttachment(PointF start, PointF end,
 void RenderBlock::DrawContent(tttext::ICanvasHelper* canvas,
                               MarkdownContext* context,
                               int32_t max_char_count) const {
-  if (scroll_x_) {
+  if (clip_to_viewport_ || scroll_x_) {
     const auto& viewport = viewport_rect_;
     canvas->ClipRect(viewport.GetLeft(), viewport.GetTop(), viewport.GetRight(),
                      viewport.GetBottom(), true);
+  }
+  if (scroll_x_) {
     canvas->Translate(scroll_x_offset_, 0);
   }
   float height = GetRect().GetHeight();
