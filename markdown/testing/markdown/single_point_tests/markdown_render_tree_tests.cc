@@ -973,6 +973,7 @@ TEST(MarkdownRenderTreeTest, LoadsStyledImageUsingTheLayoutContext) {
   style.SetLineHeightInPxExact(36);
   auto* node = tree.AppendChild<LayoutParagraph>(tree.GetRoot(), style);
   LayoutPlaceholder::Image image{"invalid", 24, 16};
+  image.image_style_.enable_alt_text_ = false;
   image.image_style_.alt_image_ = "backup.png";
   auto& caption = image.caption_.emplace();
   caption.text_ = "note";

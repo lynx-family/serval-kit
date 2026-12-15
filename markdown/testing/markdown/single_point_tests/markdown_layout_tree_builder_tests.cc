@@ -1617,5 +1617,37 @@ TEST(MarkdownLayoutTreeBuilderTest, KeepsAlignmentUnlessOnlyChildIsAnImage) {
   }
 }
 
+TEST(MarkdownLayoutTreeBuilderTest, ImageAltTextRespectsStyleOnLoadFailure) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownParserDiscount parser;
+  auto* source = parser.Parse("a![alt](invalid)b");
+  auto style = MakeStyle();
+  for (bool enabled : {false, true}) {
+    style.image_.image_.enable_alt_text_ = enabled;
+    auto tree = MarkdownLayoutTreeBuilder::Build(source, style, context.get());
+    tree->Layout({300, 100, -1, context.get()});
+    const auto* paragraph =
+        static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+    const auto* image = static_cast<const LayoutPlaceholder*>(
+        paragraph->GetFirstChild()->GetNext());
+    EXPECT_EQ(image->alt_text_, "alt");
+    EXPECT_EQ(paragraph->GetCharRange().end_, 3);
+
+    MockMarkdownCanvas canvas(&loader);
+    canvas.StartPaint();
+    tree->BuildRenderTree()->Draw(&canvas, context.get());
+    canvas.EndPaint();
+    std::string text;
+    for (const auto& op : canvas.GetJson()[0].GetArray()) {
+      if (op.HasMember("text")) {
+        text += op["text"].GetString();
+      }
+    }
+    EXPECT_EQ(text, enabled ? "aaltb" : "ab");
+  }
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing

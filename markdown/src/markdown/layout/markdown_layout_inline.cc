@@ -82,7 +82,8 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
                                                  std::move(element),
                                                  ref->style_, font_size);
   }
-  if (auto* image = std::get_if<Image>(&payload_)) {
+  const auto* image = std::get_if<Image>(&payload_);
+  if (image) {
     if (auto drawable = LoadImage(*image, limits)) {
       return drawable;
     }
@@ -119,7 +120,7 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
           std::move(drawable), font_size, view != nullptr);
     }
   }
-  if (!alt_text_.empty()) {
+  if (!alt_text_.empty() && (!image || image->image_style_.enable_alt_text_)) {
     return MarkdownTextDelegate::FromText(context, alt_text_, style_);
   }
   return std::make_shared<MarkdownEmptySpaceDelegate>(0);

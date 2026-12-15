@@ -55,7 +55,7 @@ class LayoutPlaceholder final : public LayoutInline {
     float width_{-1};
     float height_{-1};
     std::optional<ImageCaption> caption_{};
-    MarkdownImageStylePart image_style_{};
+    MarkdownImageStylePart image_style_{.enable_alt_text_ = true};
   };
   struct InlineView {
     std::string id_;
