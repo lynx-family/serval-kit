@@ -14,6 +14,7 @@
 
 namespace serval::markdown {
 
+class LayoutParagraph;
 class MarkdownBackgroundDrawable;
 class MarkdownContext;
 class MarkdownRenderTree;
@@ -37,6 +38,8 @@ struct LayoutContent {
   bool layout_children_{false};
   int32_t char_count_{0};
   bool has_block_view_{false};
+  // Only a fully laid out final paragraph can accept a document ellipsis.
+  LayoutParagraph* truncation_target_{nullptr};
 };
 
 struct LayoutBox {
@@ -108,8 +111,9 @@ class LayoutBlock : public LayoutNode {
   friend class LayoutTableRow;
   friend class MarkdownLayoutTree;
   void Align(PointF document_origin);
-  // Returns the number of characters placed by this subtree.
-  int32_t LayoutSubtree(LayoutConstraints limits, int32_t char_start);
+  LayoutContent LayoutSubtree(LayoutConstraints limits, int32_t char_start);
+  void AppendTruncation(LayoutParagraph& paragraph, MarkdownContext& context);
+  bool FitsContentWidth() const;
   bool IsGroup() const;
   // A dirty subtree has no layout results left to clear.
   bool dirty_{true};

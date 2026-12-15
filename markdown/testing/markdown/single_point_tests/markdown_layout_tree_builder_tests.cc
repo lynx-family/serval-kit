@@ -1072,8 +1072,9 @@ TEST(MarkdownLayoutTreeBuilderTest, MeasuresOnlyVisibleParagraphsOnRelayout) {
   tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("a\n\nabc"), style);
   EXPECT_EQ(tree->Layout({300, 100, -1, context.get()}).border_rect_.GetWidth(),
             51);
+  // The first line now includes the document ellipsis.
   EXPECT_EQ(tree->Layout({300, 100, 1, context.get()}).border_rect_.GetWidth(),
-            17);
+            34);
   EXPECT_EQ(tree->Layout({35, 200, -1, context.get()}).border_rect_.GetWidth(),
             34);
 }
@@ -1995,6 +1996,122 @@ TEST(MarkdownLayoutTreeBuilderTest, AlignsVisibleViewsAfterTextAndSpacing) {
   ASSERT_EQ(loader.objects_.size(), 2u);
   EXPECT_EQ(loader.objects_[0]->origins_.size(), 1u);
   EXPECT_TRUE(loader.objects_[1]->origins_.empty());
+}
+
+std::string DrawnText(const MarkdownRenderTree& tree,
+                      MarkdownContext* context) {
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree.Draw(&canvas, context);
+  canvas.EndPaint();
+  std::string text;
+  for (const auto& op : canvas.GetJson()[0].GetArray()) {
+    if (op.HasMember("text")) {
+      text += op["text"].GetString();
+    }
+  }
+  return text;
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, AppendsTruncationAtParagraphBoundary) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.normal_text_.base_.font_size_ = 10;
+  style.normal_text_.base_.paragraph_space_ = 0;
+  style.normal_text_.block_.padding_left_ = 4;
+  style.truncation_.truncation_.content_ = "续";
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲\n\n乙"), style);
+  const auto* first =
+      static_cast<const LayoutParagraph*>(tree->GetRoot()->GetFirstChild());
+  const auto& box = tree->Layout({100, 100, 1, context.get()});
+  EXPECT_TRUE(box.overflow_);
+  EXPECT_EQ(box.char_range_.end_, 1);
+  EXPECT_FLOAT_EQ(first->GetLayoutBox().content_rect_.GetWidth(), 20);
+  EXPECT_FLOAT_EQ(box.border_rect_.GetWidth(), 24);
+  auto truncated = tree->BuildRenderTree();
+
+  const float height = box.border_rect_.GetHeight() + 1;
+  for (int lines : {-1, 2}) {
+    EXPECT_TRUE(tree->Layout({100, height, lines, context.get()}).overflow_);
+    EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲续");
+  }
+  EXPECT_FALSE(tree->Layout({100, 100, 2, context.get()}).overflow_);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲乙");
+  EXPECT_EQ(DrawnText(*truncated, context.get()), "甲续");
+  EXPECT_LE(tree->Layout({9, 100, 1, context.get()}).border_rect_.GetWidth(),
+            9);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, TruncationUpdatesNestedCharacterRanges) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree tree;
+  auto* root = tree.GetRoot();
+  auto* first = tree.AppendChild<LayoutParagraph>(root);
+  MarkdownLayoutTreeBuilder::AppendText(tree, first, "前")
+      ->style_.SetTextSize(10);
+  auto* group = tree.AppendChild<LayoutBlock>(root);
+  auto* paragraph = tree.AppendChild<LayoutParagraph>(group);
+  paragraph->paragraph_style_.SetEllipsis("续");
+  paragraph->paragraph_style_.SetHorizontalAlign(
+      tttext::ParagraphHorizontalAlignment::kJustify);
+  paragraph->last_line_alignment_ =
+      tttext::ParagraphHorizontalAlignment::kRight;
+  MarkdownLayoutTreeBuilder::AppendText(tree, paragraph, "甲乙丙")
+      ->style_.SetTextSize(10);
+  auto* next = tree.AppendChild<LayoutParagraph>(root);
+  MarkdownLayoutTreeBuilder::AppendText(tree, next, "丁");
+  ASSERT_TRUE(tree.Layout({32, 100, 2, context.get()}).overflow_);
+  EXPECT_FLOAT_EQ(paragraph->GetFirstLine()->GetLineRight(), 32);
+  EXPECT_EQ(paragraph->GetCharRange().start_, 1);
+  EXPECT_EQ(paragraph->GetCharRange().end_, 3);
+  EXPECT_EQ(group->GetCharRange().end_, 3);
+  EXPECT_EQ(root->GetCharRange().end_, 3);
+  auto render = tree.BuildRenderTree();
+  EXPECT_EQ(render->GetRoot()->GetCharRange().end_, 3);
+  EXPECT_EQ(DrawnText(*render, context.get()), "前甲乙续");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, TruncatesOnlyTheLastVisibleBlock) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  auto style = MakeStyle();
+  auto tree =
+      MarkdownLayoutTreeBuilder::Build(parser.Parse("abc\n\ndef"), style);
+  for (const auto& limits : {LayoutConstraints{300, 1000, 1, context.get()},
+                             LayoutConstraints{300, 30, -1, context.get()}}) {
+    ASSERT_TRUE(tree->Layout(limits).overflow_);
+    EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "abc…");
+  }
+  EXPECT_EQ(tree->Layout({300, 1, -1, context.get()}).line_count_, 0);
+  EXPECT_EQ(tree->BuildRenderTree()->GetNodeCount(), 1u);
+
+  tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("abc\n\n---\n\ndef"),
+                                          style);
+  tree->Layout({300, 1000, -1, context.get()});
+  const auto* split = static_cast<const LayoutBlock*>(
+      tree->GetRoot()->GetFirstChild()->GetNext());
+  ASSERT_EQ(split->GetType(), LayoutNodeType::kSplit);
+  const auto height = split->GetLayoutBox().border_rect_.GetBottom();
+  ASSERT_TRUE(tree->Layout({300, height, -1, context.get()}).overflow_);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "abc");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, PreservesParagraphTruncationAndClip) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.truncation_.truncation_.content_ = "续";
+  MarkdownParserDiscount parser;
+  auto tree =
+      MarkdownLayoutTreeBuilder::Build(parser.Parse("甲  \n乙\n\n丙"), style);
+  ASSERT_TRUE(tree->Layout({100, 100, 1, context.get()}).overflow_);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲续");
+
+  style.normal_text_.base_.text_overflow_ = MarkdownTextOverflow::kClip;
+  tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲\n\n乙"), style);
+  ASSERT_TRUE(tree->Layout({100, 100, 1, context.get()}).overflow_);
+  EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲");
 }
 
 }  // namespace

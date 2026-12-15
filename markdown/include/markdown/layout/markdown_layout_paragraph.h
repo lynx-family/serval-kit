@@ -61,6 +61,8 @@ class LayoutParagraph : public LayoutBlock {
                                 PointF& offset) const override;
 
  private:
+  friend class LayoutBlock;
+  LayoutContent AppendTruncation(MarkdownContext& context);
   void BuildParagraph(const LayoutConstraints& limits);
   // Only placeholders depend on the width used to prepare the runs.
   std::optional<float> placeholder_width_;

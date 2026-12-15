@@ -16,10 +16,12 @@ namespace serval::markdown {
 namespace {
 
 void LayoutIntoRegion(tttext::Paragraph& paragraph,
-                      tttext::LayoutRegion& region, MarkdownContext& context) {
-  tttext::TTTextContext text_context;
+                      tttext::LayoutRegion& region, MarkdownContext& context,
+                      tttext::TTTextContext& text_context) {
   text_context.SetHarmonyShaperForceLowAPI(
       context.IsHarmonyShaperForceLowAPI());
+  text_context.SetLastLineCanOverflow(
+      paragraph.GetParagraphStyle().GetEllipsis().empty());
   context.GetTextLayout()->LayoutEx(&paragraph, &region, text_context);
 }
 
@@ -28,7 +30,8 @@ float MeasureIntrinsicWidth(tttext::Paragraph& paragraph,
   // Textra needs formatted runs for GetMaxIntrinsicWidth(). An empty region
   // stops LayoutEx after shaping, before it breaks or positions any lines.
   tttext::LayoutRegion shape_only(0, 0);
-  LayoutIntoRegion(paragraph, shape_only, context);
+  tttext::TTTextContext text_context;
+  LayoutIntoRegion(paragraph, shape_only, context, text_context);
   return paragraph.GetMaxIntrinsicWidth();
 }
 
@@ -108,7 +111,8 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
   const auto layout = [&](float region_width, tttext::LayoutMode mode) {
     region_ = std::make_shared<tttext::LayoutRegion>(
         region_width, limits.height_, mode, tttext::LayoutMode::kAtMost);
-    LayoutIntoRegion(*paragraph_, *region_, *context);
+    tttext::TTTextContext text_context;
+    LayoutIntoRegion(*paragraph_, *region_, *context, text_context);
   };
   const auto max_lines = style.GetMaxLines();
   if (limits.remaining_lines_ > 0 &&
@@ -127,6 +131,13 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
     }
     layout(width, tttext::LayoutMode::kDefinite);
   }
+  // Textra checks max lines before height. If that last line does not fit,
+  // let the tighter height limit decide where to truncate.
+  const bool ellipsis = !style.GetEllipsis().empty();
+  if (ellipsis && FloatsLarger(region_->GetLayoutedHeight(), limits.height_)) {
+    style.SetMaxLines(0);
+    layout(width, region_->GetWidthMode());
+  }
   style.SetMaxLines(max_lines);
   const auto lines = region_->GetLineCount();
   auto* last_line = lines ? region_->GetLine(lines - 1) : nullptr;
@@ -144,12 +155,15 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
       region_->DidExceedMaxLines() ||
       (region_->IsFullFilled() &&
        (lines == 0 || char_count < paragraph_->GetCharCount()));
+  // Textra already handles truncation within a paragraph.
+  const bool can_append = ellipsis && last_line && !overflow;
   return {.width_ = MarkdownPlatform::GetMdLayoutRegionWidth(region_.get()),
           .height_ = MarkdownPlatform::GetMdLayoutRegionHeight(region_.get()),
           .line_count_ = static_cast<int32_t>(lines),
           .overflow_ = overflow,
           .char_count_ = static_cast<int32_t>(char_count),
-          .has_block_view_ = has_block_view};
+          .has_block_view_ = has_block_view,
+          .truncation_target_ = can_append ? this : nullptr};
 }
 
 void LayoutParagraph::AlignContent(PointF document_origin) {
@@ -195,6 +209,23 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
   }
   // Inline children are already represented by the paragraph runs.
   return nullptr;
+}
+
+LayoutContent LayoutParagraph::AppendTruncation(MarkdownContext& context) {
+  // Textra's shared shaper borrows the context of the latest LayoutEx.
+  // Bind a live context for the ellipsis without breaking lines again.
+  tttext::TTTextContext text_context;
+  tttext::LayoutRegion shape_only(0, 0);
+  LayoutIntoRegion(*paragraph_, shape_only, context, text_context);
+  auto* line = region_->GetLine(region_->GetLineCount() - 1);
+  line->StripByEllipsis(nullptr);
+  if (last_line_alignment_) {
+    line->ModifyHorizontalAlignment(*last_line_alignment_);
+  }
+  region_->UpdateLayoutedSize(line, text_context);
+  const float width = MarkdownPlatform::GetMdLayoutRegionWidth(region_.get());
+  return {.width_ = std::min(width, region_->GetPageWidth()),
+          .char_count_ = static_cast<int32_t>(line->GetEndCharPos())};
 }
 
 }  // namespace serval::markdown

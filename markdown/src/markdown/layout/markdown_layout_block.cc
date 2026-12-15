@@ -6,6 +6,7 @@
 
 #include <algorithm>
 
+#include "markdown/layout/markdown_layout_paragraph.h"
 #include "markdown/render/markdown_render_tree.h"
 
 namespace serval::markdown {
@@ -130,11 +131,13 @@ void LayoutBlock::LayoutChildren(LayoutContent& content,
     }
 
     const float top = content.height_ + gap;
-    content.char_count_ += child.LayoutSubtree(
+    const auto result = child.LayoutSubtree(
         remaining, box_.char_range_.start_ + content.char_count_);
     auto& box = child.box_;
     content.overflow_ = box.overflow_;
     if (box.placed_) {
+      content.char_count_ += result.char_count_;
+      content.truncation_target_ = result.truncation_target_;
       content.has_block_view_ |= box.has_block_view_;
       auto& rect = box.border_rect_;
       rect.OffsetTo(insets.left_ + margin.left_, insets.top_ + top);
@@ -158,8 +161,8 @@ void LayoutBlock::LayoutChildren(LayoutContent& content,
   }
 }
 
-int32_t LayoutBlock::LayoutSubtree(LayoutConstraints limits,
-                                   int32_t char_start) {
+LayoutContent LayoutBlock::LayoutSubtree(LayoutConstraints limits,
+                                         int32_t char_start) {
   dirty_ = false;
   box_.char_range_ = {char_start, char_start};
   const auto insets = ContentInsets();
@@ -198,7 +201,7 @@ int32_t LayoutBlock::LayoutSubtree(LayoutConstraints limits,
       content.height_ > 0 || content.line_count_ > 0 ||
       (vertical > 0 && !box_.overflow_ && GetType() != LayoutNodeType::kTable);
   if (!box_.placed_) {
-    return 0;
+    return {};
   }
 
   box_.has_block_view_ = content.has_block_view_;
@@ -213,13 +216,9 @@ int32_t LayoutBlock::LayoutSubtree(LayoutConstraints limits,
   }
   box_.margin_ = margin;
   box_.space_after_ = space_after_;
-  // Borders and backgrounds span the available width independently of text.
-  const bool fit_content = GetType() == LayoutNodeType::kTable ||
-                           ((GetType() == LayoutNodeType::kParagraph ||
-                             GetType() == LayoutNodeType::kBlock) &&
-                            !NeedsRenderBlock());
-  const float viewport =
-      fit_content ? std::min(content.width_, limits.width_) : limits.width_;
+  const float viewport = FitsContentWidth()
+                             ? std::min(content.width_, limits.width_)
+                             : limits.width_;
   box_.border_rect_ =
       RectF::MakeWH(viewport + horizontal, std::min(height, border_limit));
   box_.content_rect_ = {
@@ -228,7 +227,7 @@ int32_t LayoutBlock::LayoutSubtree(LayoutConstraints limits,
   box_.scroll_width_ = std::max(viewport, content.width_) + horizontal;
   box_.line_count_ = content.line_count_;
   box_.char_range_.end_ += content.char_count_;
-  return content.char_count_;
+  return content;
 }
 
 const LayoutBox& LayoutBlock::Layout(const LayoutConstraints& constraints) {
@@ -236,7 +235,10 @@ const LayoutBox& LayoutBlock::Layout(const LayoutConstraints& constraints) {
   auto available = constraints;
   available.height_ =
       RemainingSpace(constraints.height_, box_style_.margin_.top_);
-  LayoutSubtree(available, 0);
+  const auto content = LayoutSubtree(available, 0);
+  if (box_.overflow_ && content.truncation_target_) {
+    AppendTruncation(*content.truncation_target_, *constraints.context_);
+  }
   box_.border_rect_.OffsetTo(box_.margin_.left_, box_.margin_.top_);
 
   // A directly laid-out subtree must remain reachable from the root.
@@ -248,6 +250,41 @@ const LayoutBox& LayoutBlock::Layout(const LayoutConstraints& constraints) {
     ancestor->dirty_ = false;
   }
   return box_;
+}
+
+bool LayoutBlock::FitsContentWidth() const {
+  // Borders and backgrounds span the available width independently of text.
+  return GetType() == LayoutNodeType::kTable ||
+         ((GetType() == LayoutNodeType::kParagraph ||
+           GetType() == LayoutNodeType::kBlock) &&
+          !NeedsRenderBlock());
+}
+
+void LayoutBlock::AppendTruncation(LayoutParagraph& paragraph,
+                                   MarkdownContext& context) {
+  const auto result = paragraph.AppendTruncation(context);
+  const auto end = paragraph.GetCharRange().start_ + result.char_count_;
+  // Only the last branch can lose characters or grow to fit the ellipsis.
+  float width = result.width_;
+  LayoutBlock* block = &paragraph;
+  while (true) {
+    auto& box = block->box_;
+    box.char_range_.end_ = end;
+    if (width > box.content_rect_.GetWidth()) {
+      box.content_rect_.SetWidth(width);
+      const float outer = width + block->HorizontalInsets();
+      box.scroll_width_ = std::max(box.scroll_width_, outer);
+      if (block->FitsContentWidth()) {
+        box.border_rect_.SetWidth(outer);
+      }
+    }
+    if (block == this) {
+      break;
+    }
+    block = static_cast<LayoutBlock*>(block->GetParent());
+    width = box.border_rect_.GetRight() + box.margin_.right_ -
+            block->box_.content_rect_.GetLeft();
+  }
 }
 
 }  // namespace serval::markdown

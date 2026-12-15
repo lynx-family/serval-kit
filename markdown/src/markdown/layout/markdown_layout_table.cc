@@ -154,8 +154,9 @@ void LayoutTableRow::LayoutChildren(LayoutContent& content,
   for (auto* node = GetFirstChild(); node; node = node->GetNext()) {
     auto& cell = *static_cast<LayoutTableCell*>(node);
     available.width_ = widths[cell.GetIndexInParent()];
-    content.char_count_ += cell.LayoutSubtree(
+    const auto result = cell.LayoutSubtree(
         available, box_.char_range_.start_ + content.char_count_);
+    content.char_count_ += result.char_count_;
     const auto& box = cell.box_;
     content.height_ = std::max(content.height_, box.border_rect_.GetHeight());
     content.overflow_ |= box.overflow_;
