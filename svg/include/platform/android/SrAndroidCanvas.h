@@ -16,6 +16,7 @@
 #include "canvas/SrCanvasTransformStack.h"
 #include "element/SrSVGPatternResolver.h"
 #include "platform/android/SrAndroidPathFactory.h"
+#include "platform/android/SrJNIUtils.h"
 #include "platform/android/SrScopedJavaRef.h"
 
 namespace serval {
@@ -119,46 +120,48 @@ class SrAndroidCanvas : public canvas::SrCanvas {
 
  public:
   std::unique_ptr<SrAndroidPathFactory> path_factory_;
-  static intptr_t g_SVGRenderEngine_makeFillPaintModel_;
-  static intptr_t g_SVGRenderEngine_makeStrokePaintModel_;
-  static intptr_t g_SVGRenderEngine_makeStopModel_;
-  static intptr_t g_SVGRenderEngine_op_;
-  static intptr_t g_SVGRenderEngine_makeMutablePath_;
-  static intptr_t g_SVGRenderEngine_makeRectPath_;
-  static intptr_t g_SVGRenderEngine_makeCirclePath_;
-  static intptr_t g_SVGRenderEngine_makeLinePath_;
-  static intptr_t g_SVGRenderEngine_makeEllipsePath_;
-  static intptr_t g_SVGRenderEngine_makePolygonPath_;
-  static intptr_t g_SVGRenderEngine_makePolyLinePath_;
-  static intptr_t g_SVGRenderEngine_makePath_;
-  static intptr_t g_SVGRenderEngine_makeStrokePath_;
-  static intptr_t g_SVGRenderEngine_makeTransformedStrokePath_;
-  static intptr_t g_SVGRenderEngine_setFillType_;
-  static intptr_t g_SVGRenderEngine_makeLinearGradient_;
-  static intptr_t g_SVGRenderEngine_makeRadialGradient_;
-  static intptr_t g_SVGRender_setViewBox_;
-  static intptr_t g_SVGRender_save_;
-  static intptr_t g_SVGRender_restore_;
-  static intptr_t g_SVGRender_translate_;
-  static intptr_t g_SVGRender_transform_;
-  static intptr_t g_SVGRender_draw_;
-  static intptr_t g_SVGRender_draw_image_;
-  static intptr_t g_SVGRender_clipPath_;
-  static intptr_t g_SVGRender_clipRect_;
-  static intptr_t g_SVGRender_saveLayer_;
-  static intptr_t g_SVGRender_restoreLayer_;
-  static intptr_t g_SVGRender_beginOpacityLayer_;
-  static intptr_t g_SVGRender_beginFilterLayer_;
-  static intptr_t g_SVGRender_endFilterLayer_;
-  static intptr_t g_SVGRender_beginMaskLayer_;
-  static intptr_t g_SVGRender_beginMaskContentLayer_;
-  static intptr_t g_SVGRender_endMaskContentLayer_;
-  static intptr_t g_SVGRender_endMaskLayer_;
-  static intptr_t g_SVGRender_calculatePathBoundsArray_;
-  static intptr_t g_SVGRender_applyTransform_;
-  static intptr_t g_SVGRenderEngine_makeSpanStringBuilder_;
-  static intptr_t g_SVGRenderEngine_appendSpan_;
-  static intptr_t g_SVGRender_drawText_;
+  inline static CachedMethodId g_SVGRenderEngine_makeFillPaintModel_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeStrokePaintModel_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeStopModel_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_op_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeMutablePath_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeRectPath_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeCirclePath_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeLinePath_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeEllipsePath_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makePolygonPath_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makePolyLinePath_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makePath_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeStrokePath_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeTransformedStrokePath_{
+      nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_setFillType_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeLinearGradient_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeRadialGradient_{nullptr};
+  inline static CachedMethodId g_SVGRender_setViewBox_{nullptr};
+  inline static CachedMethodId g_SVGRender_save_{nullptr};
+  inline static CachedMethodId g_SVGRender_restore_{nullptr};
+  inline static CachedMethodId g_SVGRender_translate_{nullptr};
+  inline static CachedMethodId g_SVGRender_transform_{nullptr};
+  inline static CachedMethodId g_SVGRender_draw_{nullptr};
+  inline static CachedMethodId g_SVGRender_draw_image_{nullptr};
+  inline static CachedMethodId g_SVGRender_clipPath_{nullptr};
+  inline static CachedMethodId g_SVGRender_clipRect_{nullptr};
+  inline static CachedMethodId g_SVGRender_saveLayer_{nullptr};
+  inline static CachedMethodId g_SVGRender_restoreLayer_{nullptr};
+  inline static CachedMethodId g_SVGRender_beginOpacityLayer_{nullptr};
+  inline static CachedMethodId g_SVGRender_beginFilterLayer_{nullptr};
+  inline static CachedMethodId g_SVGRender_endFilterLayer_{nullptr};
+  inline static CachedMethodId g_SVGRender_beginMaskLayer_{nullptr};
+  inline static CachedMethodId g_SVGRender_beginMaskContentLayer_{nullptr};
+  inline static CachedMethodId g_SVGRender_endMaskContentLayer_{nullptr};
+  inline static CachedMethodId g_SVGRender_endMaskLayer_{nullptr};
+  inline static CachedMethodId g_SVGRender_calculatePathBoundsArray_{nullptr};
+  inline static CachedMethodId g_SVGRender_applyTransform_{nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_makeSpanStringBuilder_{
+      nullptr};
+  inline static CachedMethodId g_SVGRenderEngine_appendSpan_{nullptr};
+  inline static CachedMethodId g_SVGRender_drawText_{nullptr};
 
  private:
   jobject j_engine_;

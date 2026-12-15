@@ -38,6 +38,13 @@ typedef UIImage* _Nullable (^SrSvgImageCallback)(NSString* _Nullable href);
                           andCallback:(SrSvgImageCallback)imageCb
                                result:(SrSVGRenderResult* _Nullable* _Nullable)
                                           result;
+// Parse once on the calling thread. Animated documents return nil and set
+// hasAnimations to YES. Invalid input returns nil with hasAnimations set to NO.
++ (nullable UIImage*)renderStaticImageWithData:(NSData*)data
+                                          size:(CGSize)size
+                                         color:(nullable NSString*)color
+                                 imageCallback:(SrSvgImageCallback)imageCb
+                                 hasAnimations:(BOOL*)hasAnimations;
 - (BOOL)hasAnimations;
 
 @end

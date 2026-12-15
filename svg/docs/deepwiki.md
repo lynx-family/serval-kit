@@ -365,22 +365,44 @@ Current backend status:
   generally equivalent to the numeric bbox fraction `0.5`.
   See SVG 2 [viewport establishment](https://www.w3.org/TR/SVG2/coords.html#EstablishingANewSVGViewport)
   and [object bounding box units](https://www.w3.org/TR/SVG2/coords.html#ObjectBoundingBoxUnits).
-- iOS and Skity image callbacks return an available image during tile drawing.
-  The iOS demo uses the existing `SrSVG` bitmap callback in a demo-local view
-  for image previews. Its `SvgImageLoader` decodes embedded base64 images,
-  loads remote images asynchronously, returns cached images during drawing,
-  and calls `setNeedsDisplay` on the main thread after loading. Pending requests
-  share weak view listeners, so repeated pattern tiles do not duplicate requests
-  or retain removed previews. Other previews keep the `SrSVGView` animation path.
-  Android's `SVGRender.ResourceManager` must invoke its bitmap callback during
-  the current draw, such as from a cache hit, while the tile canvas state is
-  active. Harmony's `SvgDrawable` supports asynchronous fetching through its
-  image cache and invalidate callback.
-- The Android demo's `SvgImageLoader` downloads images off the main thread,
-  supplies cached bitmaps through the existing `SVGRender.setResourceManager()`
-  interface, and re-records image previews with `renderPictureWithResult()` when
-  loading completes. The demo displays those pictures with `SVGDrawable(Picture)`;
-  other previews keep the content-based drawable's session and animation path.
+- Direct Android `SVGRender`, iOS `SrSVG` and Skity image callbacks supply
+  available images synchronously while drawing the tile. Harmony's
+  `SvgDrawable` supports asynchronous fetching through its image cache and
+  invalidate callback.
+- Android hosts can call `SVGDrawable.createForSize` on a worker. With a
+  positive size, static documents (including images and filters) produce a
+  fixed picture from the shared cache. Check `getMissingImageUrls()` after
+  accepting it, recheck the cache before loading, and record a replacement
+  on the worker when images arrive or the size changes. Animated documents
+  and unknown sizes use the regular drawable and its deferred loader below.
+- Android `SVGDrawable` and iOS `SrSVGView` query decoded images by exact href.
+  A loader can pass the same `SVGDrawable.ImageCache` to successive drawables
+  or assign its `SrSVGImageCache` to `SrSVGView.imageCache`. Configure the
+  resource manager or image callback to load misses. Preloaded images also
+  work without a callback. Each view keeps its own missing hrefs. A cache hit
+  is visible on the first draw without copying a map or invoking the loader
+  under the render lock. Scope the cache to one loader and compatible decode
+  size. Without a shared cache each document has a private one.
+  Missing hrefs are collected during rendering and queried once per distinct
+  href on the main queue after drawing. A batch of lookups triggers one redraw
+  if any image is ready. Other downloads can finish independently.
+- The host returns a cached image synchronously or reports a miss (Android
+  `onFailed()`, iOS `nil`) and can start an asynchronous load. When an image
+  becomes available, call `invalidateResources` on the main thread. This retries
+  unresolved hrefs without polling on each frame or restarting playback.
+  A plain redraw does not retry missing images. Android refreshes the static
+  picture when a new bitmap arrives. Closing a drawable or replacing an iOS
+  document discards pending lookups and leaves the shared cache intact.
+- On Android 9 (API 28) and later, a static `SVGDrawable` can record hardware
+  bitmaps directly for hardware playback. A later software draw re-records the
+  picture only if it requires hardware acceleration. Software filter layers,
+  standalone picture APIs and older Android versions still use software copies
+  when needed. Copies are cached by source bitmap until the provider changes
+  or the session closes.
+- Each demo loader shares decoded images and in-flight downloads across its
+  previews. The iOS loader uses
+  weak view listeners. The Android loader downloads and decodes off the main
+  thread. Both loaders also handle embedded base64 images.
 - Harmony's example image fetcher decodes embedded base64 images as well as
   remote images. Its optional `patternRegression` launch parameter opens a
   regression page that snapshots the existing render node and compares the

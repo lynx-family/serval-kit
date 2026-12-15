@@ -58,7 +58,7 @@ public class SVGRenderEngine {
   public static final int JNI_OK = 0;
   private static volatile boolean sIsNativeLibraryLoaded = false;
   @Nullable private static volatile String sNativeLibraryLoadError = null;
-  private static SVGRenderEngine mInstance;
+  private static volatile SVGRenderEngine mInstance;
 
   @Nullable
   public static SVGRenderEngine getInstance() {

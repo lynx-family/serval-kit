@@ -9,6 +9,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Base64;
 import android.util.Log;
+import com.lynx.serval.svg.SVGDrawable;
 import com.lynx.serval.svg.SVGRender;
 import java.io.IOException;
 import java.io.InputStream;
@@ -32,7 +33,7 @@ final class SvgImageLoader implements AutoCloseable {
   private final Handler mainHandler = new Handler(Looper.getMainLooper());
   private final ExecutorService executor = Executors.newFixedThreadPool(2);
   private final BitmapLoader bitmapLoader;
-  private final Map<String, Bitmap> cache = new HashMap<>();
+  final SVGDrawable.ImageCache cache = new SVGDrawable.ImageCache();
   private final Map<String, Set<Runnable>> pending = new HashMap<>();
   private final Set<String> failed = new HashSet<>();
   private boolean closed;

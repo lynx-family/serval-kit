@@ -68,16 +68,151 @@ static bool SrSVGSetRendererData(SrSVGAnimatedRenderer& renderer,
   return SrSVGSetRendererContent(renderer, svgString, diagnostics);
 }
 
+// Access the dictionary directly to avoid calling host overrides under the
+// animation lock. A background bitmap render can share the same cache.
+static UIImage* SrSVGCachedImage(NSMutableDictionary* images, NSString* href) {
+  @synchronized(images) {
+    return images[href];
+  }
+}
+
+static void SrSVGCacheImage(NSMutableDictionary* images, NSString* href,
+                            UIImage* image) {
+  @synchronized(images) {
+    images[href] = image;
+  }
+}
+
+@interface SrSVGImageCache ()
+@property(nonatomic, strong, readonly)
+    NSMutableDictionary<NSString*, UIImage*>* images;
+@end
+
+@implementation SrSVGImageCache
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    _images = [NSMutableDictionary dictionary];
+  }
+  return self;
+}
+
+- (UIImage*)imageForHref:(NSString*)href {
+  return SrSVGCachedImage(_images, href);
+}
+
+- (void)setImage:(UIImage*)image forHref:(NSString*)href {
+  SrSVGCacheImage(_images, href, image);
+}
+@end
+
+@interface SrSVGImageResources : NSObject
+@property(nonatomic, weak) SrSVGView* view;
+- (instancetype)initWithCache:(SrSVGImageCache*)cache;
+- (UIImage*)imageForHref:(NSString*)href;
+- (void)retryMissing;
+@end
+
+@implementation SrSVGImageResources {
+  NSMutableDictionary<NSString*, UIImage*>* _cache;
+  NSMutableOrderedSet<NSString*>* _missing;
+  NSMutableOrderedSet<NSString*>* _pending;
+  BOOL _posted;
+}
+
+- (instancetype)initWithCache:(SrSVGImageCache*)cache {
+  self = [super init];
+  if (self) {
+    _cache = cache.images ?: [NSMutableDictionary dictionary];
+    _missing = [NSMutableOrderedSet orderedSet];
+    _pending = [NSMutableOrderedSet orderedSet];
+  }
+  return self;
+}
+
+// Only the SDK-owned dictionary is queried while the renderer holds its lock.
+- (UIImage*)imageForHref:(NSString*)href {
+  if (!href.length) {
+    return nil;
+  }
+  UIImage* image = SrSVGCachedImage(_cache, href);
+  if (!image && ![_missing containsObject:href]) {
+    [_missing addObject:href];
+    [_pending addObject:href];
+    [self schedule];
+  }
+  return image;
+}
+
+- (void)retryMissing {
+  [_pending unionOrderedSet:_missing];
+  [self schedule];
+}
+
+- (void)schedule {
+  if (_posted || !_pending.count) {
+    return;
+  }
+  _posted = YES;
+  __weak SrSVGImageResources* weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(),
+                 ^{ [weakSelf resolveMissingImages]; });
+}
+
+- (void)resolveMissingImages {
+  _posted = NO;
+  SrSvgImageCallback provider = _view.imageCallback;
+  NSArray* batch = [_pending.array copy];
+  [_pending removeAllObjects];
+  BOOL changed = NO;
+  for (NSString* href in batch) {
+    if (!SrSVGCachedImage(_cache, href)) {
+      if (!provider) {
+        continue;
+      }
+      UIImage* image = provider(href);
+      // A callback may have replaced the document or provider.
+      if (!_view) {
+        return;
+      }
+      if (image) {
+        SrSVGCacheImage(_cache, href, image);
+      }
+      if (!SrSVGCachedImage(_cache, href)) {
+        continue;
+      }
+    }
+    [_missing removeObject:href];
+    [_pending removeObject:href];
+    changed = YES;
+  }
+  if (changed) {
+    [_view setNeedsDisplay];
+  }
+}
+
+@end
+
 @implementation SrSVGView {
   NSData* _svgDoc;
   SrSVGAnimatedRenderer _svgRenderer;
   CADisplayLink* _displayLink;
+  SrSVGImageResources* _images;
+}
+
+- (SrIOSCanvas::ImageCallback)canvasImageCallback {
+  if (!_images) {
+    return {};
+  }
+  return [images = _images](NSString* href) {
+    return [images imageForHref:href];
+  };
 }
 
 - (void)drawRect:(CGRect)rect {
   if (_svgRenderer.HasContent()) {
     CGContextRef context = UIGraphicsGetCurrentContext();
-    SrIOSCanvas canvas(context);
+    SrIOSCanvas canvas(context, [self canvasImageCallback]);
     SrSVGBox viewPort{static_cast<float>(rect.origin.x),
                       static_cast<float>(rect.origin.y),
                       static_cast<float>(rect.size.width),
@@ -95,11 +230,39 @@ static bool SrSVGSetRendererData(SrSVGAnimatedRenderer& renderer,
 
 - (SrSVGRenderResult*)parseContentWithResult:(NSString*)content {
   std::vector<SrSVGDiagnostic> diagnostics;
+  [self resetImageResources];
   SrSVGSetRendererContent(self->_svgRenderer, content, &diagnostics);
   [self resetAnimationClock];
   [self updateAnimationState];
   [self setNeedsDisplay];
   return SrSVGMakeRenderResult(diagnostics);
+}
+
+- (void)setImageCallback:(SrSvgImageCallback)imageCallback {
+  _imageCallback = [imageCallback copy];
+  [self resetImageResources];
+  [self setNeedsDisplay];
+}
+
+- (void)setImageCache:(SrSVGImageCache*)cache {
+  if (_imageCache == cache) {
+    return;
+  }
+  _imageCache = cache;
+  [self resetImageResources];
+  [self setNeedsDisplay];
+}
+
+- (void)resetImageResources {
+  _images.view = nil;
+  _images = (_imageCallback || _imageCache)
+                ? [[SrSVGImageResources alloc] initWithCache:_imageCache]
+                : nil;
+  _images.view = self;
+}
+
+- (void)invalidateResources {
+  [_images retryMissing];
 }
 
 - (void)setColor:(NSString*)color {

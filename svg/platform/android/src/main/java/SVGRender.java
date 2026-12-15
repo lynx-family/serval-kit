@@ -39,7 +39,6 @@ import android.text.TextUtils;
 import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.WorkerThread;
 import androidx.core.util.Pair;
 import com.lynx.serval.svg.model.FillPaintModel;
 import com.lynx.serval.svg.model.GradientModel;
@@ -53,6 +52,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.WeakHashMap;
 
 public class SVGRender {
   private static final String TAG = "SVGRender";
@@ -68,6 +68,7 @@ public class SVGRender {
   };
 
   private static final class FilterLayer {
+    private static final Matrix IDENTITY = new Matrix();
     final Canvas parentCanvas;
     final Canvas layerCanvas;
     final Bitmap bitmap;
@@ -94,7 +95,12 @@ public class SVGRender {
     public void onFailed();
   }
 
-  @WorkerThread
+  /**
+   * Direct {@link SVGRender} calls query the host on the drawing thread
+   * during rendering. {@link SVGDrawable} queries the host on the main
+   * thread after drawing. In both cases, invoke the callback synchronously
+   * with a cached bitmap or report a miss before returning.
+   */
   public interface ResourceManager {
     public void requestBitMap(String url, BitmapRequestCallBack callBack);
   }
@@ -107,10 +113,16 @@ public class SVGRender {
   private static final int ALIGNMENT_MID = 2;
   private static final int ALIGNMENT_MAX = 3;
   private Canvas mPictureCanvas;
+  // Only the root recording canvas can defer hardware bitmap playback.
+  @Nullable private Canvas mHardwareRecordingCanvas;
   private HashMap<String, Pair<String, GradientModel>> mGradientModels;
   @Nullable private SVGRenderEngine mSVGRenderEngineNG;
   private ResourceManager mResourceProvider;
+  @Nullable private WeakHashMap<Bitmap, Bitmap> mSoftwareImages;
   private String mColorString = null;
+  // Maps the viewport bitmap back to the caller's canvas, before SVG transforms.
+  private final Matrix mViewportMatrix = new Matrix();
+  private final Matrix mDeviceToViewport = new Matrix();
   private int mCanvasWidth = 0;
   private int mCanvasHeight = 0;
   private static final int MAX_EFFECT_DEPTH = 256;
@@ -244,6 +256,12 @@ public class SVGRender {
 
     public SVGRenderResult renderPictureAtTimeWithResult(Rect viewPort,
                                                          double seconds) {
+      // Callers of the public API may replay the picture on any canvas.
+      return renderPictureAtTimeWithResult(viewPort, seconds, false);
+    }
+
+    SVGRenderResult renderPictureAtTimeWithResult(Rect viewPort, double seconds,
+                                                  boolean hardwarePlayback) {
       beginTraceSection("SVG.session.renderFrame");
       Canvas previousCanvas = mRender.mPictureCanvas;
       try {
@@ -254,6 +272,10 @@ public class SVGRender {
         try {
           mRender.mPictureCanvas =
               picture.beginRecording(viewPort.width(), viewPort.height());
+          if (hardwarePlayback &&
+              Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            mRender.mHardwareRecordingCanvas = mRender.mPictureCanvas;
+          }
           recording = true;
         } finally {
           endTraceSection();
@@ -284,6 +306,7 @@ public class SVGRender {
           }
         }
       } finally {
+        mRender.mHardwareRecordingCanvas = null;
         mRender.finishPictureRender(previousCanvas);
         endTraceSection();
       }
@@ -295,9 +318,7 @@ public class SVGRender {
       Canvas previousCanvas = mRender.mPictureCanvas;
       int saveCount = canvas.save();
       try {
-        mRender.preparePictureRender(viewPort);
-        mRender.mReusableFilterBitmaps = true;
-        mRender.mPictureCanvas = canvas;
+        mRender.prepareCanvasRender(canvas, viewPort);
         if (mNativeHandle != 0 && mRender.mSVGRenderEngineNG != null) {
           beginTraceSection("SVG.native.renderSessionCurrentFrame");
           try {
@@ -321,9 +342,7 @@ public class SVGRender {
       Canvas previousCanvas = mRender.mPictureCanvas;
       int saveCount = canvas.save();
       try {
-        mRender.preparePictureRender(viewPort);
-        mRender.mReusableFilterBitmaps = true;
-        mRender.mPictureCanvas = canvas;
+        mRender.prepareCanvasRender(canvas, viewPort);
         if (mNativeHandle != 0 && mRender.mSVGRenderEngineNG != null) {
           beginTraceSection("SVG.native.renderSessionAtTimeFast");
           try {
@@ -350,9 +369,7 @@ public class SVGRender {
       int saveCount = canvas.save();
       try {
         SVGDiagnostic[] diagnostics = null;
-        mRender.preparePictureRender(viewPort);
-        mRender.mReusableFilterBitmaps = true;
-        mRender.mPictureCanvas = canvas;
+        mRender.prepareCanvasRender(canvas, viewPort);
         if (mNativeHandle != 0 && mRender.mSVGRenderEngineNG != null) {
           beginTraceSection("SVG.native.renderSessionAtTime");
           try {
@@ -379,6 +396,8 @@ public class SVGRender {
         mRender.mSVGRenderEngineNG.destroySession(mNativeHandle);
       }
       mNativeHandle = 0;
+      // Recorded pictures may still reference the copies. Never recycle them.
+      mRender.mSoftwareImages = null;
     }
   }
 
@@ -389,6 +408,7 @@ public class SVGRender {
 
   public void setResourceManager(ResourceManager resourceManager) {
     mResourceProvider = resourceManager;
+    mSoftwareImages = null;
   }
 
   public void setColor(@Nullable String color) {
@@ -513,7 +533,16 @@ public class SVGRender {
     }
   }
 
+  private void prepareCanvasRender(Canvas canvas, Rect viewPort) {
+    preparePictureRender(viewPort);
+    mReusableFilterBitmaps = true;
+    mPictureCanvas = canvas;
+    canvas.getMatrix(mViewportMatrix);
+    mViewportMatrix.preTranslate(viewPort.left, viewPort.top);
+  }
+
   private void preparePictureRender(Rect viewPort) {
+    mViewportMatrix.reset();
     mCanvasWidth = viewPort.width();
     mCanvasHeight = viewPort.height();
     while (mFilterDepth > 0) {
@@ -592,11 +621,21 @@ public class SVGRender {
     }
   }
 
+  // Non-scaling strokes, pattern clips and markers are sized in device space.
+  // All filter layers share the viewport, so include the host matrix only once.
+  private Matrix deviceTransform(Canvas canvas) {
+    Matrix matrix = canvas.getMatrix();
+    if (mFilterDepth > 0) {
+      matrix.postConcat(mViewportMatrix);
+    }
+    return matrix;
+  }
+
   public float[] getCanvasTransform() {
     if (mPictureCanvas == null) {
       return null;
     }
-    Matrix matrix = mPictureCanvas.getMatrix();
+    Matrix matrix = deviceTransform(mPictureCanvas);
     if (!matrix.isAffine()) {
       return null;
     }
@@ -655,6 +694,36 @@ public class SVGRender {
     }
   }
 
+  @Nullable
+  private Bitmap bitmapForCanvas(Bitmap source, Canvas canvas) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+        canvas.isHardwareAccelerated() || canvas == mHardwareRecordingCanvas ||
+        source.getConfig() != Bitmap.Config.HARDWARE) {
+      return source;
+    }
+
+    // A filter draws into a software canvas even on a hardware-backed view.
+    // Hardware bitmaps are immutable. Reuse the readback across tiles and frames
+    // without retaining the host bitmap or conflating replacements at one URL.
+    if (mSoftwareImages == null) {
+      mSoftwareImages = new WeakHashMap<>();
+    }
+    Bitmap copy = mSoftwareImages.get(source);
+    if (copy == null) {
+      try {
+        copy = source.copy(Bitmap.Config.ARGB_8888, false);
+      } catch (IllegalStateException | IllegalArgumentException |
+               OutOfMemoryError e) {
+        Log.w(TAG, "Failed to copy hardware bitmap for software rendering", e);
+        return null;
+      }
+      if (copy != null) {
+        mSoftwareImages.put(source, copy);
+      }
+    }
+    return copy;
+  }
+
   public void drawImage(final String url, final float x, final float y,
                         final float width, final float height, final int alignX,
                         final int alignY, final int scale,
@@ -664,30 +733,32 @@ public class SVGRender {
     }
     mResourceProvider.requestBitMap(url, new BitmapRequestCallBack() {
       @Override
-      public void onSuccess(Bitmap bitmap) {
-        // drawImage
-        if (bitmap == null) {
-          // TODO log
+      public void onSuccess(Bitmap source) {
+        if (source == null || source.isRecycled() || mPictureCanvas == null) {
           return;
         }
-        float bitmapWidth = bitmap.getWidth();
-        float bitmapHeight = bitmap.getHeight();
+        float bitmapWidth = source.getWidth();
+        float bitmapHeight = source.getHeight();
         if (width > 0 && height > 0 && bitmapWidth > 0 && bitmapHeight > 0 &&
             mSVGRenderEngineNG != null) {
           // Local transform from image's raw dimension to the specified <image> dimension.
           float form[] = mSVGRenderEngineNG.calculateViewBoxTransform(
               x, y, width, height, 0, 0, bitmapWidth, bitmapHeight, alignX,
               alignY, scale);
-          if (form != null && form.length == 6 && mPictureCanvas != null) {
-            float[] formValue =
-                new float[] {form[0], form[2], form[4], form[1], form[3],
-                             form[5], 0.f,     0.f,     1.f};
-            Matrix matrix = new Matrix();
-            matrix.setValues(formValue);
-            mPictureCanvas.concat(matrix);
+          if (form != null && form.length == 6) {
+            Bitmap bitmap = bitmapForCanvas(source, mPictureCanvas);
+            if (bitmap == null) {
+              return;
+            }
+            // The viewBox only scales and translates. An explicit destination
+            // ignores bitmap density and lets Picture track hardware bitmaps.
+            // The Matrix overload skips that check on some Android versions.
+            RectF destination =
+                new RectF(form[4], form[5], form[4] + form[0] * bitmapWidth,
+                          form[5] + form[3] * bitmapHeight);
             Paint bitmapPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
             bitmapPaint.setAlpha(clampOpacity(opacity));
-            mPictureCanvas.drawBitmap(bitmap, 0, 0, bitmapPaint);
+            mPictureCanvas.drawBitmap(bitmap, null, destination, bitmapPaint);
           }
         }
       }
@@ -823,12 +894,20 @@ public class SVGRender {
     }
     Bitmap bitmap = null;
     try {
+      Matrix parentMatrix = mPictureCanvas.getMatrix();
+      // The root filter bitmap has viewport dimensions. Nested filters already
+      // draw in that local space, including all transforms inside the SVG.
+      if (mFilterDepth == 0) {
+        if (!mViewportMatrix.invert(mDeviceToViewport)) {
+          return false;
+        }
+        parentMatrix.postConcat(mDeviceToViewport);
+      }
       bitmap = mReusableFilterBitmaps
                    ? acquireFilterBitmap()
                    : Bitmap.createBitmap(mCanvasWidth, mCanvasHeight,
                                          Bitmap.Config.ARGB_8888);
       Canvas layerCanvas = new Canvas(bitmap);
-      Matrix parentMatrix = mPictureCanvas.getMatrix();
       layerCanvas.setMatrix(parentMatrix);
       FilterLayer layer = new FilterLayer(mPictureCanvas, layerCanvas, bitmap,
                                           parentMatrix, operations, values);
@@ -943,7 +1022,7 @@ public class SVGRender {
 
   private void drawNonScalingStroke(@NonNull Canvas canvas, @NonNull Path path,
                                     @NonNull Paint paint) {
-    Matrix currentMatrix = canvas.getMatrix();
+    Matrix currentMatrix = deviceTransform(canvas);
     Path transformedPath = new Path();
     path.transform(currentMatrix, transformedPath);
 
@@ -960,7 +1039,8 @@ public class SVGRender {
     }
 
     canvas.save();
-    canvas.setMatrix(new Matrix());
+    // Map the device-space stroke back into the filter bitmap for compositing.
+    canvas.setMatrix(mFilterDepth > 0 ? mDeviceToViewport : null);
     canvas.drawPath(transformedPath, paint);
     canvas.restore();
 
@@ -1323,8 +1403,11 @@ public class SVGRender {
     final int saveCount = mPictureCanvas.getSaveCount();
     try {
       mPictureCanvas.save();
-      mPictureCanvas.setMatrix(null);
-      mPictureCanvas.drawBitmap(filtered, 0, 0, layer.compositePaint);
+      // Restore the host transform only when returning to the root canvas.
+      // The matrix overload ignores bitmap density.
+      mPictureCanvas.setMatrix(mFilterDepth == 0 ? mViewportMatrix : null);
+      mPictureCanvas.drawBitmap(filtered, FilterLayer.IDENTITY,
+                                layer.compositePaint);
     } catch (OutOfMemoryError | IllegalArgumentException e) {
       // The parent canvas and save stack must survive a failed composite.
     } finally {

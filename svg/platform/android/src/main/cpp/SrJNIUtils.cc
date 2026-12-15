@@ -68,13 +68,17 @@ jmethodID GetMethod(JNIEnv* env, jclass clazz, MethodType type,
 
 jmethodID GetMethod(JNIEnv* env, jclass clazz, MethodType type,
                     const char* method_name, const char* jni_signature,
-                    intptr_t* method_id) {
-  if (*method_id) {
-    return reinterpret_cast<jmethodID>(*method_id);
+                    CachedMethodId* method_id) {
+  if (jmethodID cached = method_id->load(std::memory_order_acquire)) {
+    return cached;
   }
-  *method_id = reinterpret_cast<intptr_t>(
-      GetMethod(env, clazz, type, method_name, jni_signature));
-  return reinterpret_cast<jmethodID>(*method_id);
+  // Independent sessions may resolve the same method concurrently. Publish
+  // only successful lookups, leaving failures retryable without a JNI lock.
+  jmethodID id = GetMethod(env, clazz, type, method_name, jni_signature);
+  if (id) {
+    method_id->store(id, std::memory_order_release);
+  }
+  return id;
 }
 
 bool HasException(JNIEnv* env) {

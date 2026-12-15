@@ -379,9 +379,9 @@ public class MainActivity extends AppCompatActivity {
                                  HOST_COLOR_OVERRIDE_FILE.equals(fileName);
     targetView.setMinimumWidth(Math.max(targetWidth, 1));
     targetView.setMinimumHeight(Math.max(targetHeight, 1));
-    previews.add(new SvgPreview(
-        svgContent, shouldSetHostColor ? HOST_DEFAULT_COLOR : null, targetView,
-        targetWidth, targetHeight, imageLoader));
+    previews.add(new SvgPreview(svgContent,
+                                shouldSetHostColor ? HOST_DEFAULT_COLOR : null,
+                                targetView, imageLoader));
   }
 
   private void closePreviewDrawables() {
