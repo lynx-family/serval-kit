@@ -104,7 +104,10 @@ MarkdownRenderTree::MarkdownRenderTree(SizeF size)
     : MarkdownRenderTree(RectF::MakeWH(size.width_, size.height_)) {}
 
 MarkdownRenderTree::MarkdownRenderTree(const RectF& root_rect, Range char_range,
-                                       PointF origin) {
+                                       PointF origin,
+                                       std::string_view source_content,
+                                       std::string_view source_content_id)
+    : source_content_(source_content), source_content_id_(source_content_id) {
   nodes_.push_back(
       std::make_unique<RenderBlock>(root_rect, char_range, origin));
 }

@@ -53,7 +53,7 @@ auto render = tree->BuildRenderTree();
 
 在 Render Tree 中，`GetRect()` 相对于保留的父节点，`GetPageOrigin()` 相对于页面，`GetOrigin()` 包含传给 `Align` 的宿主偏移。重新对齐 Layout Tree 后，已发布的 Render Tree 保留原坐标。
 
-旧 Document 的 `GetInlineViews()` 和独立的 `GetTruncationDelegate()`、`GetTruncationOrigin()` 路径保持原样。新树单独保存自定义截断视图的段内矩形。`Align` 使用宿主坐标定位，[UpdateTruncationBounds](../src/markdown/render/markdown_render_tree.cc#L163) 使用页面坐标发布边界，无需先调用 `Align`。
+旧 Document 的 `GetInlineViews()` 和独立的 `GetTruncationDelegate()`、`GetTruncationOrigin()` 路径保持原样。新树单独保存自定义截断视图的段内矩形。`Align` 使用宿主坐标定位，[UpdateTruncationBounds](../src/markdown/render/markdown_render_tree.cc#L166) 使用页面坐标发布边界，无需先调用 `Align`。
 
 ## 回归测试
 

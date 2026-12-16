@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -44,7 +45,10 @@ class L_EXPORT MarkdownLayoutTree {
   const LayoutBox& Layout(const LayoutConstraints& constraints);
   // Block views start at the document origin, before the root's margins.
   void Align(PointF origin = {});
-  std::unique_ptr<MarkdownRenderTree> BuildRenderTree() const;
+  // Supply the full parser input and its ID for this render result.
+  std::unique_ptr<MarkdownRenderTree> BuildRenderTree(
+      std::string_view source_content = {},
+      std::string_view source_content_id = {}) const;
 
   // The builder supplies a valid parent from this tree for the child type.
   template <typename T, typename... Args>

@@ -1935,7 +1935,7 @@ std::unique_ptr<MarkdownRenderTree> RenderSource(
   auto layout =
       MarkdownLayoutTreeBuilder::Build(parser.Parse(source), style, context);
   layout->Layout({500, 1000, -1, context});
-  return layout->BuildRenderTree();
+  return layout->BuildRenderTree(source);
 }
 
 TEST(MarkdownRenderTreeTest, MapsSourceAttachmentsAcrossParagraphs) {
@@ -2057,19 +2057,43 @@ TEST(MarkdownRenderTreeTest, KeepsOnlyLaidOutSourceRangesAcrossRelayout) {
   auto context = CreateTestMarkdownSharedContext();
   MarkdownParserDiscount parser;
   auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
-  auto layout = MarkdownLayoutTreeBuilder::Build(
-      parser.Parse("**甲乙丙丁戊己庚辛**\n\n尾"), style, context.get());
+  const std::string source = "**甲乙丙丁戊己庚辛**\n\n尾";
+  auto layout = MarkdownLayoutTreeBuilder::Build(parser.Parse(source), style,
+                                                 context.get());
   layout->Layout({70, 200, 1, context.get()});
-  auto limited = layout->BuildRenderTree();
+  std::string id = "original";
+  auto limited = layout->BuildRenderTree(source, id);
   const auto end = limited->GetRoot()->GetCharRange().end_;
   ASSERT_GT(end, 0);
   ASSERT_LT(end, 8);
   layout->Layout({300, 200, -1, context.get()});
-  auto full = layout->BuildRenderTree();
+  id = "updated";
+  auto full = layout->BuildRenderTree(source, id);
+  EXPECT_EQ(full->GetSourceContent(), source);
+  EXPECT_EQ(full->GetSourceContentID(), "updated");
+  EXPECT_EQ(limited->GetSourceContent(), source);
+  EXPECT_EQ(limited->GetSourceContentID(), "original");
   EXPECT_EQ(full->CharOffsetToSourceOffset(8), 14);
   EXPECT_EQ(full->SourceOffsetToCharOffset(15), 9);
   EXPECT_EQ(limited->CharOffsetToSourceOffset(end), 2 + end);
   EXPECT_EQ(limited->SourceOffsetToCharOffset(14), end);
+}
+
+TEST(MarkdownRenderTreeTest, OwnsSourceContentAfterParserAndLayoutDestruction) {
+  auto context = CreateTestMarkdownSharedContext();
+  std::string source = "  **甲** &amp; 😀  \n\n[乙](url)\n";
+  auto markdown = RenderSource(source, context.get());
+  source = "**literal**\n";
+  auto plain = RenderSource(source, context.get(), SourceType::kPlainText);
+  source.clear();
+  EXPECT_EQ(markdown->GetSourceContent(), "  **甲** &amp; 😀  \n\n[乙](url)\n");
+  EXPECT_TRUE(markdown->GetSourceContentID().empty());
+  EXPECT_EQ(plain->GetSourceContent(), "**literal**\n");
+
+  MarkdownLayoutTree empty;
+  auto render = empty.BuildRenderTree("", "empty-id");
+  EXPECT_TRUE(render->GetSourceContent().empty());
+  EXPECT_EQ(render->GetSourceContentID(), "empty-id");
 }
 
 }  // namespace

@@ -28,12 +28,13 @@ void MarkdownLayoutTree::Align(PointF origin) {
   GetRoot()->Align(origin);
 }
 
-std::unique_ptr<MarkdownRenderTree> MarkdownLayoutTree::BuildRenderTree()
-    const {
+std::unique_ptr<MarkdownRenderTree> MarkdownLayoutTree::BuildRenderTree(
+    std::string_view source_content, std::string_view source_content_id) const {
   const auto* root = GetRoot();
   const auto& box = root->GetLayoutBox();
   auto tree = std::make_unique<MarkdownRenderTree>(
-      box.border_rect_, root->GetCharRange(), root->GetOrigin());
+      box.border_rect_, root->GetCharRange(), root->GetOrigin(), source_content,
+      source_content_id);
   if (!box.placed_) {
     return tree;
   }

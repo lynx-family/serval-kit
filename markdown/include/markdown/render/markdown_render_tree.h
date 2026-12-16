@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -23,7 +25,9 @@ class L_EXPORT MarkdownRenderTree {
  public:
   explicit MarkdownRenderTree(SizeF size = {});
   explicit MarkdownRenderTree(const RectF& root_rect, Range char_range = {},
-                              PointF origin = {});
+                              PointF origin = {},
+                              std::string_view source_content = {},
+                              std::string_view source_content_id = {});
   MarkdownRenderTree(const MarkdownRenderTree&) = delete;
   MarkdownRenderTree& operator=(const MarkdownRenderTree&) = delete;
 
@@ -33,6 +37,10 @@ class L_EXPORT MarkdownRenderTree {
   }
   size_t GetNodeCount() const { return nodes_.size(); }
   const RenderNode* GetNode(size_t id) const { return nodes_[id].get(); }
+
+  // The full input is independent of truncation and the current draw prefix.
+  const std::string& GetSourceContent() const { return source_content_; }
+  const std::string& GetSourceContentID() const { return source_content_id_; }
 
   // Source and laid-out character offsets both count Unicode code points.
   // At a syntax gap, starts follow the next run and ends stay with the last.
@@ -88,6 +96,8 @@ class L_EXPORT MarkdownRenderTree {
 
   std::vector<std::unique_ptr<RenderNode>> nodes_;
   std::vector<RenderParagraph*> paragraphs_;
+  std::string source_content_;
+  std::string source_content_id_;
   std::vector<SourceMapping> source_mappings_;
   std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
   std::vector<size_t> relative_attachment_indices_;
