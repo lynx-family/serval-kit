@@ -104,18 +104,20 @@ class L_EXPORT MarkdownRenderTree {
   }
 
  private:
-  struct TextBounds;
-  TextBounds GetTextBounds(Range range) const;
+  // Traversal exposes read-only children. The tree owns the mutable nodes.
+  RenderParagraph* MutableParagraph(const RenderParagraph& paragraph) const {
+    return static_cast<RenderParagraph*>(nodes_[paragraph.GetId()].get());
+  }
   void AppendNode(RenderBlock& parent, std::unique_ptr<RenderNode> node);
-  void DistributeAttachment(size_t index, Range range,
-                            std::vector<RenderParagraph*>* touched) const;
+  void DistributeAttachment(size_t index, Range range, bool relative,
+                            std::vector<RenderParagraph*>& touched) const;
 
   std::vector<std::unique_ptr<RenderNode>> nodes_;
-  std::vector<RenderParagraph*> paragraphs_;
   std::string source_content_;
   std::string source_content_id_;
   std::vector<SourceMapping> source_mappings_;
   std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
+  std::vector<RenderParagraph*> fixed_attachment_paragraphs_;
   std::vector<size_t> relative_attachment_indices_;
   const RenderParagraph* truncation_paragraph_{nullptr};
 };

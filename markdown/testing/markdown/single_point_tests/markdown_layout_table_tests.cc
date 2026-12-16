@@ -78,13 +78,16 @@ TEST_F(MarkdownLayoutTableTest, SharesColumnWidthsAndAlignsToTallestCell) {
   EXPECT_EQ(second->GetLayoutBox().border_rect_, RectF(50, 0, 135, 19));
   EXPECT_EQ(last->GetLayoutBox().border_rect_, RectF(185, 0, 135, 19));
   auto narrow = tree_.BuildRenderTree();
-  ASSERT_EQ(narrow->GetNodeCount(), 9u);
+  ASSERT_EQ(narrow->GetNodeCount(), 14u);
   ASSERT_EQ(narrow->GetRoot()->GetChildCount(), 2);
   const auto* header_row = narrow->GetRoot()->GetFirstChild();
   const auto* body_row = header_row->GetNext();
   ASSERT_EQ(header_row->GetChildCount(), 3);
   ASSERT_EQ(body_row->GetChildCount(), 3);
-  const auto* label_node = header_row->GetFirstChild();
+  const auto* label_cell = header_row->GetFirstChild();
+  ASSERT_EQ(label_cell->GetType(), RenderNodeType::kBlock);
+  EXPECT_EQ(label_cell->GetRect(), RectF(0, 0, 50, 33));
+  const auto* label_node = label_cell->GetFirstChild();
   ASSERT_EQ(label_node->GetType(), RenderNodeType::kParagraph);
   EXPECT_EQ(label_node->GetRect(), RectF(5, 9, 40, 14));
   const auto* empty_node = body_row->GetFirstChild();
@@ -127,11 +130,12 @@ TEST_F(MarkdownLayoutTableTest, SizesColumnBeforeApplyingParagraphLineLimit) {
   EXPECT_EQ(cell->GetLayoutBox().border_rect_, RectF(0, 0, 55, 14));
   EXPECT_EQ(next->GetLayoutBox().border_rect_, RectF(55, 0, 20, 14));
   auto render = tree_.BuildRenderTree();
-  ASSERT_EQ(render->GetNodeCount(), 4u);
+  ASSERT_EQ(render->GetNodeCount(), 6u);
   const auto* row_node = render->GetRoot()->GetFirstChild();
   ASSERT_EQ(row_node->GetChildCount(), 2);
+  const auto* first_cell = row_node->GetFirstChild();
   const auto* first =
-      static_cast<const RenderParagraph*>(row_node->GetFirstChild());
+      static_cast<const RenderParagraph*>(first_cell->GetFirstChild());
   EXPECT_FLOAT_EQ(first->GetParagraph()->GetMaxIntrinsicWidth(), 50);
   EXPECT_EQ(first->GetRegion()->GetLineCount(), 1u);
   // The second cell follows the laid-out line, even though both lines were
@@ -141,7 +145,7 @@ TEST_F(MarkdownLayoutTableTest, SizesColumnBeforeApplyingParagraphLineLimit) {
   EXPECT_LT(end, 6);
   EXPECT_EQ(first->GetCharRange().end_, end);
   EXPECT_EQ(next->GetCharRange().start_, end);
-  EXPECT_EQ(first->GetNext()->GetCharRange().start_, end);
+  EXPECT_EQ(first_cell->GetNext()->GetCharRange().start_, end);
   EXPECT_EQ(row->GetCharRange().end_, end + 2);
   EXPECT_EQ(table->GetCharRange().end_, end + 2);
 
@@ -221,11 +225,12 @@ TEST_F(MarkdownLayoutTableTest, KeepsScrollViewportAndGridCoordinatesSeparate) {
   ASSERT_NE(right->GetFirstLine(), nullptr);
   EXPECT_FLOAT_EQ(centered->GetFirstLine()->GetLineLeft(), 12);
   EXPECT_FLOAT_EQ(right->GetFirstLine()->GetLineLeft(), 34);
-  ASSERT_EQ(result->GetNodeCount(), 9u);
+  ASSERT_EQ(result->GetNodeCount(), 11u);
   const auto* viewport = static_cast<const RenderBlock*>(result->GetNode(1));
   EXPECT_EQ(viewport->content_width_, 107);
   EXPECT_EQ(viewport->viewport_rect_, RectF(0, 0, 80, 48));
-  const auto* grid = static_cast<const RenderBlock*>(result->GetNode(7));
+  const auto* grid =
+      static_cast<const RenderBlock*>(viewport->GetLastChild()->GetLastChild());
   EXPECT_EQ(grid->border_width_.left_, 2);
   EXPECT_EQ(grid->GetPageOrigin(), (PointF{59, 18}));
   EXPECT_EQ(grid->GetFirstChild()->GetPageOrigin(), (PointF{61, 18}));
@@ -298,7 +303,7 @@ TEST_F(MarkdownLayoutTableTest, AppliesRowLimitBeforeSizingAndHeightAtLayout) {
   EXPECT_EQ(table->GetCharRange().end_, 3);
   EXPECT_EQ(loader.widths_, (std::vector<float>{40}));
   EXPECT_EQ(cell->GetLayoutBox().border_rect_.GetWidth(), 18);
-  EXPECT_EQ(tree_.BuildRenderTree()->GetNodeCount(), 3u);
+  EXPECT_EQ(tree_.BuildRenderTree()->GetNodeCount(), 4u);
 }
 
 TEST_F(MarkdownLayoutTableTest, ReusesPreparedImageAtSameContentWidth) {

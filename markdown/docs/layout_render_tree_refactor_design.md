@@ -299,13 +299,11 @@ classDiagram
 
 1. **`LayoutBlock`（通用块容器）**：
    - 承载根节点（`kSource`）、有序/无序列表容器（`kOrderedList`/`kUnorderedList`）、分割线（`kSplit`，无子节点仅带顶部边框）、以及任何通用分组块。
-   - **是否仅排版节点（`IsLayoutOnly()`）**：当且仅当无边框（`border_type_ == kNone`）、无背景色/背景图、不开启 `scroll_x_`、无裁剪需求时判定为仅排版节点。
-2. **`LayoutListItem`（列表项）**：
-   - 保存列表层级、编号类型/序号、无序符号类型或 `MarkdownTaskState`（`kUnchecked`/`kChecked`）及样式。
-   - 排版时按需创建/缓存列表标记（序号 `TextDelegate`、无序圆点 `UnorderedListMarkDelegate` 或 `TaskListMarkerDelegate`），计算 `marker_width_`：
-     - 将标记作为首个 `LayoutParagraph` 的前导 Run（普通列表项使用 GhostShapeRun + 后续块缩进 `marker_width_`；TaskList 使用带 `"[x] "`/`"[ ] "` alt-text 的普通 ShapeRun + `HangingIndent`）。
-     - 若首个子节点为非段落块（如嵌套列表、代码块、表格、分割线），自动补齐占位首行段落以正确对齐标记。
-   - 若自身无背景/边框，则标记为仅排版节点，将坐标偏移折叠给子节点。
+   - 普通块通过 `NeedsRenderBlock()` 判断是否保留，背景、边框、圆角裁剪和横向滚动均需要独立的渲染节点。
+2. **`LayoutListItem`（列表项）**
+   - 使用 `LayoutListMarker` 保存有序编号、无序符号或任务状态及其样式。
+   - 单独测量标记，为全部子块预留相同宽度，按首行位置和书写方向对齐。标记不占正文字符下标。
+   - 有标记的列表项保留 `RenderBlock`。其中的 `RenderListMarker` 保存标记矩形、绘制对象和替代文本，供绘制和全局取文使用。
 3. **`LayoutQuote`（引用块）**：
    - 继承块级流式排版，保存 `MarkdownQuoteBorderLineStyle`（竖线宽度、颜色、渐变、圆角等）与 `quote_.block_` / `quote_.border_`。
    - 排版后直接生成一个带左引用线样式的 `RenderBlock` 包裹其全部子渲染节点（支持嵌套引用自动缩进叠加），**彻底删除旧版 `quote_range_ -> quote_borders_` Hack 与独立 `border_views_`！**
@@ -405,7 +403,7 @@ class RenderNode {
   - `float content_width_{0}`（实际内容宽度，`max_scroll_offset = max(0, content_width - viewport_width)`）
   - `float scroll_x_offset_{0}`（**仅在渲染线程读写**，用于绘制平移、命中偏移与子视图滚动同步）
   - `uint32_t scroll_id_`（稳定滚动槽位标识，用于渲染线程切换渲染树时继承偏移量）
-- **子节点**由 `std::vector<const RenderNode*> children_` 按绘制顺序保存。绘制和命中查询共用这份数组。纵向互不重叠的子节点支持按 Y 二分定位。表格行及有重叠的块逐个比较子节点。段落是叶子节点，无需分配子节点数组。
+- **子节点**由 `std::vector<const RenderNode*> children_` 按绘制顺序保存。绘制、命中和字符区间查询共用这份数组。区间查询按字符结束位置二分定位，依次访问与查询区间相交的子节点。命中时，表格行按 X、普通块按 Y 二分定位，再跳过空节点，比较相邻子节点的距离。表格行横向等距时选左列，由单元格按 Y 定位段落。纵向重叠的块逐个比较子节点。段落是叶子节点，无需分配子节点数组。
 
 #### 2. `RenderParagraph`（文本段落渲染节点）
 
@@ -417,14 +415,14 @@ class RenderNode {
 - **段内渲染/查询快照数据**：
   - `std::vector<RenderInlineAttachment> inline_borders_`（本段内联代码/span 边框背景，已转换为段内相对字符区间）
   - `std::vector<RenderShapeAltText> shape_alt_texts_`（`{offset_in_para, alt_text}`，供选区复制/文本提取）
-  - `std::vector<std::shared_ptr<MarkdownDrawable>> drawables_`（强引用本段所有内联图片、公式、InlineView、列表标记、ReplacementView，保证绘制与 `SetBounds` 期间存活）
+  - `std::vector<std::shared_ptr<MarkdownDrawable>> drawables_`（强引用本段所有内联图片、公式、InlineView、ReplacementView，保证绘制与 `SetBounds` 期间存活）
   - `MarkdownTextOverflow overflow_`
   - `bool is_block_placeholder_{false}`（标识由块级替换视图包装成的单字符段落，用于排除文本选区或对齐计算）
 
 ### 6.2 仅排版节点折叠规则与双树映射表
 
 在 `LayoutTree` 生成 `RenderTree` 时，遍历采用 **坐标累积传递 `(accumulated_x, accumulated_y)`**：
-- 若某容器节点 `IsLayoutOnly() == true`（无背景、无边框、无引用线、无 `scroll_x`/裁剪、且非需要独立视觉框的容器），则 **不创建 `RenderBlock`**，直接把自身偏移叠加后递归生成其子节点的渲染节点并挂到当前最近的父 `RenderBlock` 下。
+- 若容器的 `NeedsRenderBlock()` 返回 `false`，则 **不创建 `RenderBlock`**，直接把自身偏移叠加后递归生成其子节点的渲染节点并挂到当前最近的父 `RenderBlock` 下。
 - 若存在 `RenderBlock`，子节点坐标相对该 `RenderBlock` 原点记录，同时缓存 `page_origin_`。
 
 完整映射关系：
@@ -434,11 +432,11 @@ class RenderNode {
 | `LayoutBlock` (Root) | `RenderBlock` (Root) | 始终作为 `MarkdownRenderTree` 根节点，记录页面 `layout_width/height`、`max_width/height`。 |
 | `LayoutBlock` (普通容器 / List) | **通常折叠（不生成节点）** | 仅当配置了背景/边框/`scroll_x` 时才生成 `RenderBlock`；否则 margin/padding 直接折叠进子节点坐标。 |
 | `LayoutBlock` (Split `---`) | `RenderBlock` (叶子节点) | 无子节点，仅携带顶部边框样式与 `rect_`。 |
-| `LayoutListItem` | **通常折叠（不生成节点）** | 标记已嵌入首段 `LayoutParagraph`，自身偏移（含后续块 `marker_width_` 缩进）折叠进子节点；仅当自身带边框/背景时生成 `RenderBlock`。 |
+| `LayoutListItem` | 带标记时保留 `RenderBlock` | 列表项负责绘制标记，选中首字符时插入标记的替代文本。无标记时沿用普通块的折叠规则。 |
 | `LayoutQuote` | `RenderBlock` | 携带左侧引用线样式（及可选背景），包裹其内部全部子渲染节点；彻底消除旧 `quote_borders_` 独立层。 |
-| `LayoutTable` | `RenderBlock` (`kTable`) | 承载表格外框/圆角/外背景及 `scroll_x_` 裁剪滚动视口。 |
-| `LayoutTableRow` | `RenderBlock` (`kTableRow`) | 承载行高矩形、奇偶行/表头行背景、行底部分割线，以及 `[char_start, char_count]`（供打字机按行渐进显隐与外框高度裁剪）。 |
-| `LayoutTableCell` | `RenderBlock` (`kTableCell`)（无独立背景/边框时可折叠，保留单元格内 `RenderParagraph`） | 若单元格有独立边框/背景则生成 `RenderBlock`；其内嵌 `RenderParagraph` 携带按 `v_align_` 计算后的 `rect_`。 |
+| `LayoutTable` | 按普通块规则保留或折叠 | 表格外框、圆角、背景和横向滚动由表格块处理。 |
+| `LayoutTableRow` | 始终保留 `RenderBlock` | 子节点按列排列，行节点负责按 X 选列，并为相邻的非空单元格指定空格分隔符。 |
+| `LayoutTableCell` | 始终保留 `RenderBlock` | 完整列宽包含边框和内边距。格内段落保留垂直对齐后的局部坐标，空单元格也保留列边界。 |
 | `LayoutParagraph` | `RenderParagraph`（若带块级边框/背景/CodeBlock `scroll_x`，外包一层 `RenderBlock`） | `RenderParagraph` 专注文本段落本身；代码块边框、背景、`scroll_x` 统一复用 `RenderBlock` 能力，避免职责重复。 |
 | `LayoutText` / `LayoutPlaceholder` | **全部收口进 `RenderParagraph`** | 不生成独立渲染节点，转为 `TextParagraph` 内的 TextRun/ShapeRun 以及 `RenderParagraph` 与快照上的资源表。 |
 
@@ -474,8 +472,8 @@ class RenderNode {
 3. **`RenderSelection`（统一选区与命中查询）**：
    - 替换原 `MarkdownSelection` 中针对 `ParagraphRegion` 与 `TableRegion` 的两套分支逻辑：
      - **坐标命中 (`GetCharRangeByPoint`)**：沿 `RenderNode` 树向下查找包含点 `p`（或纵轴最近）的节点；遇到 `scroll_x` 的 `RenderBlock` 自动扣除 `scroll_x_offset_`；递归直至叶子 `RenderParagraph`，调用 `TextLayoutRegion` / `TextLine::GetCharPosByCoordinateX`。
-     - **字符区间求选区矩形 (`GetSelectionRectByCharPos`)**：利用每个节点的 `[char_start_, char_count_]` 剪枝递归收集所有相交 `RenderParagraph` 的行矩形，并在穿过 `scroll_x` 的 `RenderBlock` 时统一应用平移与 `viewport_rect_` 裁剪。
-     - **字符区间提取文本 (`GetContentByCharPos`)**：按中序遍历相交的 `RenderParagraph`，结合 `shape_alt_texts_` 拼接返回，行/单元格/段落间自动补齐分隔符。
+     - **字符区间求矩形**。块节点逐层传递滚动偏移和视口交集，段落按行计算可见矩形。`GetTextLineBoundingRect` 按文档顺序收集行框，`GetTextBoundingRect` 直接合并行框。
+     - **字符区间提取文本**。`GetText` 从根节点递归调用 `AppendText`。列表项按选区起点插入标记，父块向最后一个非空子节点传递自己的分隔符，其余子节点在表格行内用空格分隔，在普通块内用换行分隔。段落展开占位符替代文本，只有选到实际段尾时才补分隔符。取文、样式和附件分发共用子节点区间查找逻辑，覆盖视口外的已排文字。
 4. **`enable_region_view`（区域子视图虚拟化）**：
    - 以 `top_level_regions_`（即 `root_` 的直接子节点）为虚拟化复用单位；若某顶层节点是 `scroll_x` 的 `RenderBlock`，使用 `CreateScrollXRegionView()`，否则使用 `CreateRegionSubView()`。
    - 由于 `top_level_regions_` 按 Y 单调不重叠，视口可见区间与动画步进变更区间均可直接 O(log N) 二分查找。

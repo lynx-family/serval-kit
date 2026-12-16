@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <memory>
-#include <optional>
 #include <utility>
 
 #include "markdown/element/markdown_attachments.h"
@@ -58,36 +57,6 @@ Range MapRange(const std::vector<SourceMapping>& mappings, Range range,
   return {start, end};
 }
 
-struct ParagraphViewport {
-  PointF origin;
-  std::optional<RectF> clip;
-};
-
-ParagraphViewport GetParagraphViewport(const RenderParagraph& paragraph) {
-  ParagraphViewport viewport{paragraph.GetPageOrigin(), std::nullopt};
-  for (const auto* block = paragraph.GetParent(); block;
-       block = block->GetParent()) {
-    // Scrolling moves the paragraph and all inner clips before this block
-    // applies its own stationary viewport.
-    if (block->scroll_x_) {
-      viewport.origin.x_ += block->scroll_x_offset_;
-      if (viewport.clip) {
-        viewport.clip->Offset(block->scroll_x_offset_, 0);
-      }
-    }
-    if (block->scroll_x_ || block->clip_to_viewport_) {
-      const auto origin = block->GetPageOrigin();
-      auto clip = block->viewport_rect_;
-      clip.Offset(origin.x_, origin.y_);
-      viewport.clip = viewport.clip ? viewport.clip->Intersection(clip) : clip;
-      if (viewport.clip->IsEmpty()) {
-        break;
-      }
-    }
-  }
-  return viewport;
-}
-
 }  // namespace
 
 MarkdownRenderTree::MarkdownRenderTree(SizeF size)
@@ -108,7 +77,6 @@ void MarkdownRenderTree::AppendNode(RenderBlock& parent,
   node->page_origin_ += parent.GetPageOrigin();
   if (node->GetType() == RenderNodeType::kParagraph) {
     auto* paragraph = static_cast<RenderParagraph*>(node.get());
-    paragraphs_.push_back(paragraph);
     if (paragraph->GetTruncationView()) {
       truncation_paragraph_ = paragraph;
     }
@@ -167,65 +135,9 @@ void MarkdownRenderTree::UpdateTruncationBounds(int32_t max_char_count) const {
   view.drawable_->SetBounds(bounds);
 }
 
-struct MarkdownRenderTree::TextBounds {
-  struct Fragment {
-    RenderParagraph* paragraph;
-    Range range;
-    float offset;
-    std::vector<RectF> lines;
-  };
-  std::vector<Fragment> fragments;
-  float width{0};
-};
-
-namespace {
-
-template <typename Visitor>
-void VisitParagraphs(const std::vector<RenderParagraph*>& paragraphs,
-                     Range range, Visitor visit) {
-  if (range.start_ >= range.end_) {
-    return;
-  }
-  // Paragraphs are emitted in document order.
-  auto it = std::upper_bound(paragraphs.begin(), paragraphs.end(), range.start_,
-                             [](int32_t pos, const RenderParagraph* paragraph) {
-                               return pos < paragraph->GetCharRange().end_;
-                             });
-  for (; it != paragraphs.end(); ++it) {
-    auto* paragraph = *it;
-    const auto chars = paragraph->GetCharRange();
-    if (chars.start_ >= range.end_) {
-      break;
-    }
-    const Range local{std::max(range.start_, chars.start_) - chars.start_,
-                      std::min(range.end_, chars.end_) - chars.start_};
-    if (local.start_ < local.end_) {
-      visit(paragraph, local);
-    }
-  }
-}
-
-}  // namespace
-
 std::string MarkdownRenderTree::GetText(Range range) const {
   std::string text;
-  VisitParagraphs(
-      paragraphs_, range, [&](const RenderParagraph* paragraph, Range local) {
-        if (local.start_ == 0) {
-          text += paragraph->text_prefix_;
-        }
-        const auto part = paragraph->GetText(local);
-        text += part;
-        // A truncated paragraph has a laid-out end before its actual text end.
-        if (static_cast<uint32_t>(local.end_) ==
-            paragraph->GetParagraph()->GetCharCount()) {
-          const auto& suffix = paragraph->text_suffix_;
-          // Plain text already includes each explicit line break.
-          if (suffix != "\n" || part.empty() || part.back() != '\n') {
-            text += suffix;
-          }
-        }
-      });
+  GetRoot()->AppendText(range, text, '\n');
   return text;
 }
 
@@ -234,10 +146,10 @@ void MarkdownRenderTree::ApplyStyleInRange(const MarkdownBaseStylePart& style,
   auto run_style = std::make_shared<tttext::Style>();
   // Font selection is already fixed by shaping.
   MarkdownParserEmbed::SetTextStyle(nullptr, style, run_style.get());
-  VisitParagraphs(paragraphs_, range,
-                  [&](RenderParagraph* paragraph, Range local) {
-                    paragraph->style_overrides_.push_back({local, run_style});
-                  });
+  GetRoot()->VisitParagraphs(range, [&](const RenderParagraph& paragraph,
+                                        Range local) {
+    MutableParagraph(paragraph)->style_overrides_.push_back({local, run_style});
+  });
 }
 
 int32_t MarkdownRenderTree::GetCharIndexByPoint(PointF point) const {
@@ -250,56 +162,23 @@ Range MarkdownRenderTree::GetCharRangeByPoint(PointF point,
   return GetRoot()->HitTest(point, type);
 }
 
-MarkdownRenderTree::TextBounds MarkdownRenderTree::GetTextBounds(
-    Range range) const {
-  TextBounds bounds;
-  VisitParagraphs(
-      paragraphs_, range, [&](RenderParagraph* paragraph, Range local) {
-        auto lines = paragraph->GetLineRects(local.start_, local.end_);
-        if (lines.empty()) {
-          return;
-        }
-        const float offset = bounds.width;
-        for (const auto& line : lines) {
-          bounds.width += line.GetWidth();
-        }
-        bounds.fragments.push_back(
-            {paragraph, local, offset, std::move(lines)});
-      });
-  return bounds;
-}
-
 std::vector<RectF> MarkdownRenderTree::GetTextLineBoundingRect(
     Range range) const {
-  const auto bounds = GetTextBounds(range);
   std::vector<RectF> rects;
-  for (const auto& fragment : bounds.fragments) {
-    const auto [origin, clip] = GetParagraphViewport(*fragment.paragraph);
-    if (clip && clip->IsEmpty()) {
-      continue;
-    }
-    for (auto rect : fragment.lines) {
-      rect.Offset(origin.x_, origin.y_);
-      if (clip) {
-        rect = rect.Intersection(*clip);
-      }
-      if (!rect.IsEmpty()) {
-        rects.push_back(rect);
-      }
-    }
-  }
+  GetRoot()->VisitTextBounds(range, {},
+                             [&](const RectF& rect) { rects.push_back(rect); });
   return rects;
 }
 
 RectF MarkdownRenderTree::GetTextBoundingRect(Range range) const {
-  const auto rects = GetTextLineBoundingRect(range);
-  if (rects.empty()) {
-    return {};
-  }
-  auto bounds = rects.front();
-  for (size_t i = 1; i < rects.size(); ++i) {
-    bounds.Union(rects[i]);
-  }
+  RectF bounds;
+  GetRoot()->VisitTextBounds(range, {}, [&](const RectF& rect) {
+    if (bounds.IsEmpty()) {
+      bounds = rect;
+    } else {
+      bounds.Union(rect);
+    }
+  });
   return bounds;
 }
 
@@ -325,32 +204,50 @@ void MarkdownRenderTree::AddTextAttachments(
     if (range.start_ < 0 || range.end_ < 0) {
       relative_attachment_indices_.push_back(index);
     } else {
-      DistributeAttachment(index, range, nullptr);
+      DistributeAttachment(index, range, /*relative=*/false,
+                           fixed_attachment_paragraphs_);
     }
   }
 }
 
 void MarkdownRenderTree::ClearAttachments() {
-  for (auto* paragraph : paragraphs_) {
+  for (auto* paragraph : fixed_attachment_paragraphs_) {
     paragraph->fixed_attachments_.clear();
   }
+  fixed_attachment_paragraphs_.clear();
   relative_attachment_indices_.clear();
   attachments_.clear();
 }
 
 void MarkdownRenderTree::DistributeAttachment(
-    size_t index, Range range, std::vector<RenderParagraph*>* touched) const {
-  auto bounds = GetTextBounds(range);
-  for (auto& fragment : bounds.fragments) {
-    auto* paragraph = fragment.paragraph;
-    auto& target = touched ? paragraph->relative_attachments_
-                           : paragraph->fixed_attachments_;
-    if (touched && target.empty()) {
-      touched->push_back(paragraph);
-    }
-    target.push_back({attachments_[index].get(), fragment.range,
-                      std::move(fragment.lines), fragment.offset,
-                      bounds.width});
+    size_t index, Range range, bool relative,
+    std::vector<RenderParagraph*>& touched) const {
+  std::vector<RenderParagraph::AttachmentFragment*> fragments;
+  float width = 0;
+  GetRoot()->VisitParagraphs(
+      range, [&](const RenderParagraph& paragraph, Range local) {
+        // Attachment geometry stays local and unclipped across scroll changes.
+        auto lines = paragraph.GetLineRects(local.start_, local.end_);
+        if (lines.empty()) {
+          return;
+        }
+        auto* owner = MutableParagraph(paragraph);
+        auto& target =
+            relative ? owner->relative_attachments_ : owner->fixed_attachments_;
+        if (target.empty()) {
+          touched.push_back(owner);
+        }
+        const float offset = width;
+        for (const auto& line : lines) {
+          width += line.GetWidth();
+        }
+        target.push_back(
+            {attachments_[index].get(), local, std::move(lines), offset, 0});
+        // This attachment visits each paragraph once.
+        fragments.push_back(&target.back());
+      });
+  for (auto* fragment : fragments) {
+    fragment->total_width_ = width;
   }
 }
 
@@ -369,7 +266,7 @@ void MarkdownRenderTree::Draw(tttext::ICanvasHelper* canvas,
     const Range range{resolve(attachment.start_index_),
                       resolve(attachment.end_index_)};
     if (range.start_ < visible_end) {
-      DistributeAttachment(index, range, &touched);
+      DistributeAttachment(index, range, /*relative=*/true, touched);
     }
   }
   GetRoot()->Draw(canvas, context, max_char_count);

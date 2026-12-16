@@ -10,7 +10,6 @@
 
 #include "markdown/element/markdown_context.h"
 #include "markdown/layout/markdown_layout_inline.h"
-#include "markdown/layout/markdown_layout_list_item.h"
 #include "markdown/parser/markdown_resource_loader.h"
 #include "markdown/render/markdown_render_tree.h"
 #include "markdown/utils/markdown_float_comparison.h"
@@ -35,25 +34,6 @@ float MeasureIntrinsicWidth(tttext::Paragraph& paragraph,
   tttext::TTTextContext text_context;
   LayoutIntoRegion(paragraph, shape_only, context, text_context);
   return paragraph.GetMaxIntrinsicWidth();
-}
-
-std::string GetListPrefix(const LayoutParagraph& paragraph) {
-  std::string prefix;
-  const auto start = paragraph.GetCharRange().start_;
-  // Only the first text in an item shares its start, even inside a quote or
-  // table. Nested markers on the same line are copied outermost first.
-  for (auto* node = paragraph.GetParent(); node; node = node->GetParent()) {
-    if (static_cast<const LayoutBlock*>(node)->GetCharRange().start_ != start) {
-      break;
-    }
-    if (node->GetType() == LayoutNodeType::kListItem) {
-      const auto& marker = static_cast<const LayoutListItem*>(node)->marker_;
-      if (marker) {
-        prefix.insert(0, marker->GetAltText());
-      }
-    }
-  }
-  return prefix;
 }
 
 }  // namespace
@@ -248,19 +228,9 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
       }
       alt_texts.push_back({index, object.alt_text_});
     }
-    // Unstyled cells can be flattened out of the render tree.
-    std::string suffix = "\n";
-    if (GetParent()->GetType() == LayoutNodeType::kTableCell && !GetNext()) {
-      const auto* row =
-          static_cast<const LayoutBlock*>(GetParent()->GetParent());
-      if (range.end_ < row->GetCharRange().end_) {
-        suffix = " ";
-      }
-    }
     auto* paragraph = tree.AppendChild<RenderParagraph>(
         block, rect, paragraph_, region_, range, GetContentOrigin(),
-        block_views_, truncation_, std::move(alt_texts), GetListPrefix(*this),
-        std::move(suffix));
+        block_views_, truncation_, std::move(alt_texts));
     tree.AppendSourceMappings(paragraph->GetCharRange(), source_mappings_);
     for (const auto& attachment : inline_attachments_) {
       paragraph->AddInlineAttachment(attachment);

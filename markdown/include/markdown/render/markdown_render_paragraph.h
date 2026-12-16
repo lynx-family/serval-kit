@@ -49,16 +49,13 @@ class RenderParagraph final : public RenderNode {
                   Range char_range = {}, PointF origin = {},
                   std::vector<BlockViewPlacement> block_views = {},
                   std::shared_ptr<const TruncationPlacement> truncation = {},
-                  std::vector<AltText> alt_texts = {},
-                  std::string text_prefix = {}, std::string text_suffix = "\n")
+                  std::vector<AltText> alt_texts = {})
       : RenderNode(RenderNodeType::kParagraph, rect, char_range, origin),
         paragraph_(std::move(paragraph)),
         region_(std::move(region)),
         block_views_(std::move(block_views)),
         truncation_(std::move(truncation)),
-        alt_texts_(std::move(alt_texts)),
-        text_prefix_(std::move(text_prefix)),
-        text_suffix_(std::move(text_suffix)) {}
+        alt_texts_(std::move(alt_texts)) {}
 
   const tttext::Paragraph* GetParagraph() const { return paragraph_.get(); }
   // Textra's LayoutDrawer takes a mutable region pointer.
@@ -114,6 +111,14 @@ class RenderParagraph final : public RenderNode {
   Range HitTestContent(PointF local, CharRangeType type) const override;
   int32_t GetCharIndexByPoint(PointF local) const;
   Range GetSentenceRange(int32_t index) const;
+  void VisitParagraphs(Range range,
+                       const ParagraphVisitor& visit) const override;
+  void VisitTextBounds(Range range, TextViewport viewport,
+                       const LineVisitor& visit) const override;
+  void AppendText(Range range, std::string& text,
+                  char separator) const override;
+  template <typename Visitor>
+  void VisitLineRects(uint32_t start, uint32_t end, Visitor visit) const;
 
   // Region lines refer to the paragraph. Destroy the region first.
   std::shared_ptr<tttext::Paragraph> paragraph_;
@@ -125,9 +130,6 @@ class RenderParagraph final : public RenderNode {
   std::vector<BlockViewPlacement> block_views_;
   std::shared_ptr<const TruncationPlacement> truncation_;
   std::vector<AltText> alt_texts_;
-  // Added by global range extraction only. Neither occupies a character.
-  std::string text_prefix_;
-  std::string text_suffix_;
 };
 
 }  // namespace serval::markdown

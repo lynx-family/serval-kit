@@ -169,15 +169,16 @@ void LayoutListItem::LayoutChildren(LayoutContent& content,
 }
 
 bool LayoutListItem::NeedsRenderBlock() const {
-  return HasVisibleMarker() || LayoutBlock::NeedsRenderBlock();
+  return marker_ || LayoutBlock::NeedsRenderBlock();
 }
 
 void LayoutListItem::ApplyRenderStyle(RenderBlock& block) const {
   LayoutBlock::ApplyRenderStyle(block);
-  if (HasVisibleMarker()) {
+  if (marker_) {
     block.marker_ = std::make_unique<RenderListMarker>();
     block.marker_->rect_ = marker_->rect_;
     block.marker_->drawable_ = marker_->drawable_;
+    block.marker_->alt_text_ = marker_->GetAltText();
   }
 }
 

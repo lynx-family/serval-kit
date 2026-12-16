@@ -60,9 +60,6 @@ class LayoutListItem final : public LayoutBlock {
   void LayoutChildren(LayoutContent& content, const LayoutConstraints& limits,
                       const LayoutEdges& insets) override;
   bool NeedsRenderBlock() const override;
-
- private:
-  bool HasVisibleMarker() const { return marker_ && !marker_->rect_.IsEmpty(); }
 };
 
 }  // namespace serval::markdown

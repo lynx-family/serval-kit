@@ -55,7 +55,8 @@ const RenderNode* RenderNode::GetNext() const {
 RenderBlock::RenderBlock(const RectF& rect, const LayoutBlock& source)
     : RenderBlock(rect, source.GetCharRange(), source.GetOrigin()) {
   if (source.GetType() == LayoutNodeType::kTableRow) {
-    child_order_ = ChildOrder::kHorizontal;
+    child_order_ = ChildOrder::kTableRow;
+    children_.reserve(source.GetChildCount());
   }
   source.ApplyRenderStyle(*this);
 }
@@ -99,6 +100,9 @@ Range RenderBlock::HitTestContent(PointF local, CharRangeType type) const {
     local.x_ -= scroll_x_offset_;
   }
 
+  const bool row = child_order_ == ChildOrder::kTableRow;
+  const bool ordered = child_order_ != ChildOrder::kOverlapping;
+  const float pos = row ? local.x_ : local.y_;
   using Distance = std::pair<float, float>;
   const RenderNode* closest = nullptr;
   Distance best;
@@ -112,41 +116,98 @@ Range RenderBlock::HitTestContent(PointF local, CharRangeType type) const {
         DistanceToInterval(local.x_, rect.GetLeft(), rect.GetRight());
     const float dy =
         DistanceToInterval(local.y_, rect.GetTop(), rect.GetBottom());
-    // A row chooses the nearest column first, then a paragraph within it.
-    const auto distance = child_order_ == ChildOrder::kHorizontal
-                              ? Distance{dx, dy}
-                              : Distance{dy, dx};
+    const auto distance = row ? Distance{dx, 0} : Distance{dy, dx};
     if (!closest || distance < best) {
       closest = child;
       best = distance;
     }
   };
-  if (child_order_ == ChildOrder::kVertical && children_.size() > 1) {
-    const auto split =
-        std::lower_bound(children_.begin(), children_.end(), local.y_,
-                         [](const RenderNode* node, float y) {
-                           return node->GetRect().GetBottom() < y;
-                         });
-    // Compare the nearest sibling with text above and any siblings within
-    // that distance below. A shared edge can require comparing both X spans.
-    for (auto it = split; it != children_.begin() && !closest;) {
-      consider(*--it);
+  auto it = children_.begin();
+  if (ordered && children_.size() > 1) {
+    it = std::lower_bound(children_.begin(), children_.end(), pos,
+                          [row](const RenderNode* node, float value) {
+                            const auto& rect = node->GetRect();
+                            return (row ? rect.GetRight() : rect.GetBottom()) <
+                                   value;
+                          });
+    // The nearest preceding sibling with text wins ties in document order.
+    for (auto prev = it; prev != children_.begin() && !closest;) {
+      consider(*--prev);
     }
-    for (auto it = split; it != children_.end(); ++it) {
-      if (closest && (*it)->GetRect().GetTop() - local.y_ > best.first) {
-        break;
-      }
-      consider(*it);
+  }
+  for (; it != children_.end(); ++it) {
+    const auto& rect = (*it)->GetRect();
+    const float start = row ? rect.GetLeft() : rect.GetTop();
+    if (ordered && closest && start - pos > best.first) {
+      break;
     }
-  } else {
-    for (const auto* child : children_) {
-      consider(child);
-      if (closest && best == Distance{}) {
-        break;
-      }
+    consider(*it);
+    if (closest && best == Distance{}) {
+      break;
     }
   }
   return closest ? closest->HitTest(local, type) : Range{};
+}
+
+template <typename Visitor>
+void RenderBlock::VisitChildrenInRange(Range range, Visitor visit) const {
+  // Sibling character ranges stay ordered even when their boxes overlap.
+  auto it = std::upper_bound(children_.begin(), children_.end(), range.start_,
+                             [](int32_t pos, const RenderNode* child) {
+                               return pos < child->GetCharRange().end_;
+                             });
+  for (; it != children_.end(); ++it) {
+    const auto chars = (*it)->GetCharRange();
+    if (chars.start_ >= range.end_) {
+      break;
+    }
+    const Range overlap{std::max(range.start_, chars.start_),
+                        std::min(range.end_, chars.end_)};
+    if (overlap.start_ < overlap.end_) {
+      visit(**it, overlap);
+    }
+  }
+}
+
+void RenderBlock::AppendText(Range range, std::string& text,
+                             char separator) const {
+  const auto chars = GetCharRange();
+  if (marker_ && range.start_ == chars.start_) {
+    text += marker_->alt_text_;
+  }
+  const char between = child_order_ == ChildOrder::kTableRow ? ' ' : '\n';
+  VisitChildrenInRange(range, [&](const RenderNode& child, Range overlap) {
+    // Only the last paragraph in a cell inherits the column separator.
+    const bool last = child.GetCharRange().end_ == chars.end_;
+    child.AppendText(overlap, text, last ? separator : between);
+  });
+}
+
+void RenderBlock::VisitParagraphs(Range range,
+                                  const ParagraphVisitor& visit) const {
+  VisitChildrenInRange(range, [&](const RenderNode& child, Range overlap) {
+    child.VisitParagraphs(overlap, visit);
+  });
+}
+
+void RenderBlock::VisitTextBounds(Range range, TextViewport viewport,
+                                  const LineVisitor& visit) const {
+  if (clip_to_viewport_ || scroll_x_) {
+    // This viewport moves with its ancestors, but not with its own content.
+    const auto origin = GetPageOrigin();
+    auto clip = viewport_rect_;
+    clip.Offset(origin.x_ + viewport.scroll_x, origin.y_);
+    viewport.clip = viewport.clip ? viewport.clip->Intersection(clip) : clip;
+    if (viewport.clip->IsEmpty()) {
+      return;
+    }
+  }
+  if (scroll_x_) {
+    viewport.scroll_x += scroll_x_offset_;
+  }
+  VisitChildrenInRange(range, [&](const RenderNode& child, Range overlap) {
+    child.VisitTextBounds(overlap, viewport, visit);
+  });
 }
 
 void RenderBlock::DrawContent(tttext::ICanvasHelper* canvas,
@@ -253,7 +314,7 @@ void RenderBlock::DrawAttachments(tttext::ICanvasHelper* canvas,
         canvas, line.start_, line.end_, lengths, line.style_,
         line.style_.width_->CalculateLengthValue(lengths), context);
   }
-  if (marker_) {
+  if (marker_ && !marker_->rect_.IsEmpty()) {
     marker_->drawable_->Draw(canvas, marker_->rect_.GetLeft(),
                              marker_->rect_.GetTop());
   }

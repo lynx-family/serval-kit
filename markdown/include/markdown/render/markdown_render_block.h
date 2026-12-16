@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "markdown/element/markdown_attachments.h"
@@ -29,6 +30,7 @@ struct RenderLineAttachment {
 struct RenderListMarker {
   RectF rect_;  // Relative to the list item's border box.
   std::shared_ptr<MarkdownDrawable> drawable_;
+  std::string alt_text_;
 };
 
 class RenderBlock final : public RenderNode {
@@ -75,7 +77,16 @@ class RenderBlock final : public RenderNode {
 
   void AppendChild(RenderNode* child);
   Range HitTestContent(PointF local, CharRangeType type) const override;
-  enum class ChildOrder { kVertical, kHorizontal, kOverlapping };
+  template <typename Visitor>
+  void VisitChildrenInRange(Range range, Visitor visit) const;
+  void AppendText(Range range, std::string& text,
+                  char separator) const override;
+  void VisitParagraphs(Range range,
+                       const ParagraphVisitor& visit) const override;
+  void VisitTextBounds(Range range, TextViewport viewport,
+                       const LineVisitor& visit) const override;
+
+  enum class ChildOrder { kVertical, kTableRow, kOverlapping };
   ChildOrder child_order_{ChildOrder::kVertical};
   // Non-owning, in paint order. The tree's node pool owns each child.
   std::vector<const RenderNode*> children_;

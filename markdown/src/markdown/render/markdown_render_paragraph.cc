@@ -103,10 +103,39 @@ std::string RenderParagraph::GetText(Range range) const {
   return text;
 }
 
-std::vector<RectF> RenderParagraph::GetLineRects(uint32_t start,
-                                                 uint32_t end) const {
-  std::vector<RectF> rects;
-  for (uint32_t i = 0; i < region_->GetLineCount(); ++i) {
+void RenderParagraph::VisitParagraphs(Range range,
+                                      const ParagraphVisitor& visit) const {
+  const auto start = GetCharRange().start_;
+  visit(*this, {range.start_ - start, range.end_ - start});
+}
+
+void RenderParagraph::AppendText(Range range, std::string& text,
+                                 char separator) const {
+  const auto start = GetCharRange().start_;
+  const Range local{range.start_ - start, range.end_ - start};
+  const auto part = GetText(local);
+  text += part;
+  // A truncated paragraph ends before its actual text end. Plain text can
+  // already contain the final line break.
+  if (static_cast<uint32_t>(local.end_) == paragraph_->GetCharCount() &&
+      (separator != '\n' || part.empty() || part.back() != '\n')) {
+    text += separator;
+  }
+}
+
+template <typename Visitor>
+void RenderParagraph::VisitLineRects(uint32_t start, uint32_t end,
+                                     Visitor visit) const {
+  uint32_t first = 0, last = region_->GetLineCount();
+  while (first < last) {
+    const auto mid = first + (last - first) / 2;
+    if (region_->GetLine(mid)->GetEndCharPos() <= start) {
+      first = mid + 1;
+    } else {
+      last = mid;
+    }
+  }
+  for (uint32_t i = first; i < region_->GetLineCount(); ++i) {
     const auto* line = region_->GetLine(i);
     if (line->GetStartCharPos() >= end) {
       break;
@@ -121,11 +150,31 @@ std::vector<RectF> RenderParagraph::GetLineRects(uint32_t start,
     // Use the full line height even when the range mixes fonts and shapes.
     const float width = bounds[2];
     if (width > 0) {
-      rects.emplace_back(bounds[0], line->GetLineTop(), width,
-                         line->GetLineHeight());
+      visit(RectF{bounds[0], line->GetLineTop(), width, line->GetLineHeight()});
     }
   }
+}
+
+std::vector<RectF> RenderParagraph::GetLineRects(uint32_t start,
+                                                 uint32_t end) const {
+  std::vector<RectF> rects;
+  VisitLineRects(start, end, [&](RectF rect) { rects.push_back(rect); });
   return rects;
+}
+
+void RenderParagraph::VisitTextBounds(Range range, TextViewport viewport,
+                                      const LineVisitor& visit) const {
+  const auto start = GetCharRange().start_;
+  const auto origin = GetPageOrigin();
+  VisitLineRects(range.start_ - start, range.end_ - start, [&](RectF rect) {
+    rect.Offset(origin.x_ + viewport.scroll_x, origin.y_);
+    if (viewport.clip) {
+      rect = rect.Intersection(*viewport.clip);
+    }
+    if (!rect.IsEmpty()) {
+      visit(rect);
+    }
+  });
 }
 
 void RenderParagraph::AddInlineAttachment(

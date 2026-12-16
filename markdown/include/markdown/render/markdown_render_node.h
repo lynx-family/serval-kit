@@ -9,7 +9,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <optional>
+#include <string>
 #include <vector>
 
 #include "markdown/layout/markdown_selection.h"
@@ -19,6 +22,7 @@ namespace serval::markdown {
 
 class MarkdownContext;
 class RenderBlock;
+class RenderParagraph;
 
 enum class RenderNodeType : uint8_t {
   kBlock,
@@ -80,6 +84,15 @@ class RenderNode {
   }
 
  protected:
+  // Range queries descend in document order. Only geometry queries carry
+  // the accumulated scroll translation and the fixed clip in page coordinates.
+  struct TextViewport {
+    float scroll_x{0};
+    std::optional<RectF> clip;
+  };
+  using ParagraphVisitor = std::function<void(const RenderParagraph&, Range)>;
+  using LineVisitor = std::function<void(const RectF&)>;
+
   RenderNode(RenderNodeType type, const RectF& rect, Range char_range,
              PointF origin)
       : type_(type),
@@ -111,6 +124,13 @@ class RenderNode {
                            MarkdownContext* context,
                            int32_t max_char_count) const = 0;
   virtual Range HitTestContent(PointF local, CharRangeType type) const = 0;
+  // The separator belongs to the last complete paragraph in this subtree.
+  virtual void AppendText(Range range, std::string& text,
+                          char separator) const = 0;
+  virtual void VisitParagraphs(Range range,
+                               const ParagraphVisitor& visit) const = 0;
+  virtual void VisitTextBounds(Range range, TextViewport viewport,
+                               const LineVisitor& visit) const = 0;
 
   RenderNodeType type_;
   // Siblings are appended in order and never reordered.
