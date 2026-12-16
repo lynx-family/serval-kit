@@ -245,15 +245,13 @@ std::string U16StringToU8(std::u16string_view u16_string,
       if (low >= 0xDC00 && low <= 0xDFFF) {
         codepoint = ((codepoint - 0xD800) << 10) + (low - 0xDC00) + 0x10000;
         ++i;
+        if (offsets) {
+          offsets->skipped_.emplace_back(i, i - offsets->skipped_.size());
+        }
       }
     }
-    const bool omitted =
-        codepoint == 0 || (codepoint >= 0xD800 && codepoint <= 0xDFFF);
-    if (offsets && (omitted || codepoint > 0xffff)) {
-      offsets->skipped_.emplace_back(i, i - offsets->skipped_.size());
-    }
-    if (omitted) {
-      continue;
+    if (codepoint == 0 || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
+      codepoint = U' ';
     }
     AppendUtf8(utf8, codepoint);
   }
