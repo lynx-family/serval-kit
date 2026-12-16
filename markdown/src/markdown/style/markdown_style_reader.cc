@@ -1588,6 +1588,9 @@ class MarkdownStyleReaderImpl {
     }
   }
 
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> ReadTextAttachments(
+      Value* array, MarkdownDocument* document);
+
   void ReadMarkdownAttachment(const ValueMap& map,
                               MarkdownTextAttachment* attachment) {
     ReadIntValue(map, "startIndex", &(attachment->start_index_));
@@ -1658,6 +1661,19 @@ MarkdownStyle MarkdownStyleReader::ReadStyle(
 std::vector<std::unique_ptr<MarkdownTextAttachment>>
 MarkdownStyleReader::ReadTextAttachments(Value* array,
                                          MarkdownDocument* document) {
+  MarkdownStyleReaderImpl impl(document->GetResourceLoader(),
+                               document->GetContextPtr());
+  return impl.ReadTextAttachments(array, document);
+}
+std::vector<std::unique_ptr<MarkdownTextAttachment>>
+MarkdownStyleReader::ReadTextAttachments(Value* array,
+                                         MarkdownContext* context) {
+  MarkdownStyleReaderImpl impl(context->GetResourceLoader(), context);
+  return impl.ReadTextAttachments(array, nullptr);
+}
+std::vector<std::unique_ptr<MarkdownTextAttachment>>
+MarkdownStyleReaderImpl::ReadTextAttachments(Value* array,
+                                             MarkdownDocument* document) {
   if (array->GetType() != ValueType::kArray) {
     return {};
   }
@@ -1665,11 +1681,12 @@ MarkdownStyleReader::ReadTextAttachments(Value* array,
   auto& values = array->AsArray();
   for (auto& value : values) {
     if (value->GetType() == ValueType::kMap) {
-      MarkdownStyleReaderImpl impl(document->GetResourceLoader(),
-                                   document->GetContextPtr());
       auto attachment = std::make_unique<MarkdownTextAttachment>();
-      impl.ReadMarkdownAttachment(value->AsMap(), attachment.get());
+      ReadMarkdownAttachment(value->AsMap(), attachment.get());
       if (attachment->index_type_ == CharIndexType::kSource) {
+        if (!document) {
+          continue;
+        }
         attachment->start_index_ = document->MarkdownOffsetToCharOffset(
             attachment->start_index_,
             MarkdownDocument::MarkdownOffsetBoundaryType::kInclusive);

@@ -4,12 +4,59 @@
 
 #include "markdown/render/markdown_render_tree.h"
 
+#include <algorithm>
 #include <memory>
+#include <optional>
 #include <utility>
 
+#include "markdown/element/markdown_attachments.h"
 #include "markdown/element/markdown_drawable.h"
 
 namespace serval::markdown {
+namespace {
+
+struct ParagraphViewport {
+  PointF origin;
+  std::optional<RectF> clip;
+};
+
+RectF Intersect(const RectF& a, const RectF& b) {
+  const float left = std::max(a.GetLeft(), b.GetLeft());
+  const float top = std::max(a.GetTop(), b.GetTop());
+  const float right = std::min(a.GetRight(), b.GetRight());
+  const float bottom = std::min(a.GetBottom(), b.GetBottom());
+  if (left >= right || top >= bottom) {
+    return {};
+  }
+  return RectF::MakeLTRB(left, top, right, bottom);
+}
+
+ParagraphViewport GetParagraphViewport(const RenderParagraph& paragraph) {
+  ParagraphViewport viewport{paragraph.GetPageOrigin(), std::nullopt};
+  for (auto* node = paragraph.GetParent(); node; node = node->GetParent()) {
+    const auto& block = *static_cast<const RenderBlock*>(node);
+    // Scrolling moves the paragraph and all inner clips before this block
+    // applies its own stationary viewport.
+    if (block.scroll_x_) {
+      viewport.origin.x_ += block.scroll_x_offset_;
+      if (viewport.clip) {
+        viewport.clip->Offset(block.scroll_x_offset_, 0);
+      }
+    }
+    if (block.scroll_x_ || block.clip_to_viewport_) {
+      const auto origin = block.GetPageOrigin();
+      auto clip = block.viewport_rect_;
+      clip.Offset(origin.x_, origin.y_);
+      viewport.clip = viewport.clip ? Intersect(*viewport.clip, clip) : clip;
+      if (viewport.clip->IsEmpty()) {
+        break;
+      }
+    }
+  }
+  return viewport;
+}
+
+}  // namespace
 
 MarkdownRenderTree::MarkdownRenderTree(SizeF size)
     : MarkdownRenderTree(RectF::MakeWH(size.width_, size.height_)) {}
@@ -25,7 +72,8 @@ void MarkdownRenderTree::AppendNode(RenderBlock& parent,
   node->id_ = nodes_.size();
   node->page_origin_ += parent.GetPageOrigin();
   if (node->GetType() == RenderNodeType::kParagraph) {
-    const auto* paragraph = static_cast<const RenderParagraph*>(node.get());
+    auto* paragraph = static_cast<RenderParagraph*>(node.get());
+    paragraphs_.push_back(paragraph);
     if (paragraph->GetTruncationView()) {
       truncation_paragraph_ = paragraph;
     }
@@ -46,6 +94,147 @@ void MarkdownRenderTree::UpdateTruncationBounds(int32_t max_char_count) const {
     bounds.Offset(origin.x_, origin.y_);
   }
   view.drawable_->SetBounds(bounds);
+}
+
+struct MarkdownRenderTree::TextBounds {
+  struct Fragment {
+    RenderParagraph* paragraph;
+    Range range;
+    float offset;
+    std::vector<RectF> lines;
+  };
+  std::vector<Fragment> fragments;
+  float width{0};
+};
+
+MarkdownRenderTree::TextBounds MarkdownRenderTree::GetTextBounds(
+    Range range) const {
+  TextBounds bounds;
+  if (range.start_ >= range.end_) {
+    return bounds;
+  }
+  // Paragraphs are emitted in document order.
+  auto it =
+      std::upper_bound(paragraphs_.begin(), paragraphs_.end(), range.start_,
+                       [](int32_t pos, const RenderParagraph* paragraph) {
+                         return pos < paragraph->GetCharRange().end_;
+                       });
+  for (; it != paragraphs_.end(); ++it) {
+    auto* paragraph = *it;
+    const auto chars = paragraph->GetCharRange();
+    if (chars.start_ >= range.end_) {
+      break;
+    }
+    const Range local{std::max(range.start_, chars.start_) - chars.start_,
+                      std::min(range.end_, chars.end_) - chars.start_};
+    auto lines = paragraph->GetLineRects(local.start_, local.end_);
+    if (lines.empty()) {
+      continue;
+    }
+    const float offset = bounds.width;
+    for (const auto& line : lines) {
+      bounds.width += line.GetWidth();
+    }
+    bounds.fragments.push_back({paragraph, local, offset, std::move(lines)});
+  }
+  return bounds;
+}
+
+std::vector<RectF> MarkdownRenderTree::GetTextLineBoundingRect(
+    Range range) const {
+  const auto bounds = GetTextBounds(range);
+  std::vector<RectF> rects;
+  for (const auto& fragment : bounds.fragments) {
+    const auto [origin, clip] = GetParagraphViewport(*fragment.paragraph);
+    if (clip && clip->IsEmpty()) {
+      continue;
+    }
+    for (auto rect : fragment.lines) {
+      rect.Offset(origin.x_, origin.y_);
+      if (clip) {
+        rect = Intersect(rect, *clip);
+      }
+      if (!rect.IsEmpty()) {
+        rects.push_back(rect);
+      }
+    }
+  }
+  return rects;
+}
+
+RectF MarkdownRenderTree::GetTextBoundingRect(Range range) const {
+  const auto rects = GetTextLineBoundingRect(range);
+  if (rects.empty()) {
+    return {};
+  }
+  auto bounds = rects.front();
+  for (size_t i = 1; i < rects.size(); ++i) {
+    bounds.Union(rects[i]);
+  }
+  return bounds;
+}
+
+void MarkdownRenderTree::AddTextAttachments(
+    std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments) {
+  for (auto& attachment : attachments) {
+    const auto index = attachments_.size();
+    const Range range{attachment->start_index_, attachment->end_index_};
+    attachments_.push_back(std::move(attachment));
+    if (range.start_ < 0 || range.end_ < 0) {
+      relative_attachment_indices_.push_back(index);
+    } else {
+      DistributeAttachment(index, range, nullptr);
+    }
+  }
+}
+
+void MarkdownRenderTree::ClearAttachments() {
+  for (auto* paragraph : paragraphs_) {
+    paragraph->fixed_attachments_.clear();
+  }
+  relative_attachment_indices_.clear();
+  attachments_.clear();
+}
+
+void MarkdownRenderTree::DistributeAttachment(
+    size_t index, Range range, std::vector<RenderParagraph*>* touched) const {
+  auto bounds = GetTextBounds(range);
+  for (auto& fragment : bounds.fragments) {
+    auto* paragraph = fragment.paragraph;
+    auto& target = touched ? paragraph->relative_attachments_
+                           : paragraph->fixed_attachments_;
+    if (touched && target.empty()) {
+      touched->push_back(paragraph);
+    }
+    target.push_back({attachments_[index].get(), fragment.range,
+                      std::move(fragment.lines), fragment.offset,
+                      bounds.width});
+  }
+}
+
+void MarkdownRenderTree::Draw(tttext::ICanvasHelper* canvas,
+                              MarkdownContext* context,
+                              int32_t max_char_count) const {
+  UpdateTruncationBounds(max_char_count);
+  const auto visible_end =
+      std::min(max_char_count, GetRoot()->GetCharRange().end_);
+  const auto resolve = [visible_end](int32_t index) {
+    return index < 0 ? std::max(0, visible_end + index + 1) : index;
+  };
+  std::vector<RenderParagraph*> touched;
+  for (const auto index : relative_attachment_indices_) {
+    const auto& attachment = *attachments_[index];
+    const Range range{resolve(attachment.start_index_),
+                      resolve(attachment.end_index_)};
+    if (range.start_ < visible_end) {
+      DistributeAttachment(index, range, &touched);
+    }
+  }
+  GetRoot()->Draw(canvas, context, max_char_count);
+  // A mixed range can extend into paragraphs skipped by this prefix.
+  for (auto* paragraph : touched) {
+    paragraph->relative_attachments_.clear();
+  }
 }
 
 }  // namespace serval::markdown

@@ -35,14 +35,13 @@ RectF MakeLineBounds(PointF start, PointF end, float stroke_width) {
 
 void MarkdownTextAttachment::DrawOnMultiLines(
     tttext::ICanvasHelper* canvas, const std::vector<RectF>& lines_rect,
-    float total_length, MarkdownContext* context) const {
+    float total_length, MarkdownContext* context, float offset_width) const {
   float total_width = total_length;
   if (total_width <= 0) {
     for (auto& r : lines_rect) {
       total_width += r.GetWidth();
     }
   }
-  float offset_width = 0;
   for (auto& r : lines_rect) {
     canvas->Save();
     const float left = offset_width == 0 ? 0 : r.GetLeft();

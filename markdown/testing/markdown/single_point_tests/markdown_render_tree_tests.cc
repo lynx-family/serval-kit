@@ -16,6 +16,7 @@
 #include "markdown/parser/builder/markdown_layout_table_builder.h"
 #include "markdown/parser/builder/markdown_layout_tree_builder.h"
 #include "markdown/style/markdown_gradient.h"
+#include "markdown/style/markdown_style_reader.h"
 #include "markdown/utils/markdown_screen_metrics.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
 #include "testing/markdown/mock_platform/mock_markdown_canvas.h"
@@ -1497,6 +1498,432 @@ TEST(MarkdownRenderTreeTest, ReleasesRegionBeforeParagraphRuns) {
                                       std::make_unique<TrackingRegion>(image));
   }
   EXPECT_TRUE(image.expired());
+}
+
+TEST(MarkdownRenderTreeTest, UpdatesGlobalLayersWithoutChangingInlineStyles) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* paragraph = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  paragraph->background_color_ = 0xff123456;
+  MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, "甲乙")
+      ->style_.SetTextSize(10);
+  auto local = std::make_shared<MarkdownTextAttachment>();
+  local->end_index_ = 1;
+  local->rect_.color_ = 0xff112233;
+  auto local_front = std::make_shared<MarkdownTextAttachment>();
+  local_front->end_index_ = 2;
+  local_front->attachment_layer_ = AttachmentLayer::kForeGround;
+  local_front->rect_.color_ = 0xffabcdef;
+  paragraph->inline_attachments_ = {local, local_front};
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+
+  auto array = Value::MakeArray();
+  auto foreground = Value::MakeMap();
+  auto style = Value::MakeMap();
+  style->AsMap()["color"] = Value::MakeString("#445566");
+  foreground->AsMap()["style"] = std::move(style);
+  foreground->AsMap()["id"] = Value::MakeString("mark");
+  foreground->AsMap()["layer"] = Value::MakeString("foreground");
+  foreground->AsMap()["endIndex"] = Value::MakeInt(2);
+  array->AsArray().push_back(std::move(foreground));
+  auto source = Value::MakeMap();
+  source->AsMap()["indexType"] = Value::MakeString("source");
+  source->AsMap()["endIndex"] = Value::MakeInt(1);
+  array->AsArray().push_back(std::move(source));
+  tree->AddTextAttachments(
+      MarkdownStyleReader::ReadTextAttachments(array.get(), context.get()));
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> background;
+  auto& mark =
+      background.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  mark->end_index_ = 2;
+  mark->rect_.color_ = 0xff778899;
+  tree->AddTextAttachments(std::move(background));
+  ASSERT_EQ(tree->GetTextAttachments().size(), 2u);
+  EXPECT_EQ(tree->GetTextAttachments().front()->id_, "mark");
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 6u);
+  EXPECT_EQ(ops[0]["painter"]["fill_color"].GetUint(),
+            paragraph->background_color_);
+  EXPECT_EQ(ops[1]["painter"]["fill_color"].GetUint(), 0xff778899u);
+  EXPECT_EQ(ops[2]["painter"]["fill_color"].GetUint(), local->rect_.color_);
+  EXPECT_STREQ(ops[3]["op"].GetString(), "glyphs");
+  EXPECT_EQ(ops[4]["painter"]["fill_color"].GetUint(),
+            local_front->rect_.color_);
+  EXPECT_EQ(ops[5]["painter"]["fill_color"].GetUint(), 0xff445566u);
+
+  tree->ClearAttachments();
+  EXPECT_TRUE(tree->GetTextAttachments().empty());
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& cleared = canvas.GetJson()[0];
+  ASSERT_EQ(cleared.Size(), 4u);
+  EXPECT_EQ(cleared[1]["painter"]["fill_color"].GetUint(), local->rect_.color_);
+  EXPECT_STREQ(cleared[2]["op"].GetString(), "glyphs");
+  EXPECT_EQ(cleared[3]["painter"]["fill_color"].GetUint(),
+            local_front->rect_.color_);
+}
+
+TEST(MarkdownRenderTreeTest, SharesGlobalAttachmentWidthAcrossParagraphs) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->box_style_.margin_ = {2, 0, 0, 3};
+  root->box_style_.padding_ = {1, 0, 0, 5};
+  auto* first = layout.AppendChild<LayoutParagraph>(root);
+  auto* second = layout.AppendChild<LayoutParagraph>(root);
+  second->box_style_.margin_ = {4, 0, 0, 6};
+  for (auto* paragraph : {first, second}) {
+    paragraph->paragraph_style_.SetLineHeightInPxExact(14);
+    MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, "甲乙丙")
+        ->style_.SetTextSize(10);
+  }
+  layout.Layout({100, 100, -1, context.get()});
+  layout.Align({100, 50});
+  auto tree = layout.BuildRenderTree();
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> marks;
+  auto& span = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  span->start_index_ = 1;
+  span->end_index_ = 5;
+  span->rect_.color_ = 0xff123456;
+  tree->AddTextAttachments(std::move(marks));
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  // The second paragraph already owns its portion before the first tree draw.
+  canvas.StartPaint();
+  tree->GetRoot()->GetLastChild()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& standalone = canvas.GetJson()[0];
+  ASSERT_EQ(standalone.Size(), 3u);
+  EXPECT_EQ(standalone[1]["rect"]["left"].GetFloat(), -9);
+  EXPECT_EQ(standalone[1]["rect"]["right"].GetFloat(), 31);
+
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 4);
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 6u);
+  // Each paragraph paints its own portion immediately before its text.
+  ASSERT_STREQ(ops[0]["op"].GetString(), "clip");
+  EXPECT_EQ(ops[0]["rect"]["right"].GetFloat(), 38);
+  EXPECT_EQ(ops[1]["rect"]["left"].GetFloat(), 18);
+  EXPECT_EQ(ops[1]["rect"]["right"].GetFloat(), 58);
+  EXPECT_EQ(ops[1]["rect"]["top"].GetFloat(), 3);
+  ASSERT_STREQ(ops[2]["op"].GetString(), "glyphs");
+  EXPECT_STREQ(ops[2]["text"].GetString(), "甲乙丙");
+  // The second paragraph reveals only 10 px of its 20 px portion.
+  ASSERT_STREQ(ops[3]["op"].GetString(), "clip");
+  EXPECT_EQ(ops[3]["rect"]["left"].GetFloat(), 14);
+  EXPECT_EQ(ops[3]["rect"]["right"].GetFloat(), 24);
+  EXPECT_EQ(ops[4]["rect"]["left"].GetFloat(), -6);
+  EXPECT_EQ(ops[4]["rect"]["right"].GetFloat(), 34);
+  EXPECT_EQ(ops[4]["rect"]["top"].GetFloat(), 21);
+  EXPECT_STREQ(ops[5]["text"].GetString(), "甲");
+
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 2);
+  canvas.EndPaint();
+  const auto& prefix = canvas.GetJson()[0];
+  ASSERT_EQ(prefix.Size(), 3u);
+  EXPECT_EQ(prefix[0]["rect"]["right"].GetFloat(), 28);
+  EXPECT_EQ(prefix[1]["rect"]["right"].GetFloat(), 58);
+}
+
+TEST(MarkdownRenderTreeTest, GlobalAttachmentFollowsVisibleEndAndScroll) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->box_style_.margin_.left_ = 3;
+  root->scroll_x_ = true;
+  auto* paragraph = layout.AppendChild<LayoutParagraph>(root);
+  MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, "甲乙丙丁")
+      ->style_.SetTextSize(10);
+  layout.Layout({43, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  tree->GetRoot()->viewport_rect_.SetWidth(20);
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> marks;
+  auto& tail = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  tail->start_index_ = -2;
+  tail->end_index_ = -1;
+  tail->rect_.color_ = 0xffabcdef;
+  tree->AddTextAttachments(std::move(marks));
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 0);
+  canvas.EndPaint();
+  EXPECT_TRUE(canvas.GetJson().Empty());
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 2);
+  canvas.EndPaint();
+  const auto& prefix = canvas.GetJson()[0];
+  ASSERT_EQ(prefix.Size(), 3u);
+  ASSERT_STREQ(prefix[0]["op"].GetString(), "clip");
+  EXPECT_EQ(prefix[0]["rect"]["left"].GetFloat(), 3);
+  EXPECT_EQ(prefix[0]["rect"]["right"].GetFloat(), 23);
+  EXPECT_EQ(prefix[1]["rect"]["left"].GetFloat(), 13);
+  EXPECT_EQ(prefix[1]["rect"]["right"].GetFloat(), 23);
+
+  tree->GetRoot()->scroll_x_offset_ = -15;
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& full = canvas.GetJson()[0];
+  ASSERT_EQ(full.Size(), 3u);
+  EXPECT_EQ(full[0]["rect"]["left"].GetFloat(), 3);
+  EXPECT_EQ(full[1]["rect"]["left"].GetFloat(), 18);
+  EXPECT_EQ(full[1]["rect"]["right"].GetFloat(), 28);
+  EXPECT_EQ(tree->GetTextAttachments()[0]->end_index_, -1);
+}
+
+TEST(MarkdownRenderTreeTest, TextBoundsSpanWrappedLinesAndParagraphs) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->box_style_.margin_ = {2, 0, 0, 3};
+  root->box_style_.padding_ = {1, 0, 0, 5};
+  auto* first = layout.AppendChild<LayoutParagraph>(root);
+  auto* second = layout.AppendChild<LayoutParagraph>(root);
+  second->box_style_.margin_ = {4, 0, 0, 6};
+  first->paragraph_style_.SetLineHeightInPxExact(14);
+  second->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, first, "甲乙丙丁戊")
+      ->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, second, "己庚")
+      ->style_.SetTextSize(10);
+  layout.Layout({38, 100, -1, context.get()});
+  layout.Align({100, 50});
+  auto tree = layout.BuildRenderTree();
+
+  EXPECT_EQ(
+      tree->GetTextLineBoundingRect({1, 6}),
+      (std::vector<RectF>{{18, 3, 20, 14}, {8, 17, 20, 14}, {14, 35, 10, 14}}));
+  EXPECT_EQ(tree->GetTextBoundingRect({1, 6}), RectF(8, 3, 30, 46));
+  EXPECT_EQ(tree->GetTextBoundingRect({3, 5}), RectF(8, 17, 20, 14));
+  EXPECT_EQ(tree->GetTextBoundingRect({5, 7}), RectF(14, 35, 20, 14));
+  EXPECT_TRUE(tree->GetTextLineBoundingRect({5, 5}).empty());
+  EXPECT_EQ(tree->GetTextBoundingRect({5, 5}), RectF::MakeEmpty());
+
+  layout.Layout({38, 100, 1, context.get()});
+  auto truncated = layout.BuildRenderTree();
+  EXPECT_EQ(truncated->GetTextBoundingRect({1, 6}), RectF(18, 3, 20, 14));
+  EXPECT_TRUE(truncated->GetTextLineBoundingRect({3, 6}).empty());
+}
+
+TEST(MarkdownRenderTreeTest, TextBoundsRespectTableCellOffsets) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* table = layout.AppendChild<LayoutTable>(layout.GetRoot());
+  table->box_style_.margin_ = {3, 0, 0, 4};
+  auto* row = layout.AppendChild<LayoutTableRow>(table);
+  auto* left = layout.AppendChild<LayoutTableCell>(row);
+  auto* right = layout.AppendChild<LayoutTableCell>(row);
+  left->box_style_.padding_.left_ = 2;
+  right->box_style_.padding_.left_ = 3;
+  right->vertical_align_ = MarkdownVerticalAlign::kBottom;
+  auto* first = layout.AppendChild<LayoutParagraph>(left);
+  auto* second = layout.AppendChild<LayoutParagraph>(right);
+  first->paragraph_style_.SetLineHeightInPxExact(18);
+  second->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, first, "甲乙丙")
+      ->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, second, "丁戊")
+      ->style_.SetTextSize(10);
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  EXPECT_EQ(tree->GetTextLineBoundingRect({2, 4}),
+            (std::vector<RectF>{{26, 3, 10, 18}, {39, 7, 10, 14}}));
+  EXPECT_EQ(tree->GetTextBoundingRect({2, 4}), RectF(26, 3, 23, 18));
+}
+
+TEST(MarkdownRenderTreeTest, TextBoundsFollowNestedViewports) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->box_style_.margin_.left_ = 3;
+  root->box_style_.min_width_ = 80;
+  root->scroll_x_ = true;
+  auto* paragraph = layout.AppendChild<LayoutParagraph>(root);
+  paragraph->box_style_.margin_.left_ = 4;
+  paragraph->scroll_x_ = true;
+  paragraph->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, paragraph,
+                                        "甲乙丙丁戊\n甲乙丙丁戊\n甲乙丙丁戊")
+      ->style_.SetTextSize(10);
+  layout.Layout({37, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  EXPECT_EQ(tree->GetTextBoundingRect({0, 5}), RectF(7, 0, 30, 14));
+
+  tree->GetRoot()->viewport_rect_ = RectF::MakeWH(24, 11);
+  tree->GetRoot()->scroll_x_offset_ = -12;
+  EXPECT_EQ(tree->GetTextBoundingRect({0, 1}), RectF(3, 0, 2, 11));
+  EXPECT_EQ(tree->GetTextBoundingRect({0, 5}), RectF(3, 0, 22, 11));
+  EXPECT_TRUE(tree->GetTextLineBoundingRect({3, 5}).empty());
+
+  // The outer scroll moves the inner viewport with the paragraph. The
+  // first and last lines are also clipped vertically by the outer viewport.
+  tree->GetRoot()->viewport_rect_ = {0, 5, 24, 27};
+  EXPECT_EQ(
+      tree->GetTextLineBoundingRect({1, 16}),
+      (std::vector<RectF>{{5, 5, 20, 9}, {3, 14, 22, 14}, {3, 28, 22, 4}}));
+  tree->GetRoot()->scroll_x_offset_ = -2;
+  EXPECT_EQ(
+      tree->GetTextLineBoundingRect({1, 16}),
+      (std::vector<RectF>{{15, 5, 12, 9}, {5, 14, 22, 14}, {5, 28, 22, 4}}));
+  tree->GetRoot()->scroll_x_offset_ = -40;
+  EXPECT_TRUE(tree->GetTextLineBoundingRect({1, 16}).empty());
+}
+
+TEST(MarkdownRenderTreeTest, RedistributesNegativeRangesAcrossParagraphs) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  for (int i = 0; i < 2; ++i) {
+    auto* paragraph = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+    paragraph->paragraph_style_.SetLineHeightInPxExact(14);
+    MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, "甲乙丙")
+        ->style_.SetTextSize(10);
+  }
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> marks;
+  auto& tail = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  tail->start_index_ = -3;
+  tail->end_index_ = -1;
+  tail->rect_.color_ = 0xff123456;
+  tree->AddTextAttachments(std::move(marks));
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  auto draw = [&](int32_t end) {
+    canvas.StartPaint();
+    tree->Draw(&canvas, context.get(), end);
+    canvas.EndPaint();
+  };
+  draw(4);
+  const auto& across = canvas.GetJson()[0];
+  ASSERT_EQ(across.Size(), 6u);
+  EXPECT_EQ(across[1]["rect"]["left"].GetFloat(), 20);
+  EXPECT_EQ(across[1]["rect"]["right"].GetFloat(), 40);
+  EXPECT_EQ(across[4]["rect"]["left"].GetFloat(), -10);
+  EXPECT_EQ(across[4]["rect"]["right"].GetFloat(), 10);
+  EXPECT_EQ(across[4]["rect"]["top"].GetFloat(), 14);
+
+  draw(6);
+  const auto& second = canvas.GetJson()[0];
+  ASSERT_EQ(second.Size(), 3u);
+  EXPECT_STREQ(second[0]["op"].GetString(), "glyphs");
+  EXPECT_EQ(second[1]["rect"]["left"].GetFloat(), 10);
+  EXPECT_EQ(second[1]["rect"]["top"].GetFloat(), 14);
+
+  draw(1);
+  const auto& first = canvas.GetJson()[0];
+  ASSERT_EQ(first.Size(), 2u);
+  EXPECT_EQ(first[0]["rect"]["left"].GetFloat(), 0);
+  EXPECT_EQ(first[0]["rect"]["right"].GetFloat(), 10);
+  EXPECT_EQ(first[0]["rect"]["top"].GetFloat(), 0);
+  tree->ClearAttachments();
+  draw(6);
+  EXPECT_EQ(canvas.GetJson()[0].Size(), 2u);
+}
+
+TEST(MarkdownRenderTreeTest, DrawsFixedAttachmentsBeforeRelativeAttachments) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* paragraph = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, "甲乙丙丁")
+      ->style_.SetTextSize(10);
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  auto add = [&](Range range, uint32_t color) {
+    std::vector<std::unique_ptr<MarkdownTextAttachment>> marks;
+    auto& mark = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+    mark->start_index_ = range.start_;
+    mark->end_index_ = range.end_;
+    mark->attachment_layer_ = AttachmentLayer::kForeGround;
+    mark->rect_.color_ = color;
+    tree->AddTextAttachments(std::move(marks));
+  };
+  add({0, 4}, 0xff111111);
+  add({1, -1}, 0xff222222);
+  add({0, 2}, 0xff333333);
+  add({-2, 4}, 0xff444444);
+  add({1, 3}, 0xff555555);
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 2);
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 9u);
+  EXPECT_STREQ(ops[0]["op"].GetString(), "glyphs");
+  std::vector<uint32_t> colors;
+  for (const auto& op : ops.GetArray()) {
+    if (std::string(op["op"].GetString()) == "rect") {
+      colors.push_back(op["painter"]["fill_color"].GetUint());
+    }
+  }
+  EXPECT_EQ(colors, (std::vector<uint32_t>{0xff111111, 0xff333333, 0xff555555,
+                                           0xff222222, 0xff444444}));
+  // [1, -1) ends at the prefix. [-2, 4) keeps its full 30 px width.
+  EXPECT_EQ(ops[6]["rect"]["left"].GetFloat(), 10);
+  EXPECT_EQ(ops[6]["rect"]["right"].GetFloat(), 20);
+  EXPECT_EQ(ops[7]["rect"]["right"].GetFloat(), 20);
+  EXPECT_EQ(ops[8]["rect"]["left"].GetFloat(), 10);
+  EXPECT_EQ(ops[8]["rect"]["right"].GetFloat(), 40);
+}
+
+TEST(MarkdownRenderTreeTest, ClearsRelativeFragmentsEvenInSkippedParagraphs) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  for (int i = 0; i < 2; ++i) {
+    auto* paragraph = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+    MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, "甲乙丙")
+        ->style_.SetTextSize(10);
+  }
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> marks;
+  auto& relative =
+      marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  relative->start_index_ = -2;
+  relative->end_index_ = 5;
+  relative->rect_.color_ = 0xff112233;
+  auto& fixed = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  fixed->start_index_ = 3;
+  fixed->end_index_ = 4;
+  fixed->rect_.color_ = 0xff445566;
+  tree->AddTextAttachments(std::move(marks));
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  // The resolved range [1, 5) spans both paragraphs. Only the first paints.
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 2);
+  canvas.EndPaint();
+  const auto& prefix = canvas.GetJson()[0];
+  ASSERT_EQ(prefix.Size(), 3u);
+  EXPECT_EQ(prefix[1]["painter"]["fill_color"].GetUint(), 0xff112233u);
+  EXPECT_EQ(prefix[1]["rect"]["right"].GetFloat(), 50);
+
+  // An independent draw should see only the fixed highlight in paragraph two.
+  canvas.StartPaint();
+  tree->GetRoot()->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  const auto& standalone = canvas.GetJson()[0];
+  ASSERT_EQ(standalone.Size(), 3u);
+  EXPECT_STREQ(standalone[0]["op"].GetString(), "glyphs");
+  EXPECT_EQ(standalone[1]["painter"]["fill_color"].GetUint(), 0xff445566u);
+  EXPECT_STREQ(standalone[2]["op"].GetString(), "glyphs");
 }
 
 }  // namespace serval::markdown::testing

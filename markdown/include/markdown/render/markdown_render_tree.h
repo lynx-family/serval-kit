@@ -34,16 +34,30 @@ class L_EXPORT MarkdownRenderTree {
   size_t GetNodeCount() const { return nodes_.size(); }
   const RenderNode* GetNode(size_t id) const { return nodes_[id].get(); }
 
+  // Attach after building the tree. Fixed ranges are distributed immediately.
+  // Negative endpoints count back from the visible prefix at Draw time,
+  // with -1 denoting its exclusive end.
+  void AddTextAttachments(
+      std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments);
+  const std::vector<std::unique_ptr<MarkdownTextAttachment>>&
+  GetTextAttachments() const {
+    return attachments_;
+  }
+  void ClearAttachments();
+
+  // Document [start, end) in laid-out characters. Line boxes are in page
+  // coordinates after scrolling and clipping, in document order.
+  std::vector<RectF> GetTextLineBoundingRect(Range range) const;
+  // Union of the line boxes, or an empty rect if no text is visible.
+  RectF GetTextBoundingRect(Range range) const;
+
   // Publish the native view even when a prefix skips its paragraph.
   void UpdateTruncationBounds(
       int32_t max_char_count = RenderNode::kAllChars) const;
 
   // Draw the first max_char_count laid-out characters without relayout.
   void Draw(tttext::ICanvasHelper* canvas, MarkdownContext* context,
-            int32_t max_char_count = RenderNode::kAllChars) const {
-    UpdateTruncationBounds(max_char_count);
-    GetRoot()->Draw(canvas, context, max_char_count);
-  }
+            int32_t max_char_count = RenderNode::kAllChars) const;
 
   // Only blocks can contain children. Paragraphs own their inline runs.
   template <typename T, typename... Args>
@@ -55,9 +69,16 @@ class L_EXPORT MarkdownRenderTree {
   }
 
  private:
+  struct TextBounds;
+  TextBounds GetTextBounds(Range range) const;
   void AppendNode(RenderBlock& parent, std::unique_ptr<RenderNode> node);
+  void DistributeAttachment(size_t index, Range range,
+                            std::vector<RenderParagraph*>* touched) const;
 
   std::vector<std::unique_ptr<RenderNode>> nodes_;
+  std::vector<RenderParagraph*> paragraphs_;
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
+  std::vector<size_t> relative_attachment_indices_;
   const RenderParagraph* truncation_paragraph_{nullptr};
 };
 

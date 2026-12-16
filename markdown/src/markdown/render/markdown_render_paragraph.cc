@@ -12,13 +12,12 @@
 #include "markdown/element/markdown_drawable.h"
 
 namespace serval::markdown {
-namespace {
 
-std::vector<RectF> AttachmentRects(const tttext::LayoutRegion& region,
-                                   uint32_t start, uint32_t end) {
+std::vector<RectF> RenderParagraph::GetLineRects(uint32_t start,
+                                                 uint32_t end) const {
   std::vector<RectF> rects;
-  for (uint32_t i = 0; i < region.GetLineCount(); ++i) {
-    const auto* line = region.GetLine(i);
+  for (uint32_t i = 0; i < region_->GetLineCount(); ++i) {
+    const auto* line = region_->GetLine(i);
     if (line->GetStartCharPos() >= end) {
       break;
     }
@@ -39,12 +38,9 @@ std::vector<RectF> AttachmentRects(const tttext::LayoutRegion& region,
   return rects;
 }
 
-}  // namespace
-
 void RenderParagraph::AddInlineAttachment(
     const std::shared_ptr<const MarkdownTextAttachment>& attachment) {
-  auto lines = AttachmentRects(*region_, attachment->start_index_,
-                               attachment->end_index_);
+  auto lines = GetLineRects(attachment->start_index_, attachment->end_index_);
   if (lines.empty()) {
     return;
   }
@@ -59,22 +55,42 @@ void RenderParagraph::DrawAttachments(tttext::ICanvasHelper* canvas,
                                       MarkdownContext* context,
                                       AttachmentLayer layer,
                                       int32_t end) const {
-  for (const auto& item : inline_attachments_) {
-    if (item.style_->attachment_layer_ != layer ||
-        item.style_->start_index_ >= end) {
-      continue;
+  auto draw = [&](const MarkdownTextAttachment& style, Range range,
+                  const std::vector<RectF>& lines, float width, float offset) {
+    if (style.attachment_layer_ != layer || range.start_ >= end) {
+      return;
     }
-    if (end < item.style_->end_index_) {
-      // Clip the visible prefix without rescaling gradients or advancing the
-      // right border ahead of the text.
-      auto visible = AttachmentRects(*region_, item.style_->start_index_, end);
-      item.style_->DrawOnMultiLines(canvas, visible, item.width_, context);
-    } else if (item.lines_.size() == 1) {
-      item.style_->DrawOnRect(canvas, item.lines_.front(), context);
+    if (end < range.end_) {
+      // Clip the prefix without moving the right border or scaling gradients.
+      auto visible = GetLineRects(range.start_, end);
+      style.DrawOnMultiLines(canvas, visible, width, context, offset);
+    } else if (lines.size() == 1 && lines.front().GetWidth() == width) {
+      style.DrawOnRect(canvas, lines.front(), context);
     } else {
-      // Wrapped lines share a single continuous background and border.
-      item.style_->DrawOnMultiLines(canvas, item.lines_, item.width_, context);
+      style.DrawOnMultiLines(canvas, lines, width, context, offset);
     }
+  };
+  auto draw_inline = [&] {
+    for (const auto& item : inline_attachments_) {
+      const auto& style = *item.style_;
+      draw(style, {style.start_index_, style.end_index_}, item.lines_,
+           item.width_, 0);
+    }
+  };
+  auto draw_global = [&](const std::vector<AttachmentFragment>& fragments) {
+    for (const auto& item : fragments) {
+      draw(*item.style_, item.range_, item.lines_, item.total_width_,
+           item.offset_width_);
+    }
+  };
+
+  if (layer == AttachmentLayer::kForeGround) {
+    draw_inline();
+  }
+  draw_global(fixed_attachments_);
+  draw_global(relative_attachments_);
+  if (layer == AttachmentLayer::kBackground) {
+    draw_inline();
   }
 }
 

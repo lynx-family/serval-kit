@@ -53,7 +53,8 @@ class L_EXPORT MarkdownTextAttachment {
   void DrawOnMultiLines(tttext::ICanvasHelper* canvas,
                         const std::vector<RectF>& lines_rect,
                         float total_length = 0,
-                        MarkdownContext* context = nullptr) const;
+                        MarkdownContext* context = nullptr,
+                        float offset_width = 0) const;
   static void DrawLine(tttext::ICanvasHelper* canvas, PointF start, PointF end,
                        const MarkdownLengthContext& context,
                        const MarkdownAttachmentLineStyle& style, float width,

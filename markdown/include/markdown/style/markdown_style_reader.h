@@ -23,6 +23,9 @@ class L_EXPORT MarkdownStyleReader {
                                  MarkdownContext* context = nullptr);
   static std::vector<std::unique_ptr<MarkdownTextAttachment>>
   ReadTextAttachments(Value* array, MarkdownDocument* document);
+  // Without a source map only parsed character indices can be resolved.
+  static std::vector<std::unique_ptr<MarkdownTextAttachment>>
+  ReadTextAttachments(Value* array, MarkdownContext* context);
   static MarkdownBaseStylePart ReadBaseStyle(
       const ValueMap& map, MarkdownResourceLoader* loader,
       MarkdownContext* context = nullptr);

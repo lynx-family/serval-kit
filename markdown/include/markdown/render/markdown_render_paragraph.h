@@ -59,7 +59,22 @@ class RenderParagraph final : public RenderNode {
   void AddInlineAttachment(
       const std::shared_ptr<const MarkdownTextAttachment>& attachment);
 
+  // Paragraph-local character range, with one bounding box per line.
+  std::vector<RectF> GetLineRects(uint32_t start, uint32_t end) const;
+
  private:
+  friend class MarkdownRenderTree;
+
+  // The tree owns the style. Geometry and character positions are local to
+  // this paragraph, while widths follow the continuous document-wide span.
+  struct AttachmentFragment {
+    const MarkdownTextAttachment* style_;
+    Range range_;
+    std::vector<RectF> lines_;
+    float offset_width_;
+    float total_width_;
+  };
+
   struct InlineAttachment {
     std::shared_ptr<const MarkdownTextAttachment> style_;
     std::vector<RectF> lines_;
@@ -75,6 +90,8 @@ class RenderParagraph final : public RenderNode {
   std::shared_ptr<tttext::Paragraph> paragraph_;
   std::shared_ptr<tttext::LayoutRegion> region_;
   std::vector<InlineAttachment> inline_attachments_;
+  std::vector<AttachmentFragment> fixed_attachments_;
+  std::vector<AttachmentFragment> relative_attachments_;
   std::vector<BlockViewPlacement> block_views_;
   std::shared_ptr<const TruncationPlacement> truncation_;
 };

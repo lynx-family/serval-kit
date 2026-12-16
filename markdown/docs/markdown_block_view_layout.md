@@ -53,11 +53,11 @@ auto render = tree->BuildRenderTree();
 
 在 Render Tree 中，`GetRect()` 相对于保留的父节点，`GetPageOrigin()` 相对于页面，`GetOrigin()` 包含传给 `Align` 的宿主偏移。重新对齐 Layout Tree 后，已发布的 Render Tree 保留原坐标。
 
-旧 Document 的 `GetInlineViews()` 和独立的 `GetTruncationDelegate()`、`GetTruncationOrigin()` 路径保持原样。新树单独保存自定义截断视图的段内矩形。`Align` 使用宿主坐标定位，[UpdateTruncationBounds](../src/markdown/render/markdown_render_tree.cc#L37) 使用页面坐标发布边界，无需先调用 `Align`。
+旧 Document 的 `GetInlineViews()` 和独立的 `GetTruncationDelegate()`、`GetTruncationOrigin()` 路径保持原样。新树单独保存自定义截断视图的段内矩形。`Align` 使用宿主坐标定位，[UpdateTruncationBounds](../src/markdown/render/markdown_render_tree.cc#L85) 使用页面坐标发布边界，无需先调用 `Align`。
 
 ## 回归测试
 
-- [折叠中间块后的坐标](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L198)验证根节点、嵌套块与普通段落的原点，以及重复对齐后两份渲染快照的独立性。
+- [折叠中间块后的坐标](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L199)验证根节点、嵌套块与普通段落的原点，以及重复对齐后两份渲染快照的独立性。
 - [文本和间距后的行内视图](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L1958)验证分隔线和段落的原点、跨行对象的绝对坐标，以及限行时跳过被截断的视图。
 - [建树时的视图类型](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L1927)在排版前检查列表项起始、文字和引用标记后的视图、嵌套引用、表头、正文单元格以及普通段落。
 - [嵌套列表和引用](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L1693)覆盖根节点两侧不对称的 margin 和 padding、非零宿主偏移、重复对齐、改变宽度、整段截断和旧快照的前缀绘制。
