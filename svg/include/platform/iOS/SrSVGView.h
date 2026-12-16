@@ -15,7 +15,24 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setImage:(UIImage*)image forHref:(NSString*)href;
 @end
 
+// Requested once per missing href on the main queue. Complete on any queue
+// with a decoded image, or nil on failure.
+typedef void (^SrSVGImageLoader)(NSString* href,
+                                 void (^completion)(UIImage* _Nullable image));
+
 @interface SrSVGView : UIView
+
+// Call on the main thread with a pixel viewport. Parsing and static drawing
+// run on a worker. The view plays animations and refreshes images automatically.
+// Update again for a new document or viewport. Empty data clears the view.
+// Pass a background queue for parsing and every static redraw, or nil for
+// the SDK serial queue. The main queue also selects the SDK queue.
+// The loader is retained until the next update. Capture the view weakly.
+- (void)updateWithData:(NSData*)data
+                  size:(CGSize)size
+                 color:(nullable NSString*)color
+           imageLoader:(nullable SrSVGImageLoader)imageLoader
+           renderQueue:(nullable dispatch_queue_t)renderQueue;
 
 @property(nonatomic, copy, nullable) NSString* color;
 // Called on the main queue after drawing, once per missing href. Return an

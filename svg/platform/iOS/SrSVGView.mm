@@ -6,6 +6,7 @@
 
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -13,6 +14,7 @@
 
 #include "element/SrSVGTypes.h"
 #include "platform/iOS/SrIOSCanvas.h"
+#include "platform/iOS/SrSVGPreparedImage.h"
 #include "renderer/SrSVGAnimatedRenderer.h"
 
 using serval::svg::ios::SrIOSCanvas;
@@ -108,6 +110,7 @@ static void SrSVGCacheImage(NSMutableDictionary* images, NSString* href,
 
 @interface SrSVGImageResources : NSObject
 @property(nonatomic, weak) SrSVGView* view;
+@property(nonatomic, copy) SrSvgImageCallback provider;
 - (instancetype)initWithCache:(SrSVGImageCache*)cache;
 - (UIImage*)imageForHref:(NSString*)href;
 - (void)retryMissing;
@@ -161,7 +164,7 @@ static void SrSVGCacheImage(NSMutableDictionary* images, NSString* href,
 
 - (void)resolveMissingImages {
   _posted = NO;
-  SrSvgImageCallback provider = _view.imageCallback;
+  SrSvgImageCallback provider = self.provider;
   NSArray* batch = [_pending.array copy];
   [_pending removeAllObjects];
   BOOL changed = NO;
@@ -193,11 +196,155 @@ static void SrSVGCacheImage(NSMutableDictionary* images, NSString* href,
 
 @end
 
+// Each update has its own cache, pending loads and lifetime. Late completions
+// cannot update a replacement document, even when it references the same URL.
+@interface SrSVGPlayback : NSObject
+@property(nonatomic, copy) NSData* data;
+@property(nonatomic) CGSize size;
+@property(nonatomic, copy) SrSVGImageLoader loader;
+@property(nonatomic, strong) dispatch_queue_t renderQueue;
+@property(nonatomic, strong) SrSVGImageCache* cache;
+@property(nonatomic, strong) NSMutableSet<NSString*>* requested;
+@property(nonatomic, strong) UIImage* image;
+@property(nonatomic) BOOL rendering;
+@end
+
+@implementation SrSVGPlayback
+@end
+
+static dispatch_queue_t SrSVGRenderQueue() {
+  static dispatch_once_t once;
+  static dispatch_queue_t queue;
+  dispatch_once(&once, ^{
+    queue = dispatch_queue_create("org.lynx.serval.svg.render",
+                                  DISPATCH_QUEUE_SERIAL);
+    dispatch_set_target_queue(
+        queue, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+  });
+  return queue;
+}
+
 @implementation SrSVGView {
   NSData* _svgDoc;
   SrSVGAnimatedRenderer _svgRenderer;
   CADisplayLink* _displayLink;
   SrSVGImageResources* _images;
+  SrSVGPlayback* _playback;
+}
+
+- (void)updateWithData:(NSData*)data
+                  size:(CGSize)size
+                 color:(NSString*)color
+           imageLoader:(SrSVGImageLoader)imageLoader
+           renderQueue:(dispatch_queue_t)renderQueue {
+  const bool valid = data.length && std::isfinite(size.width) &&
+                     std::isfinite(size.height) && size.width >= 1 &&
+                     size.height >= 1;
+  BOOL reuseAnimation = valid && _svgRenderer.HasAnimations() &&
+                        [_playback.data isEqualToData:data];
+  _playback = nil;
+  _svgDoc = nil;
+  self.color = color;
+  if (!reuseAnimation) {
+    [self stopDisplayLink];
+    _svgRenderer.SetDOM(nullptr);
+  }
+  if (!valid) {
+    [self resetImageResources];
+    [self setNeedsDisplay];
+    return;
+  }
+  _playback = [[SrSVGPlayback alloc] init];
+  _playback.data = data;
+  _playback.size = size;
+  _playback.loader = imageLoader;
+  _playback.renderQueue =
+      !renderQueue || renderQueue == dispatch_get_main_queue()
+          ? SrSVGRenderQueue()
+          : renderQueue;
+  _playback.cache = self.imageCache ?: [[SrSVGImageCache alloc] init];
+  _playback.requested = [NSMutableSet set];
+  [self resetImageResources];
+  [self setNeedsDisplay];
+  if (!reuseAnimation) {
+    [self preparePlayback];
+  }
+}
+
+- (void)preparePlayback {
+  if (!_playback || _playback.rendering || _svgRenderer.HasAnimations()) {
+    return;
+  }
+  _playback.rendering = YES;
+  NSData* data = _playback.data;
+  CGSize size = _playback.size;
+  SrSVGImageCache* cache = _playback.cache;
+  NSString* color = self.color;
+  __weak SrSVGView* weakView = self;
+  __weak SrSVGPlayback* owner = _playback;
+  dispatch_async(_playback.renderQueue, ^{
+    if (!owner)
+      return;
+    SrSVGPreparedImage* prepared = [SrSVGPreparedImage prepareWithData:data
+                                                                  size:size
+                                                                 color:color
+                                                            imageCache:cache];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      SrSVGView* view = weakView;
+      SrSVGPlayback* playback = owner;
+      if (!playback || view == nil || view->_playback != playback)
+        return;
+      playback.rendering = NO;
+      if (prepared.hasAnimations) {
+        view->_svgRenderer.SetDOM([prepared takeAnimation]);
+        [view resetAnimationClock];
+        [view updateAnimationState];
+      } else {
+        if (view.color != color && ![view.color isEqualToString:color]) {
+          [view preparePlayback];
+          return;
+        }
+        playback.image = prepared.image;
+      }
+      [view setNeedsDisplay];
+      for (NSString* href in prepared.missingImageURLs) {
+        if (view->_playback != playback)
+          break;
+        // A second load may have finished while this bitmap was being drawn.
+        if ([cache imageForHref:href]) {
+          [view preparePlayback];
+        } else {
+          [view requestImage:href];
+        }
+      }
+    });
+  });
+}
+
+- (void)requestImage:(NSString*)href {
+  if (!_playback.loader || [_playback.requested containsObject:href])
+    return;
+  [_playback.requested addObject:href];
+  __weak SrSVGView* weakView = self;
+  __weak SrSVGPlayback* owner = _playback;
+  __block BOOL completed = NO;
+  _playback.loader(href, ^(UIImage* image) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      SrSVGView* view = weakView;
+      SrSVGPlayback* playback = owner;
+      if (completed || !playback || !view || view->_playback != playback)
+        return;
+      completed = YES;
+      if (!image)
+        return;
+      [playback.cache setImage:image forHref:href];
+      if (view->_svgRenderer.HasAnimations()) {
+        [view invalidateResources];
+      } else {
+        [view preparePlayback];
+      }
+    });
+  });
 }
 
 - (SrIOSCanvas::ImageCallback)canvasImageCallback {
@@ -210,8 +357,19 @@ static void SrSVGCacheImage(NSMutableDictionary* images, NSString* href,
 }
 
 - (void)drawRect:(CGRect)rect {
+  if (_playback.image) {
+    [_playback.image drawInRect:self.bounds];
+    return;
+  }
   if (_svgRenderer.HasContent()) {
     CGContextRef context = UIGraphicsGetCurrentContext();
+    if (_playback) {
+      CGSize size = _playback.size;
+      CGContextSaveGState(context);
+      CGContextScaleCTM(context, self.bounds.size.width / size.width,
+                        self.bounds.size.height / size.height);
+      rect = (CGRect){CGPointZero, size};
+    }
     SrIOSCanvas canvas(context, [self canvasImageCallback]);
     SrSVGBox viewPort{static_cast<float>(rect.origin.x),
                       static_cast<float>(rect.origin.y),
@@ -225,11 +383,14 @@ static void SrSVGCacheImage(NSMutableDictionary* images, NSString* href,
       }
     }
     _svgRenderer.Render(&canvas, viewPort, default_color);
+    if (_playback)
+      CGContextRestoreGState(context);
   }
 }
 
 - (SrSVGRenderResult*)parseContentWithResult:(NSString*)content {
   std::vector<SrSVGDiagnostic> diagnostics;
+  _playback = nil;
   [self resetImageResources];
   SrSVGSetRendererContent(self->_svgRenderer, content, &diagnostics);
   [self resetAnimationClock];
@@ -249,16 +410,35 @@ static void SrSVGCacheImage(NSMutableDictionary* images, NSString* href,
     return;
   }
   _imageCache = cache;
+  SrSVGPlayback* playback = _playback;
+  if (playback) {
+    [self updateWithData:playback.data
+                    size:playback.size
+                   color:self.color
+             imageLoader:playback.loader
+             renderQueue:playback.renderQueue];
+    return;
+  }
   [self resetImageResources];
   [self setNeedsDisplay];
 }
 
 - (void)resetImageResources {
   _images.view = nil;
-  _images = (_imageCallback || _imageCache)
-                ? [[SrSVGImageResources alloc] initWithCache:_imageCache]
+  SrSvgImageCallback provider = _imageCallback;
+  if (_playback) {
+    __weak SrSVGView* weakView = self;
+    provider = ^UIImage*(NSString* href) {
+      [weakView requestImage:href];
+      return nil;
+    };
+  }
+  SrSVGImageCache* cache = _playback.cache ?: _imageCache;
+  _images = (provider || cache)
+                ? [[SrSVGImageResources alloc] initWithCache:cache]
                 : nil;
   _images.view = self;
+  _images.provider = provider;
 }
 
 - (void)invalidateResources {
@@ -277,6 +457,7 @@ static void SrSVGCacheImage(NSMutableDictionary* images, NSString* href,
     return;
   }
   _color = [normalized copy];
+  [self preparePlayback];
   [self setNeedsDisplay];
 }
 

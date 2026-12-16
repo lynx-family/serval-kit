@@ -32,7 +32,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -241,6 +244,151 @@ public class SvgImageLoaderTest {
       "<svg viewBox='0 0 200 200'><image width='200' height='200' href='test.png'/></svg>";
 
   @Test
+  public void updateData_recordsOnWorkerAndRefreshesPartialImages()
+      throws Exception {
+    String svg = "<svg viewBox='0 0 200 200'>"
+                 + "<image href='a' width='100' height='100'/>"
+                 + "<image href='a' x='100' width='100' height='100'/>"
+                 + "<image href='b' y='100' width='100' height='100'/></svg>";
+    Bitmap red = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+    red.eraseColor(Color.RED);
+    CountDownLatch requested = new CountDownLatch(2);
+    CountDownLatch partial = new CountDownLatch(1);
+    CountDownLatch complete = new CountDownLatch(1);
+    CountDownLatch resized = new CountDownLatch(1);
+    SVGRender.BitmapRequestCallBack[] callbacks =
+        new SVGRender.BitmapRequestCallBack[2];
+    AtomicInteger calls = new AtomicInteger();
+    SVGDrawable[] owner = new SVGDrawable[1];
+    PreviewImageView[] views = new PreviewImageView[1];
+    try {
+      onMain(() -> {
+        PreviewImageView view = new PreviewImageView(
+            InstrumentationRegistry.getInstrumentation().getTargetContext());
+        views[0] = view;
+        SVGDrawable drawable = new SVGDrawable();
+        drawable.updateData(svg, 100, 100, null, (url, callback) -> {
+          assertEquals(Looper.getMainLooper(), Looper.myLooper());
+          callbacks["a".equals(url) ? 0 : 1] = callback;
+          calls.incrementAndGet();
+          requested.countDown();
+        }, null);
+        owner[0] = drawable;
+        drawable.setCallback(view);
+        view.onDrawableInvalidated = () -> {
+          if (drawable.getPicture() == null)
+            return;
+          if (drawable.getPicture().getWidth() == 80) {
+            resized.countDown();
+          } else {
+            Bitmap frame = draw(drawable);
+            if (frame.getPixel(50, 150) == Color.RED) {
+              complete.countDown();
+            } else if (frame.getPixel(150, 50) == Color.RED) {
+              partial.countDown();
+            }
+          }
+        };
+        // Resize before the worker can publish. The original size is obsolete.
+        assertNull(drawable.getPicture());
+        assertEquals(Color.TRANSPARENT, draw(drawable).getPixel(50, 50));
+        assertNull(drawable.getLastRenderResult());
+      });
+      assertTrue(requested.await(5, TimeUnit.SECONDS));
+      onMain(() -> assertEquals(200, owner[0].getPicture().getWidth()));
+      callbacks[0].onSuccess(red);
+      assertTrue(partial.await(5, TimeUnit.SECONDS));
+      onMain(() -> {
+        Bitmap frame = draw(owner[0]);
+        assertEquals(Color.RED, frame.getPixel(150, 50));
+        assertEquals(Color.TRANSPARENT, frame.getPixel(50, 150));
+      });
+      callbacks[1].onSuccess(red);
+      assertTrue(complete.await(5, TimeUnit.SECONDS));
+      onMain(() -> {
+        assertEquals(Color.RED, draw(owner[0]).getPixel(50, 150));
+        owner[0].setBounds(0, 0, 80, 80);
+      });
+      assertTrue(resized.await(5, TimeUnit.SECONDS));
+      assertEquals(2, calls.get());
+    } finally {
+      onMain(() -> owner[0].close());
+    }
+  }
+
+  @Test
+  public void updateData_refreshesAnimationWithoutRestartingClock()
+      throws Exception {
+    CountDownLatch moved = new CountDownLatch(1);
+    CountDownLatch loaded = new CountDownLatch(1);
+    AtomicInteger calls = new AtomicInteger();
+    SVGRender.BitmapRequestCallBack[] callback =
+        new SVGRender.BitmapRequestCallBack[1];
+    SVGDrawable[] owner = new SVGDrawable[1];
+    PreviewImageView[] views = new PreviewImageView[1];
+    try {
+      onMain(() -> {
+        PreviewImageView view = new PreviewImageView(
+            InstrumentationRegistry.getInstrumentation().getTargetContext());
+        views[0] = view;
+        SVGDrawable drawable = new SVGDrawable();
+        drawable.updateData(ANIMATED_IMAGE, 200, 200, null, (url, cb) -> {
+          callback[0] = cb;
+          calls.incrementAndGet();
+        }, null);
+        owner[0] = drawable;
+        drawable.setCallback(view);
+        view.onDrawableInvalidated = () -> {
+          if (!drawable.hasAnimations())
+            return;
+          int pixel = draw(drawable).getPixel(10, 100);
+          if (pixel == Color.TRANSPARENT && callback[0] != null) {
+            drawable.stop();
+            moved.countDown();
+          } else if (pixel == Color.RED) {
+            loaded.countDown();
+          }
+        };
+      });
+      assertTrue(moved.await(5, TimeUnit.SECONDS));
+      Bitmap red = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
+      red.eraseColor(Color.RED);
+      callback[0].onSuccess(red);
+      assertTrue(loaded.await(5, TimeUnit.SECONDS));
+      onMain(() -> {
+        assertFalse(owner[0].isRunning());
+        assertEquals(Color.RED, draw(owner[0]).getPixel(10, 100));
+        assertEquals(1, calls.get());
+      });
+    } finally {
+      onMain(() -> owner[0].close());
+    }
+  }
+
+  @Test
+  public void updateData_ignoresLateCompletionAfterClose() throws Exception {
+    SVGDrawable[] owner = new SVGDrawable[1];
+    SVGRender.BitmapRequestCallBack[] callback =
+        new SVGRender.BitmapRequestCallBack[1];
+    CountDownLatch requested = new CountDownLatch(1);
+    onMain(() -> {
+      owner[0] = new SVGDrawable();
+      owner[0].updateData(STATIC_IMAGE, 0, 0, null, (url, cb) -> {
+        callback[0] = cb;
+        requested.countDown();
+      }, null);
+      owner[0].setBounds(0, 0, 200, 200);
+    });
+    assertTrue(requested.await(5, TimeUnit.SECONDS));
+    onMain(() -> owner[0].close());
+    callback[0].onSuccess(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888));
+    onMain(() -> {
+      assertNull(owner[0].getPicture());
+      assertNull(owner[0].getLastRenderResult());
+    });
+  }
+
+  @Test
   public void imageBounds_ignoreBitmapDensityInStaticAndAnimatedDraws() {
     String image =
         "<svg viewBox='0 0 200 200'>"
@@ -330,121 +478,293 @@ public class SvgImageLoaderTest {
     assertTrue(ready.await(5, TimeUnit.SECONDS));
     start.countDown();
     for (int i = 0; i < 16; i++) {
-      try (SVGDrawable fixed =
-               SVGDrawable.createForSize(scene, null, null, cache, 200, 200)) {
-        assertNotNull(fixed.getPicture());
-        assertTrue(fixed.getMissingImageUrls().isEmpty());
-        Bitmap frame = draw(fixed);
-        assertEquals(Color.RED, frame.getPixel(50, 100));
-        assertEquals(Color.BLUE, frame.getPixel(175, 100));
+      SVGRender renderer = new SVGRender();
+      renderer.setResourceManager((url, cb) -> cb.onSuccess(cache.get(url)));
+      try (SVGRender.SVGSession session = renderer.createSession(scene)) {
+        SVGRender.SVGRenderResult result =
+            session.renderPictureAtTimeWithResult(new Rect(0, 0, 200, 200), 0);
+        try (SVGDrawable fixed = new SVGDrawable(result.picture)) {
+          Bitmap frame = draw(fixed);
+          assertEquals(Color.RED, frame.getPixel(50, 100));
+          assertEquals(Color.BLUE, frame.getPixel(175, 100));
+        }
       }
     }
     playback.get(5, TimeUnit.SECONDS);
   }
 
+  // Use the instrumentation thread as the host worker. Advancing one task at
+  // a time makes it possible to inspect the drawable before and after publish.
+  private static final class RenderQueue implements Executor {
+    final LinkedBlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+
+    @Override
+    public void execute(Runnable task) {
+      tasks.add(task);
+    }
+
+    SVGDrawable create(String content, SVGDrawable.ImageLoader loader) {
+      SVGDrawable[] owner = new SVGDrawable[1];
+      onMain(() -> {
+        owner[0] = new SVGDrawable();
+        owner[0].updateData(content, 200, 200, null, loader, this);
+      });
+      return owner[0];
+    }
+
+    void advance() throws Exception {
+      Runnable task = tasks.poll(5, TimeUnit.SECONDS);
+      assertNotNull("Expected a host render task", task);
+      task.run();
+      // Wait for the worker's main-thread publication.
+      InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+    }
+  }
+
   @Test
-  public void sizedDrawable_replaysFixedWorkerPicture() {
+  public void updateData_updatesAttachedImageViewInPlace() throws Exception {
+    RenderQueue queue = new RenderQueue();
+    ImageView[] views = new ImageView[1];
+    SVGDrawable[] owners = new SVGDrawable[1];
+    onMain(() -> {
+      views[0] = new ImageView(
+          InstrumentationRegistry.getInstrumentation().getTargetContext());
+      views[0].layout(0, 0, 200, 200);
+      owners[0] = new SVGDrawable();
+      views[0].setImageDrawable(owners[0]);
+    });
+    SVGDrawable drawable = owners[0];
+    try {
+      for (int color : new int[] {Color.RED, Color.BLUE}) {
+        onMain(
+            ()
+                -> drawable.updateData(
+                    "<svg><rect width='200' height='200' fill='currentColor'/></svg>",
+                    200, 200, color == Color.RED ? "#ff0000" : "#0000ff", null,
+                    queue));
+        queue.advance();
+        onMain(() -> {
+          assertSame(drawable, views[0].getDrawable());
+          Bitmap frame = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888);
+          views[0].draw(new Canvas(frame));
+          assertEquals(color, frame.getPixel(100, 100));
+        });
+      }
+    } finally {
+      onMain(drawable::close);
+    }
+  }
+
+  @Test
+  public void updateData_reusesDrawableAndDropsObsoleteTasksAndImages()
+      throws Exception {
+    RenderQueue oldQueue = new RenderQueue();
+    RenderQueue nextQueue = new RenderQueue();
+    SVGRender.BitmapRequestCallBack[] late =
+        new SVGRender.BitmapRequestCallBack[1];
+    SVGDrawable drawable =
+        oldQueue.create(STATIC_IMAGE, (url, cb) -> late[0] = cb);
+    try {
+      oldQueue.advance();
+      assertNotNull(late[0]);
+      onMain(() -> {
+        drawable.updateData(ANIMATED_IMAGE, 200, 200, null, null, oldQueue);
+        drawable.updateData(
+            "<svg><rect width='200' height='200' fill='currentColor'/></svg>",
+            200, 200, "#0000ff", null, nextQueue);
+      });
+      nextQueue.advance();
+      late[0].onSuccess(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888));
+      oldQueue.advance();
+      onMain(() -> {
+        assertFalse(drawable.hasAnimations());
+        assertEquals(Color.BLUE, draw(drawable).getPixel(100, 100));
+        assertTrue(oldQueue.tasks.isEmpty());
+        assertTrue(nextQueue.tasks.isEmpty());
+        drawable.updateData(null, 200, 200, null, null, nextQueue);
+        assertNull(drawable.getPicture());
+        assertEquals(Color.TRANSPARENT, draw(drawable).getPixel(100, 100));
+      });
+    } finally {
+      onMain(drawable::close);
+    }
+  }
+
+  @Test
+  public void updateData_preservesPausedPlayerAndReplacesWithStaticContent()
+      throws Exception {
+    RenderQueue queue = new RenderQueue();
+    SVGDrawable drawable = queue.create(ANIMATED_IMAGE, null);
+    try {
+      queue.advance();
+      onMain(() -> {
+        assertTrue(drawable.isRunning());
+        drawable.stop();
+        drawable.updateData(ANIMATED_IMAGE, 100, 100, "red", null, queue);
+        assertTrue(drawable.hasAnimations());
+        assertFalse(drawable.isRunning());
+        assertTrue(queue.tasks.isEmpty());
+        drawable.updateData(
+            "<svg><rect width='200' height='200' fill='red'/></svg>", 200, 200,
+            null, null, queue);
+        assertFalse(drawable.hasAnimations());
+      });
+      queue.advance();
+      onMain(() -> assertEquals(Color.RED, draw(drawable).getPixel(50, 50)));
+    } finally {
+      onMain(drawable::close);
+    }
+  }
+
+  @Test
+  public void updateData_usesHostExecutorForRecordingAndResize()
+      throws Exception {
     String svg =
         "<svg viewBox='0 0 200 200'><!-- <image/> -->"
         + "<defs><filter id='f'><feOffset dx='10'/></filter></defs>"
         + "<rect width='100' height='100' fill='red' filter='url(#f)'/></svg>";
-    assertFalse(Looper.myLooper() == Looper.getMainLooper());
-    SVGDrawable drawable =
-        SVGDrawable.createForSize(svg, null, null, null, 200, 200);
-    SVGRender.SVGRenderResult recorded = drawable.getLastRenderResult();
-    assertNotNull(recorded);
-    onMain(() -> {
-      try (SVGDrawable owner = drawable) {
-        Bitmap frame = draw(owner);
+    RenderQueue queue = new RenderQueue();
+    SVGDrawable drawable = queue.create(svg, null);
+    try {
+      onMain(() -> assertNull(drawable.getPicture()));
+      queue.advance();
+      onMain(() -> {
+        SVGRender.SVGRenderResult recorded = drawable.getLastRenderResult();
+        assertNotNull(recorded);
+        Bitmap frame = draw(drawable);
         assertEquals(Color.RED, frame.getPixel(50, 50));
         assertEquals(Color.TRANSPARENT, frame.getPixel(5, 50));
-        assertSame(recorded, owner.getLastRenderResult());
-        owner.setBounds(0, 0, 100, 100);
-        owner.draw(new Canvas(frame));
-        assertSame(recorded, owner.getLastRenderResult());
-        assertSame(recorded.picture, owner.getPicture());
-      }
-    });
+        drawable.setBounds(0, 0, 100, 100);
+        assertSame(recorded, drawable.getLastRenderResult());
+      });
+      queue.advance();
+      onMain(() -> assertEquals(100, drawable.getPicture().getWidth()));
+    } finally {
+      onMain(drawable::close);
+    }
   }
 
   @Test
-  public void sizedDrawable_defersUnknownSizeAndAnimatedVectors() {
+  public void updateData_defersUnknownSizeAndTransfersAnimatedSession()
+      throws Exception {
     String start =
         "<svg viewBox='0 0 10 10'><rect width='10' height='10' fill='red'>";
     String end = "</rect></svg>";
-    SVGDrawable unsized =
-        SVGDrawable.createForSize(start + end, null, null, null, 0, 200);
-    SVGDrawable animated = SVGDrawable.createForSize(
-        start + "<animate attributeName='x' from='0' to='5' dur='1s'/>" + end,
-        null, null, null, 200, 200);
+    RenderQueue queue = new RenderQueue();
+    SVGDrawable[] owners = new SVGDrawable[2];
     onMain(() -> {
-      try (SVGDrawable first = unsized; SVGDrawable second = animated) {
-        assertNull(first.getLastRenderResult());
-        assertEquals(Color.RED, draw(first).getPixel(100, 100));
-        assertTrue(second.hasAnimations());
-        assertNull(second.getLastRenderResult());
-      }
+      owners[0] = new SVGDrawable();
+      owners[0].updateData(start + end, 0, 200, null, null, queue);
+      assertTrue(queue.tasks.isEmpty());
+      owners[0].setBounds(0, 0, 200, 200);
+      owners[1] = new SVGDrawable();
+      owners[1].updateData(
+          start + "<animate attributeName='x' from='0' to='5' dur='1s'/>" + end,
+          200, 200, null, null, queue);
+      owners[1].stop();
     });
+    try {
+      queue.advance();
+      queue.advance();
+      onMain(() -> {
+        assertEquals(Color.RED, draw(owners[0]).getPixel(100, 100));
+        assertTrue(owners[1].hasAnimations());
+        assertFalse(owners[1].isRunning());
+        assertNull(owners[1].getLastRenderResult());
+      });
+    } finally {
+      onMain(() -> {
+        owners[0].close();
+        owners[1].close();
+      });
+    }
   }
 
   @Test
-  public void sizedDrawable_reportsMissingImagesWithoutCallingLoader() {
+  public void updateData_loadsPatternOnMainAndRefreshesOnHostExecutor()
+      throws Exception {
     String svg =
         "<svg viewBox='0 0 10 10'><defs>"
         + "<pattern id='p' width='1' height='1'>"
         + "<image width='10' height='10' href='tile.png'/></pattern></defs>"
         + "<rect width='10' height='10' fill='url(#p)'/>"
         + "<image width='10' height='10' href='other.png'/></svg>";
-    SVGDrawable.ImageCache cache = new SVGDrawable.ImageCache();
-    AtomicInteger requests = new AtomicInteger();
-    SVGRender.ResourceManager loader = (url, cb) -> {
-      requests.incrementAndGet();
-      cb.onFailed();
-    };
-    SVGDrawable first =
-        SVGDrawable.createForSize(svg, null, loader, cache, 200, 200);
-    assertNotNull(first.getPicture());
-    assertEquals(2, first.getMissingImageUrls().size());
-    assertTrue(first.getMissingImageUrls().contains("tile.png"));
+    RenderQueue queue = new RenderQueue();
     Bitmap tile = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888);
     tile.eraseColor(Color.RED);
-    cache.put("tile.png", tile);
-    SVGDrawable next =
-        SVGDrawable.createForSize(svg, null, loader, cache, 200, 200);
-    assertEquals(1, next.getMissingImageUrls().size());
-    assertTrue(next.getMissingImageUrls().contains("other.png"));
-    onMain(() -> {
-      try {
-        assertEquals(Color.TRANSPARENT, draw(first).getPixel(100, 100));
-        assertEquals(Color.RED, draw(next).getPixel(100, 100));
-      } finally {
-        first.close();
-        next.close();
+    AtomicInteger requests = new AtomicInteger();
+    SVGDrawable drawable = queue.create(svg, (url, cb) -> {
+      assertEquals(Looper.getMainLooper(), Looper.myLooper());
+      requests.incrementAndGet();
+      if ("tile.png".equals(url)) {
+        cb.onSuccess(tile);
+      } else {
+        assertEquals("other.png", url);
+        cb.onFailed();
       }
     });
-    onMain(() -> assertEquals(0, requests.get()));
-    assertNull(next.getPicture());
-    assertNull(next.getLastRenderResult());
+    try {
+      assertEquals(0, requests.get());
+      queue.advance();
+      onMain(() -> {
+        assertEquals(Color.TRANSPARENT, draw(drawable).getPixel(100, 100));
+      });
+      queue.advance();
+      onMain(() -> assertEquals(Color.RED, draw(drawable).getPixel(100, 100)));
+      assertEquals(2, requests.get());
+      assertTrue(queue.tasks.isEmpty());
+    } finally {
+      onMain(drawable::close);
+    }
     assertFalse(tile.isRecycled());
   }
 
   @Test
-  @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
-  public void sizedDrawable_recordsHardwareImagesForEitherCanvas() {
-    SVGDrawable.ImageCache cache = new SVGDrawable.ImageCache();
-    cache.put("test.png", redHardwareBitmap());
-    SVGDrawable drawable =
-        SVGDrawable.createForSize(STATIC_IMAGE, null, null, cache, 200, 200);
-    SVGRender.SVGRenderResult result = drawable.getLastRenderResult();
-    assertNotNull(result);
-    assertFalse(result.picture.requiresHardwareAcceleration());
-    onMain(() -> {
-      try (SVGDrawable owner = drawable) {
-        assertSame(result, drawHardware(owner));
-        assertEquals(Color.RED, draw(owner).getPixel(100, 100));
-        assertSame(result, owner.getLastRenderResult());
+  public void updateData_fallsBackForRejectedOrInlineWork() throws Exception {
+    Executor rejected = task -> {
+      throw new RejectedExecutionException();
+    };
+    for (Executor executor : new Executor[] {Runnable::run, rejected}) {
+      CountDownLatch loaded = new CountDownLatch(1);
+      SVGDrawable[] owner = new SVGDrawable[1];
+      onMain(() -> {
+        owner[0] = new SVGDrawable();
+        owner[0].updateData(STATIC_IMAGE, 200, 200, null, (url, cb) -> {
+          cb.onFailed();
+          loaded.countDown();
+        }, executor);
+        assertNull(owner[0].getPicture());
+      });
+      try {
+        assertTrue(loaded.await(5, TimeUnit.SECONDS));
+        onMain(() -> assertNotNull(owner[0].getPicture()));
+      } finally {
+        onMain(() -> owner[0].close());
       }
-    });
+    }
+  }
+
+  @Test
+  @SdkSuppress(minSdkVersion = Build.VERSION_CODES.Q)
+  public void updateData_recordsHardwareImagesForEitherCanvas()
+      throws Exception {
+    RenderQueue queue = new RenderQueue();
+    SVGDrawable drawable = queue.create(
+        STATIC_IMAGE, (url, cb) -> cb.onSuccess(redHardwareBitmap()));
+    try {
+      queue.advance();
+      queue.advance();
+      onMain(() -> {
+        SVGRender.SVGRenderResult result = drawable.getLastRenderResult();
+        assertNotNull(result);
+        assertFalse(result.picture.requiresHardwareAcceleration());
+        assertSame(result, drawHardware(drawable));
+        assertEquals(Color.RED, draw(drawable).getPixel(100, 100));
+        assertSame(result, drawable.getLastRenderResult());
+      });
+    } finally {
+      onMain(drawable::close);
+    }
   }
 
   private static final String FILTERED_IMAGE_PREFIX =
@@ -456,32 +776,28 @@ public class SvgImageLoaderTest {
       + "<image width='100' height='100' href='tile.png'/></g>";
 
   @Test
-  public void sizedDrawable_recordsFilteredImageAfterCacheFill() {
-    SVGDrawable.ImageCache cache = new SVGDrawable.ImageCache();
-    String svg = FILTERED_IMAGE_PREFIX + "</svg>";
-    SVGDrawable cold =
-        SVGDrawable.createForSize(svg, null, null, cache, 200, 200);
-    assertTrue(cold.getMissingImageUrls().contains("tile.png"));
+  public void updateData_recordsFilteredImageAfterCacheFill() throws Exception {
     Bitmap tile = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
     tile.eraseColor(Color.RED);
-    cache.put("tile.png", tile);
-    SVGDrawable warm =
-        SVGDrawable.createForSize(svg, null, null, cache, 200, 200);
-    assertTrue(warm.getMissingImageUrls().isEmpty());
-    SVGRender.SVGRenderResult recorded = warm.getLastRenderResult();
-    assertNotNull(recorded);
-    onMain(() -> {
-      try {
-        assertEquals(Color.TRANSPARENT, draw(cold).getPixel(105, 50));
-        Bitmap frame = draw(warm);
+    RenderQueue queue = new RenderQueue();
+    SVGDrawable drawable = queue.create(FILTERED_IMAGE_PREFIX + "</svg>",
+                                        (url, cb) -> cb.onSuccess(tile));
+    try {
+      queue.advance();
+      onMain(() -> {
+        assertEquals(Color.TRANSPARENT, draw(drawable).getPixel(105, 50));
+      });
+      queue.advance();
+      onMain(() -> {
+        SVGRender.SVGRenderResult recorded = drawable.getLastRenderResult();
+        Bitmap frame = draw(drawable);
         assertEquals(Color.TRANSPARENT, frame.getPixel(5, 50));
         assertEquals(Color.RED, frame.getPixel(105, 50));
-        assertSame(recorded, warm.getLastRenderResult());
-      } finally {
-        cold.close();
-        warm.close();
-      }
-    });
+        assertSame(recorded, drawable.getLastRenderResult());
+      });
+    } finally {
+      onMain(drawable::close);
+    }
   }
 
   private static Bitmap redHardwareBitmap() {
@@ -862,14 +1178,10 @@ public class SvgImageLoaderTest {
     SVGDrawable[] owner = new SVGDrawable[1];
     try {
       onMain(() -> {
-        try (SVGDrawable fixed = SVGDrawable.createForSize(
-                 STATIC_IMAGE, null, null, cache, 200, 200);
-             SVGDrawable playing = SVGDrawable.createForSize(
-                 animated, null, null, cache, 200, 200);
+        try (SVGDrawable playing = new SVGDrawable(animated, null, null, cache);
              SVGDrawable regular =
                  new SVGDrawable(STATIC_IMAGE, null, null, cache)) {
           assertTrue(playing.hasAnimations());
-          assertEquals(Color.RED, draw(fixed).getPixel(100, 100));
           assertEquals(Color.RED, draw(playing).getPixel(100, 100));
           assertEquals(Color.RED, draw(regular).getPixel(100, 100));
         }

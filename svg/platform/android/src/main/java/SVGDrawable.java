@@ -18,16 +18,21 @@ import android.os.Looper;
 import android.view.Choreographer;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.lang.ref.WeakReference;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class SVGDrawable
     extends PictureDrawable implements Animatable, AutoCloseable {
-  @Nullable private final SVGRender.SVGSession mSession;
+  @Nullable private SVGRender.SVGSession mSession;
   private final Rect mRenderRect = new Rect();
   @Nullable private SVGRender.SVGRenderResult mCachedResult;
   @Nullable private SVGRender.SVGRenderResult mLastResult;
@@ -36,12 +41,12 @@ public class SVGDrawable
       Collections.emptyList();
   private int mCachedWidth = -1;
   private int mCachedHeight = -1;
-  private final boolean mHasAnimations;
+  private boolean mHasAnimations;
+  @Nullable private volatile Playback mPlayback;
   private boolean mClosed;
   private boolean mRunning;
   private boolean mFrameCallbackPosted;
   @Nullable private ImageResources mImages;
-  private Set<String> mMissingImageUrls = Collections.emptySet();
 
   private final Choreographer.FrameCallback mFrameCallback =
       new Choreographer.FrameCallback() {
@@ -55,6 +60,229 @@ public class SVGDrawable
           }
         }
       };
+
+  public interface ImageLoader {
+    /**
+     * Called once per missing href on the main thread. Complete once on any
+     * thread with onSuccess(bitmap) or onFailed(). Keep the bitmap valid
+     * until the drawable is closed.
+     */
+    void load(@NonNull String href,
+              @NonNull SVGRender.BitmapRequestCallBack callback);
+  }
+
+  /** Create once, attach to the host and call updateData on the UI thread. */
+  public SVGDrawable() { super(null); }
+
+  /**
+   * Updates this drawable in place. Parsing and static recording run on a
+   * worker. Empty content clears the drawable. Pass the viewport in pixels,
+   * or set positive bounds later. Close the drawable when disposing the host.
+   *
+   * <p>Pass a background executor for parsing and all static recordings, or
+   * null for the SDK serial worker. The caller owns the executor. Work that
+   * is rejected or dispatched on the main thread uses the SDK worker.
+   */
+  public void updateData(@Nullable String content, int width, int height,
+                         @Nullable String color, @Nullable ImageLoader loader,
+                         @Nullable Executor renderExecutor) {
+    if (mClosed) {
+      return;
+    }
+    Playback previous = mPlayback;
+    if (previous != null && previous.animationRenderer != null &&
+        previous.content.equals(content)) {
+      // A color or viewport update must not restart the animation clock.
+      SVGRender render = previous.animationRenderer;
+      render.setColor(color);
+      if (previous.loader != loader) {
+        Playback next = new Playback(content, color, loader, renderExecutor);
+        next.play = previous.play;
+        mPlayback = next;
+        next.bindAnimationImages(render);
+      }
+      setBounds(0, 0, width, height);
+      invalidateSelf();
+      return;
+    }
+    clearDocument();
+    setBounds(0, 0, width, height);
+    if (content != null && !content.isEmpty()) {
+      Playback next = new Playback(content, color, loader, renderExecutor);
+      mPlayback = next;
+      next.record();
+    }
+    invalidateSelf();
+  }
+
+  private static final Executor DEFAULT_WORKER =
+      Executors.newSingleThreadExecutor();
+
+  // Only one recording per update can be in flight. Worker code owns its
+  // session until it either closes it or hands it to the animation player.
+  private final class Playback {
+    final String content;
+    final String color;
+    final ImageLoader loader;
+    final Executor executor;
+    final ImageCache cache = new ImageCache();
+    final Handler main = new Handler(Looper.getMainLooper());
+    final Set<String> requested = new LinkedHashSet<>();
+    @Nullable SVGRender animationRenderer;
+    boolean recording;
+    boolean play = true;
+
+    Playback(String content, String color, ImageLoader loader,
+             Executor renderExecutor) {
+      this.content = content;
+      this.color = color;
+      this.loader = loader;
+      executor = renderExecutor != null ? renderExecutor : DEFAULT_WORKER;
+    }
+
+    private void execute(Runnable task) {
+      try {
+        executor.execute(() -> {
+          // A direct executor or CallerRunsPolicy must not rasterize on UI.
+          if (Looper.myLooper() == Looper.getMainLooper()) {
+            DEFAULT_WORKER.execute(task);
+          } else {
+            task.run();
+          }
+        });
+      } catch (RejectedExecutionException rejected) {
+        DEFAULT_WORKER.execute(task);
+      }
+    }
+
+    void record() {
+      int width = getBounds().width();
+      int height = getBounds().height();
+      if (mPlayback != this || recording || mHasAnimations || width <= 0 ||
+          height <= 0) {
+        return;
+      }
+      recording = true;
+      execute(() -> {
+        if (mPlayback != this) {
+          return;
+        }
+        SVGRender render = new SVGRender();
+        render.setColor(color);
+        SVGRender.SVGSession session = render.createSession(content);
+        if (!session.isValid()) {
+          session.close();
+          main.post(() -> recording = false);
+          return;
+        }
+        if (session.hasAnimations()) {
+          main.post(() -> attachAnimation(render, session));
+          return;
+        }
+        RecordingImages images = new RecordingImages(cache);
+        SVGRender.SVGRenderResult result =
+            images.record(render, session, new Rect(0, 0, width, height));
+        main.post(() -> publish(width, height, result, images));
+      });
+    }
+
+    void attachAnimation(SVGRender render, SVGRender.SVGSession session) {
+      if (mPlayback != this) {
+        session.close();
+        return;
+      }
+      recording = false;
+      mSession = session;
+      mHasAnimations = true;
+      bindAnimationImages(render);
+      if (play && isVisible()) {
+        start();
+      } else {
+        invalidateSelf();
+      }
+    }
+
+    void bindAnimationImages(SVGRender render) {
+      animationRenderer = render;
+      if (mImages != null) {
+        mImages.close();
+      }
+      mImages = loader == null ? null : new ImageResources((url, callback) -> {
+        request(url);
+        callback.onFailed();
+      }, cache);
+      render.setResourceManager(mImages);
+    }
+
+    void publish(int width, int height, SVGRender.SVGRenderResult result,
+                 RecordingImages images) {
+      recording = false;
+      if (mPlayback != this) {
+        return;
+      }
+      if (width != getBounds().width() || height != getBounds().height()) {
+        record();
+        return;
+      }
+      mLastResult = result;
+      mLastDiagnostics = result.diagnostics;
+      setPicture(result.picture);
+      invalidateSelf();
+      for (String href : images.missing) {
+        if (cache.get(href) != null) {
+          // A second image arrived while the worker was recording.
+          record();
+        } else {
+          request(href);
+        }
+      }
+    }
+
+    void request(String href) {
+      if (mPlayback != this || loader == null || !requested.add(href)) {
+        return;
+      }
+      loader.load(href, new LoadCallback(this, href));
+    }
+
+    void loaded(String href, Bitmap bitmap) {
+      if (mPlayback != this || bitmap == null || bitmap.isRecycled()) {
+        return;
+      }
+      cache.put(href, bitmap);
+      if (mHasAnimations) {
+        invalidateResources();
+      } else {
+        record();
+      }
+    }
+  }
+
+  // A loader may retain a completion after the host has discarded its view.
+  private static final class LoadCallback
+      implements SVGRender.BitmapRequestCallBack {
+    private final WeakReference<Playback> owner;
+    private final String href;
+    private final AtomicBoolean done = new AtomicBoolean();
+
+    LoadCallback(Playback playback, String href) {
+      owner = new WeakReference<>(playback);
+      this.href = href;
+    }
+
+    @Override
+    public void onSuccess(Bitmap bitmap) {
+      Playback playback = owner.get();
+      if (playback != null && done.compareAndSet(false, true)) {
+        playback.main.post(() -> playback.loaded(href, bitmap));
+      }
+    }
+
+    @Override
+    public void onFailed() {
+      done.set(true);
+    }
+  }
 
   public SVGDrawable(Picture picture) {
     super(picture);
@@ -95,56 +323,11 @@ public class SVGDrawable
   public SVGDrawable(@NonNull String content, @Nullable String color,
                      @Nullable SVGRender.ResourceManager resources,
                      @Nullable ImageCache cache) {
-    this(content, color, resources, cache, 0, 0);
-  }
-
-  /**
-   * For hosts that record static content on a worker and only replay it on
-   * the UI thread. A positive size produces a fixed picture for static SVGs.
-   * Recording reads only the cache. After accepting the picture, load the
-   * URLs in {@link #getMissingImageUrls()} and record a replacement when
-   * images arrive or the size changes.
-   *
-   * <p>Animations and unknown sizes use the regular drawable, which queries
-   * {@code resources} on the main thread after drawing.
-   */
-  @NonNull
-  public static SVGDrawable createForSize(
-      @NonNull String content, @Nullable String color,
-      @Nullable SVGRender.ResourceManager resources, @Nullable ImageCache cache,
-      int width, int height) {
-    return new SVGDrawable(content, color, resources, cache, width, height);
-  }
-
-  private SVGDrawable(@NonNull String content, @Nullable String color,
-                      @Nullable SVGRender.ResourceManager resources,
-                      @Nullable ImageCache cache, int width, int height) {
     super(null);
     SVGRender render = new SVGRender();
     render.setColor(color);
-    SVGRender.SVGSession session = render.createSession(content);
-    mHasAnimations = session.isValid() && session.hasAnimations();
-    if (!mHasAnimations && width > 0 && height > 0 && session.isValid()) {
-      mSession = null;
-      // The worker owns the session until recording ends. Only the completed
-      // picture and its cache misses cross over to the UI thread.
-      try {
-        RecordingImages images = new RecordingImages(cache);
-        render.setResourceManager(images);
-        mRenderRect.set(0, 0, width, height);
-        mLastResult = session.renderPictureAtTimeWithResult(mRenderRect, 0.0);
-        mLastDiagnostics = mLastResult.diagnostics;
-        if (images.missing != null) {
-          mMissingImageUrls = Collections.unmodifiableSet(images.missing);
-        }
-        setPicture(mLastResult.picture);
-        setBounds(mRenderRect);
-      } finally {
-        session.close();
-      }
-      return;
-    }
-    mSession = session;
+    mSession = render.createSession(content);
+    mHasAnimations = mSession.hasAnimations();
     if (resources != null || cache != null) {
       mImages = new ImageResources(resources, cache);
       render.setResourceManager(mImages);
@@ -152,12 +335,6 @@ public class SVGDrawable
     if (mHasAnimations) {
       start();
     }
-  }
-
-  /** Unresolved hrefs in a fixed picture created by {@link #createForSize}. */
-  @NonNull
-  public Set<String> getMissingImageUrls() {
-    return mMissingImageUrls;
   }
 
   /**
@@ -196,20 +373,29 @@ public class SVGDrawable
 
   private static final class RecordingImages
       implements SVGRender.ResourceManager {
-    @Nullable private final ImageCache cache;
-    @Nullable private Set<String> missing;
+    private final ImageCache cache;
+    final Set<String> missing = new LinkedHashSet<>();
 
-    RecordingImages(@Nullable ImageCache cache) { this.cache = cache; }
+    RecordingImages(ImageCache cache) { this.cache = cache; }
+
+    // Close on the worker before publishing the completed picture to the UI.
+    SVGRender.SVGRenderResult record(SVGRender render,
+                                     SVGRender.SVGSession session,
+                                     Rect bounds) {
+      try {
+        render.setResourceManager(this);
+        return session.renderPictureAtTimeWithResult(bounds, 0.0);
+      } finally {
+        session.close();
+      }
+    }
 
     @Override
     public void requestBitMap(String url, SVGRender.BitmapRequestCallBack cb) {
-      Bitmap image = cache == null ? null : cache.get(url);
+      Bitmap image = cache.get(url);
       if (image != null) {
         cb.onSuccess(image);
       } else {
-        if (missing == null) {
-          missing = new LinkedHashSet<>();
-        }
         missing.add(url);
         cb.onFailed();
       }
@@ -258,7 +444,7 @@ public class SVGDrawable
     public void run() {
       posted = false;
       SVGRender.ResourceManager host = provider;
-      if (mClosed) {
+      if (mImages != this) {
         return;
       }
       String[] urls = pending.toArray(new String[0]);
@@ -272,7 +458,7 @@ public class SVGDrawable
           }
           ImageResult result = new ImageResult();
           host.requestBitMap(url, result);
-          if (mClosed) {
+          if (mImages != this) {
             return;
           }
           if (result.bitmap != null) {
@@ -359,7 +545,23 @@ public class SVGDrawable
   }
 
   @Override
+  public int getIntrinsicWidth() {
+    return mPlayback != null ? getBounds().width() : super.getIntrinsicWidth();
+  }
+
+  @Override
+  public int getIntrinsicHeight() {
+    return mPlayback != null ? getBounds().height()
+                             : super.getIntrinsicHeight();
+  }
+
+  @Override
   protected void onBoundsChange(Rect bounds) {
+    if (mPlayback != null &&
+        (getPicture() == null || getPicture().getWidth() != bounds.width() ||
+         getPicture().getHeight() != bounds.height())) {
+      mPlayback.record();
+    }
     mCachedResult = null;
     mCachedWidth = -1;
     mCachedHeight = -1;
@@ -372,6 +574,9 @@ public class SVGDrawable
 
   @Override
   public void start() {
+    if (mPlayback != null) {
+      mPlayback.play = true;
+    }
     if (!mHasAnimations || mClosed) {
       return;
     }
@@ -385,6 +590,9 @@ public class SVGDrawable
 
   @Override
   public void stop() {
+    if (mPlayback != null) {
+      mPlayback.play = false;
+    }
     mRunning = false;
     if (mSession != null) {
       mSession.stopAnimation();
@@ -411,27 +619,32 @@ public class SVGDrawable
     return changed;
   }
 
-  @Override
-  public void close() {
-    if (mClosed) {
-      return;
-    }
+  private void clearDocument() {
+    // Invalidate pending jobs before releasing the current session. A worker
+    // may still post its result, even for the same content and dimensions.
+    mPlayback = null;
     stop();
-    if (mSession == null && mLastResult != null) {
-      setPicture(null);
-      mLastResult = null;
-      mMissingImageUrls = Collections.emptySet();
-    }
     if (mImages != null) {
       mImages.close();
-      // A recorded Picture can retain image data after the cache is cleared.
-      mCachedResult = null;
-      mLastResult = null;
+      mImages = null;
     }
     if (mSession != null) {
       mSession.close();
+      mSession = null;
     }
-    mClosed = true;
+    mHasAnimations = false;
+    mCachedResult = null;
+    mLastResult = null;
+    mLastDiagnostics = Collections.emptyList();
+    setPicture(null);
+  }
+
+  @Override
+  public void close() {
+    if (!mClosed) {
+      mClosed = true;
+      clearDocument();
+    }
   }
 
   @Override
