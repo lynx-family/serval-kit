@@ -7,10 +7,11 @@
 
 #include <jni.h>
 
-#include <string>
+#include <string_view>
 #include <utility>
 
 #include "markdown/platform/android/internal/jni_utils.h"
+#include "markdown/utils/markdown_string_utils.h"
 
 namespace serval::markdown::android {
 
@@ -96,14 +97,15 @@ using ScopedGlobalJavaRef = ScopedJavaRef<T, JavaRefType::kGlobal>;
 template <typename T>
 using ScopedWeakGlobalJavaRef = ScopedJavaRef<T, JavaRefType::kWeakGlobal>;
 
-inline ScopedLocalJavaRef<jstring> NewJavaString(JNIEnv* env,
-                                                 const char* value) {
-  return {env, env->NewStringUTF(value)};
+inline jstring ToJavaText(JNIEnv* env, std::string_view text) {
+  const auto utf16 = U8StringToU16(text);
+  return env->NewString(reinterpret_cast<const jchar*>(utf16.data()),
+                        static_cast<jsize>(utf16.size()));
 }
 
 inline ScopedLocalJavaRef<jstring> NewJavaString(JNIEnv* env,
-                                                 const std::string& value) {
-  return NewJavaString(env, value.c_str());
+                                                 std::string_view value) {
+  return {env, ToJavaText(env, value)};
 }
 
 }  // namespace serval::markdown::android

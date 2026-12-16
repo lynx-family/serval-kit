@@ -213,7 +213,28 @@ std::u16string U8StringToU16(std::string_view u8_string) {
   return U32StringToU16(U8StringToU32(u8_string));
 }
 
+int32_t Utf16SourceOffsets::ToCodePoint(int32_t offset) const {
+  const auto it = std::lower_bound(
+      skipped_.begin(), skipped_.end(), offset,
+      [](const auto& entry, int32_t value) { return entry.first < value; });
+  return offset - static_cast<int32_t>(it - skipped_.begin());
+}
+
+int32_t Utf16SourceOffsets::ToUtf16(int32_t offset) const {
+  const auto it = std::upper_bound(
+      skipped_.begin(), skipped_.end(), offset,
+      [](int32_t value, const auto& entry) { return value < entry.second; });
+  return offset + static_cast<int32_t>(it - skipped_.begin());
+}
+
 std::string U16StringToU8(std::u16string_view u16_string) {
+  return U16StringToU8(u16_string, nullptr);
+}
+
+std::string U16StringToU8(std::u16string_view u16_string,
+                          Utf16SourceOffsets* offsets) {
+  if (offsets)
+    offsets->skipped_.clear();
   std::string utf8;
   utf8.reserve(u16_string.size());
   for (size_t i = 0; i < u16_string.size(); ++i) {
@@ -226,7 +247,12 @@ std::string U16StringToU8(std::u16string_view u16_string) {
         ++i;
       }
     }
-    if (codepoint == 0 || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
+    const bool omitted =
+        codepoint == 0 || (codepoint >= 0xD800 && codepoint <= 0xDFFF);
+    if (offsets && (omitted || codepoint > 0xffff)) {
+      offsets->skipped_.emplace_back(i, i - offsets->skipped_.size());
+    }
+    if (omitted) {
       continue;
     }
     AppendUtf8(utf8, codepoint);

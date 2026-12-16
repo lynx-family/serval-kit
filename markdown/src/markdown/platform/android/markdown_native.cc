@@ -14,6 +14,7 @@
 #include "markdown/platform/android/android_markdown_measurer.h"
 #include "markdown/platform/android/android_serval_markdown_view.h"
 #include "markdown/platform/android/buffer_output_stream.h"
+#include "markdown/platform/android/internal/scoped_java_ref.h"
 #include "markdown/platform/android/markdown_buffer_reader.h"
 #include "markdown/platform/android/markdown_java_canvas_helper.h"
 #include "markdown/platform/android/markdown_platform_android.h"
@@ -31,6 +32,7 @@ using serval::markdown::MarkdownDrawable;
 using serval::markdown::MarkdownJavaCanvasHelper;
 using serval::markdown::MarkdownJNIUtils;
 using serval::markdown::MeasureSpec;
+using serval::markdown::android::ToJavaText;
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_lynx_markdown_CustomDrawable_measure(JNIEnv* env, jclass clazz,
                                               jlong drawable, jfloat width,
@@ -92,7 +94,7 @@ jobjectArray CreateJavaStringArray(JNIEnv* env,
   auto result = env->NewObjectArray(static_cast<jsize>(values.size()),
                                     string_class, nullptr);
   for (size_t i = 0; i < values.size(); i++) {
-    auto* j_value = env->NewStringUTF(values[i].c_str());
+    auto* j_value = ToJavaText(env, values[i]);
     env->SetObjectArrayElement(result, static_cast<jsize>(i), j_value);
     env->DeleteLocalRef(j_value);
   }
@@ -134,13 +136,17 @@ jbyteArray CreateMeasureResultBuffer(JNIEnv* env, serval::markdown::SizeF size,
       static_cast<jsize>(writer.GetSize()));
 }
 
-static std::string ReadMarkdownContent(JNIEnv* env, jstring content) {
+static std::u16string ReadJavaText(JNIEnv* env, jstring content) {
   // Read UTF-16 so Textra receives standard UTF-8 instead of JNI modified UTF-8.
   const auto length = env->GetStringLength(content);
   std::u16string text(length, u'\0');
   env->GetStringRegion(content, 0, length,
                        reinterpret_cast<jchar*>(text.data()));
-  return serval::markdown::U16StringToU8(text);
+  return text;
+}
+
+static std::string ReadUtf8(JNIEnv* env, jstring value) {
+  return serval::markdown::U16StringToU8(ReadJavaText(env, value));
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -164,7 +170,7 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeMeasureLegacy(
     }
   }
   if (markdown != nullptr) {
-    measurer.SetContent(ReadMarkdownContent(env, markdown));
+    measurer.SetContent(ReadUtf8(env, markdown));
   }
   measurer.SetTextMaxLines(max_lines);
   MeasureSpec spec{
@@ -251,7 +257,7 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeSetContent(JNIEnv* env,
   if (markdown_view == nullptr || content == nullptr) {
     return;
   }
-  markdown_view->SetContent(ReadMarkdownContent(env, content));
+  markdown_view->SetUtf16Content(ReadJavaText(env, content));
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_lynx_markdown_MarkdownMeasurer_nativeMarkDirty(JNIEnv* env,
@@ -268,10 +274,10 @@ Java_com_lynx_markdown_ServalMarkdownView_nativeGetDocumentContent(
     JNIEnv* env, jobject thiz, jlong instance) {
   auto* markdown_view = GetPlatformMarkdownView(instance);
   if (markdown_view == nullptr) {
-    return env->NewStringUTF("");
+    return ToJavaText(env, {});
   }
   auto content = markdown_view->GetContent();
-  return env->NewStringUTF(content.c_str());
+  return ToJavaText(env, content);
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_lynx_markdown_ServalMarkdownView_nativeGetContentID(JNIEnv* env,
@@ -279,10 +285,10 @@ Java_com_lynx_markdown_ServalMarkdownView_nativeGetContentID(JNIEnv* env,
                                                              jlong instance) {
   auto* markdown_view = GetPlatformMarkdownView(instance);
   if (markdown_view == nullptr) {
-    return env->NewStringUTF("");
+    return ToJavaText(env, {});
   }
   auto content_id = markdown_view->GetContentID();
-  return env->NewStringUTF(content_id.c_str());
+  return ToJavaText(env, content_id);
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_lynx_markdown_ServalMarkdownView_nativeGetContent(JNIEnv* env,
@@ -292,21 +298,21 @@ Java_com_lynx_markdown_ServalMarkdownView_nativeGetContent(JNIEnv* env,
                                                            jint index_type) {
   auto* markdown_view = GetPlatformMarkdownView(instance);
   if (markdown_view == nullptr) {
-    return env->NewStringUTF("");
+    return ToJavaText(env, {});
   }
   auto char_range = ConvertToCharRange(markdown_view, start, end, index_type);
   auto content = markdown_view->GetParsedContent(char_range);
-  return env->NewStringUTF(content.c_str());
+  return ToJavaText(env, content);
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_lynx_markdown_ServalMarkdownView_nativeGetSelectedText(
     JNIEnv* env, jobject thiz, jlong instance) {
   auto* markdown_view = GetPlatformMarkdownView(instance);
   if (markdown_view == nullptr) {
-    return env->NewStringUTF("");
+    return ToJavaText(env, {});
   }
   auto content = markdown_view->GetSelectedText();
-  return env->NewStringUTF(content.c_str());
+  return ToJavaText(env, content);
 }
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_lynx_markdown_ServalMarkdownView_nativeGetAllImageUrl(JNIEnv* env,
@@ -354,12 +360,7 @@ Java_com_lynx_markdown_ServalMarkdownView_nativeGetSyntaxSourceRanges(
   if (markdown_view == nullptr) {
     return result;
   }
-  const auto length = env->GetStringUTFLength(tag);
-  const auto* chars = env->GetStringUTFChars(tag, nullptr);
-  std::string tag_value(chars, static_cast<size_t>(length));
-  env->ReleaseStringUTFChars(tag, chars);
-
-  auto ranges = markdown_view->GetSyntaxSourceRanges(tag_value);
+  auto ranges = markdown_view->GetSyntaxSourceRanges(ReadUtf8(env, tag));
   result = env->NewLongArray(static_cast<jsize>(ranges.size()));
   if (ranges.empty()) {
     return result;
@@ -559,12 +560,9 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeOnFontLoaded(
   if (markdown_view == nullptr || family == nullptr) {
     return;
   }
-  const auto length = env->GetStringUTFLength(family);
-  const auto* chars = env->GetStringUTFChars(family, nullptr);
-  markdown_view->OnFontLoaded({chars, static_cast<size_t>(length)},
+  markdown_view->OnFontLoaded(ReadUtf8(env, family),
                               static_cast<int32_t>(weight),
                               static_cast<int32_t>(style));
-  env->ReleaseStringUTFChars(family, chars);
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -576,10 +574,7 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeOnImageLoaded(JNIEnv* env,
   if (markdown_view == nullptr || url == nullptr) {
     return;
   }
-  const auto length = env->GetStringUTFLength(url);
-  const auto* chars = env->GetStringUTFChars(url, nullptr);
-  markdown_view->OnImageLoaded({chars, static_cast<size_t>(length)});
-  env->ReleaseStringUTFChars(url, chars);
+  markdown_view->OnImageLoaded(ReadUtf8(env, url));
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -629,12 +624,8 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeSetStringProp(
         static_cast<serval::markdown::MarkdownProps>(key), "");
     return;
   }
-  const auto length = env->GetStringUTFLength(value);
-  const auto* chars = env->GetStringUTFChars(value, nullptr);
   markdown_view->SetStringProp(
-      static_cast<serval::markdown::MarkdownProps>(key),
-      {chars, static_cast<size_t>(length)});
-  env->ReleaseStringUTFChars(value, chars);
+      static_cast<serval::markdown::MarkdownProps>(key), ReadUtf8(env, value));
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_lynx_markdown_MarkdownMeasurer_nativeSetValueProp(

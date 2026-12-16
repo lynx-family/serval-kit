@@ -56,6 +56,7 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
   void SetExposureListener(MarkdownExposureListener* listener);
 
   void SetContent(std::string_view content);
+  void SetUtf16Content(std::u16string_view content);
   void SetContentID(std::string_view id);
   void SetContentComplete(bool complete);
   void SetContentRange(Range range);

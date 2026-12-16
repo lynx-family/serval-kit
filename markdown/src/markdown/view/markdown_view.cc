@@ -106,6 +106,10 @@ void MarkdownView::SetContent(const std::string_view content) {
   measurer_.SetContent(content);
   NeedsMeasure();
 }
+void MarkdownView::SetUtf16Content(std::u16string_view content) {
+  measurer_.SetUtf16Content(content);
+  NeedsMeasure();
+}
 void MarkdownView::SetContentID(std::string_view id) {
   measurer_.SetContentID(id);
   NeedsMeasure();

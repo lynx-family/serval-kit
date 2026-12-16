@@ -30,6 +30,67 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class ServalMarkdownViewTest {
   @Test
+  @UiThreadTest
+  public void imageLoaderReceivesSupplementaryCharacters() {
+    ServalMarkdownView view = new ServalMarkdownView(getContext());
+    try {
+      String url = "https://example.org/😀.png";
+      AtomicReference<String> loaded = new AtomicReference<>();
+      view.setResourceLoader(new IResourceLoader() {
+        @Override
+        public Drawable loadImage(String source) {
+          loaded.set(source);
+          return new ColorDrawable();
+        }
+
+        @Override
+        public Typeface loadFont(String family, int weight, int style) {
+          return null;
+        }
+
+        @Override
+        public IMarkdownViewHandle loadInlineView(String id) {
+          return null;
+        }
+      });
+      view.setContent("![image](" + url + ")");
+      view.getMarkdownMeasurer().measure(
+          View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY), 0);
+      assertEquals(url, loaded.get());
+    } finally {
+      view.destroy();
+    }
+  }
+
+  @Test
+  @UiThreadTest
+  public void sourceRangesUseUtf16AcrossTheAndroidBridge() {
+    ServalMarkdownView view = new ServalMarkdownView(getContext());
+    try {
+      String block = "```\ncode😀\n```";
+      String source = "😀abc😀z\n\n" + block + "\n\ntail";
+      view.setContent(source);
+      MarkdownMeasurer measurer = view.getMarkdownMeasurer();
+      int width =
+          View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.EXACTLY);
+      measurer.measure(width, 0);
+      measurer.align(0, 0);
+      long now = System.nanoTime();
+      measurer.onLayoutFrame(now);
+      view.onRendererFrame(now);
+      long[] ranges = view.getSyntaxSourceRanges("codeBlock");
+      assertEquals(1, ranges.length);
+      int start = MarkdownValuePack.unpackPairFirst(ranges[0]);
+      int end = MarkdownValuePack.unpackPairSecond(ranges[0]);
+      assertEquals(block, source.substring(start, end));
+      assertEquals("abc😀", view.getContent(2, 7, Constants.INDEX_TYPE_SOURCE));
+      assertEquals("abc😀", view.getContent(1, 5, Constants.INDEX_TYPE_CHAR));
+    } finally {
+      view.destroy();
+    }
+  }
+
+  @Test
   public void pendingFormulaRemeasuresAndDrawsWithOriginalSource()
       throws InterruptedException {
     class Formula

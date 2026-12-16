@@ -407,6 +407,47 @@ TEST(MarkdownViewMeasurerTest, Utf16ContentPreservesFollowingParagraph) {
             (std::vector<std::string>{"ok test X \U0001f600", "tail"}));
 }
 
+TEST(MarkdownViewMeasurerTest, Utf16SyntaxRangeRoundTripsThroughContentRange) {
+  MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
+  const std::u16string text = u"\U0001f600\n\n```\ncode\U0001f600\n```\n\ntail";
+  measurer.SetUtf16Content(text);
+  measurer.Measure({});
+  auto document = measurer.GetDocument();
+  auto ranges = document->GetSyntaxSourceRanges("codeBlock");
+  ASSERT_EQ(ranges.size(), 1u);
+  const auto range = ranges.front();
+  EXPECT_EQ(text.substr(range.start_, range.end_ - range.start_),
+            u"```\ncode\U0001f600\n```");
+  measurer.SetContentRange(range);
+  measurer.Measure({});
+  EXPECT_EQ(measurer.GetDocument()->GetLineTexts(),
+            (std::vector<std::string>{"code\U0001f600"}));
+
+  measurer.SetContentRange({0, 100});
+  measurer.SetContent("abc\n\n```\ncode\n```");
+  measurer.Measure({});
+  EXPECT_EQ(document->GetSyntaxSourceRanges("codeBlock").front().start_, 4);
+  const auto updated =
+      measurer.GetDocument()->GetSyntaxSourceRanges("codeBlock");
+  ASSERT_EQ(updated.size(), 1u);
+  EXPECT_EQ(updated.front().start_, 5);
+}
+
+TEST(MarkdownViewMeasurerTest, Utf16SourceOffsetsAccountForDiscardedUnits) {
+  MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
+  std::u16string text = u"a\U0001f600";
+  text += {0, 0xd800, u'b', 0xdc00, u'c'};
+  measurer.SetContentRange({0, static_cast<int32_t>(text.size())});
+  measurer.SetUtf16Content(text);
+  measurer.Measure({});
+  const auto document = measurer.GetDocument();
+  EXPECT_EQ(document->MarkdownOffsetToCharOffset(5), 2);
+  EXPECT_EQ(document->CharOffsetToMarkdownOffset(2), 5);
+  EXPECT_EQ(document->MarkdownOffsetToCharOffset(7), 3);
+  EXPECT_EQ(document->CharOffsetToMarkdownOffset(3), 7);
+  EXPECT_EQ(document->GetMarkdownContentRange().end_, 4);
+}
+
 TEST(MarkdownViewMeasurerTest, SettersPreservePreviouslyMeasuredDocument) {
   MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
   measurer.SetContent("original content");

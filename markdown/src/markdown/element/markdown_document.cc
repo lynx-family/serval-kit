@@ -352,7 +352,9 @@ std::vector<Range> MarkdownDocument::GetSyntaxSourceRanges(
     return ranges;
   for (auto& para : para_vec_) {
     if (para->GetMarkdownSourceType() == type) {
-      ranges.emplace_back(para->GetMarkdownSourceRange());
+      const auto range = para->GetMarkdownSourceRange();
+      ranges.push_back({source_offsets_.ToUtf16(range.start_),
+                        source_offsets_.ToUtf16(range.end_)});
     }
   }
   return ranges;
@@ -577,6 +579,7 @@ int32_t MarkdownDocument::MarkdownOffsetToCharOffset(
   if (markdown_index_to_char_index_.empty()) {
     return 0;
   }
+  markdown_offset = source_offsets_.ToCodePoint(markdown_offset);
   auto iter =
       std::lower_bound(markdown_index_to_char_index_.begin(),
                        markdown_index_to_char_index_.end(), markdown_offset,
@@ -612,19 +615,21 @@ int32_t MarkdownDocument::CharOffsetToMarkdownOffset(
                          return pair.second.end_ <= offset;
                        });
   if (iter == markdown_index_to_char_index_.end()) {
-    return markdown_index_to_char_index_.back().first.end_;
+    return source_offsets_.ToUtf16(
+        markdown_index_to_char_index_.back().first.end_);
   }
   if (char_offset < iter->second.start_) {
     if (boundary_type == MarkdownOffsetBoundaryType::kExclusive &&
         iter != markdown_index_to_char_index_.begin()) {
-      return (iter - 1)->first.end_;
+      return source_offsets_.ToUtf16((iter - 1)->first.end_);
     }
-    return iter->first.start_;
+    return source_offsets_.ToUtf16(iter->first.start_);
   }
   if (char_offset > iter->second.end_) {
-    return iter->first.end_;
+    return source_offsets_.ToUtf16(iter->first.end_);
   }
-  return iter->first.start_ + (char_offset - iter->second.start_);
+  return source_offsets_.ToUtf16(iter->first.start_ +
+                                 (char_offset - iter->second.start_));
 }
 
 int32_t MarkdownDocument::GetCharIndexByTouchPosition(
