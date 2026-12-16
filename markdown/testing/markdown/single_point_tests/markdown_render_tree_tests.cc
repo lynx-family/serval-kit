@@ -1143,7 +1143,7 @@ TEST(MarkdownRenderTreeTest, ResolvesAdjacentPlaceholdersAtLayoutWidth) {
   defaults.SetForegroundColor(tttext::TTColor(0xff112233));
   node->paragraph_style_.SetDefaultStyle(defaults);
   MarkdownLayoutTreeBuilder::AppendPlaceholder(
-      tree, node, LayoutPlaceholder::InlineView{"badge"});
+      tree, node, LayoutPlaceholder::InlineView{"badge"}, "badge text");
   MarkdownLayoutTreeBuilder::AppendPlaceholder(
       tree, node, LayoutPlaceholder::Formula{"x+1"}, "$x+1$");
   MarkdownLayoutTreeBuilder::AppendPlaceholder(
@@ -1155,6 +1155,8 @@ TEST(MarkdownRenderTreeTest, ResolvesAdjacentPlaceholdersAtLayoutWidth) {
   EXPECT_EQ(text->GetParagraph()->GetCharCount(), 3u);
   ASSERT_EQ(text->GetRegion()->GetLineCount(), 1u);
   EXPECT_EQ(text->GetRegion()->GetLine(0)->GetLineWidth(), 75);
+  EXPECT_EQ(text->GetText({0, 3}), "badge text$x+1$alt");
+  EXPECT_EQ(text->GetText({2, 3}), "alt");
 }
 
 TEST(MarkdownRenderTreeTest, PlacesBulletAtStartOfFirstVisibleParagraph) {
@@ -1184,6 +1186,7 @@ TEST(MarkdownRenderTreeTest, PlacesBulletAtStartOfFirstVisibleParagraph) {
   EXPECT_EQ(layout.Layout({60, 80, -1, context.get()}).line_count_, 2);
   auto ltr = layout.BuildRenderTree();
   ASSERT_EQ(ltr->GetNodeCount(), 4u);
+  EXPECT_EQ(ltr->GetText({0, 4}), "- 甲乙丙丁\n");
   ASSERT_EQ(ltr->GetNode(1)->GetType(), RenderNodeType::kBlock);
   const auto* left = static_cast<const RenderBlock*>(ltr->GetNode(1));
   ASSERT_NE(left->marker_, nullptr);
@@ -1376,6 +1379,8 @@ TEST(MarkdownRenderTreeTest, DrawsListMarkerReferenceAndFallbackText) {
   EXPECT_EQ(text->GetCharRange().end_, 3);
   EXPECT_EQ(text->GetParagraph()->GetCharCount(), 3u);
   EXPECT_EQ(text->GetParagraph()->GetContentString(0, 1), "A");
+  EXPECT_EQ(text->GetText({0, 3}), "Aalt$x$");
+  EXPECT_EQ(result->GetText({0, 3}), "III) Aalt$x$\n");
   MockMarkdownCanvas canvas(&loader);
   canvas.StartPaint();
   result->GetRoot()->Draw(&canvas, context.get());
@@ -2094,6 +2099,164 @@ TEST(MarkdownRenderTreeTest, OwnsSourceContentAfterParserAndLayoutDestruction) {
   auto render = empty.BuildRenderTree("", "empty-id");
   EXPECT_TRUE(render->GetSourceContent().empty());
   EXPECT_EQ(render->GetSourceContentID(), "empty-id");
+}
+
+TEST(MarkdownRenderTreeTest, ExpandsPlaceholdersInParagraphLocalRanges) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto tree = RenderSource(
+      "首段\n\n中😀![图示](pic)![](empty)[[ref]]![按钮](inlineview://id)**尾**",
+      context.get());
+  const auto* node = tree->GetRoot()->GetLastChild();
+  ASSERT_EQ(node->GetType(), RenderNodeType::kParagraph);
+  const auto* p = static_cast<const RenderParagraph*>(node);
+  EXPECT_EQ(p->GetCharRange().start_, 2);
+  EXPECT_EQ(p->GetCharRange().end_, 8);
+  EXPECT_EQ(p->GetText({0, 6}), "中😀图示按钮尾");
+  EXPECT_EQ(p->GetText({1, 3}), "😀图示");
+  EXPECT_EQ(p->GetText({2, 2}), "");
+  EXPECT_EQ(p->GetText({3, 4}), "");
+  EXPECT_EQ(p->GetText({4, 5}), "按钮");
+  EXPECT_EQ(p->GetText({5, 6}), "尾");
+}
+
+TEST(MarkdownRenderTreeTest, KeepsFormulaDelimitersInParagraphText) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("a $x$ \\(y\\)\n\n$$z$$", context.get());
+  const auto* first = tree->GetRoot()->GetFirstChild();
+  const auto* last = tree->GetRoot()->GetLastChild();
+  ASSERT_EQ(first->GetType(), RenderNodeType::kParagraph);
+  ASSERT_EQ(last->GetType(), RenderNodeType::kParagraph);
+  EXPECT_EQ(static_cast<const RenderParagraph*>(first)->GetText({0, 5}),
+            "a $x$ \\(y\\)");
+  EXPECT_EQ(static_cast<const RenderParagraph*>(last)->GetText({0, 1}),
+            "$$z$$");
+}
+
+TEST(MarkdownRenderTreeTest, ReadsOnlyLaidOutTextAcrossRelayout) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* node = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  MarkdownLayoutTreeBuilder::AppendText(layout, node, "AB\n");
+  auto* image = MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, node, LayoutPlaceholder::Image{"pic"}, "旧图");
+  MarkdownLayoutTreeBuilder::AppendText(layout, node, "尾");
+  layout.Layout({300, 200, -1, context.get()});
+  auto full = layout.BuildRenderTree();
+  image->alt_text_ = "新图";
+  layout.Layout({300, 200, 1, context.get()});
+  auto limited = layout.BuildRenderTree();
+  const auto* p = static_cast<const RenderParagraph*>(limited->GetNode(1));
+  const auto end = p->GetCharRange().end_;
+  ASSERT_GT(end, 0);
+  ASSERT_LE(end, 3);
+  EXPECT_EQ(p->GetText({0, 5}), std::string("AB\n").substr(0, end));
+  EXPECT_TRUE(p->GetText({end, 5}).empty());
+  EXPECT_EQ(
+      static_cast<const RenderParagraph*>(full->GetNode(1))->GetText({0, 5}),
+      "AB\n旧图尾");
+}
+
+TEST(MarkdownRenderTreeTest, ReadsGlobalTextAcrossParagraphsAndPlaceholders) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("甲**😀**\n\n> ![图示](pic)乙\n\n[丙](url)丁",
+                           context.get());
+  EXPECT_EQ(tree->GetText({1, 5}), "😀\n图示乙\n丙");
+  EXPECT_EQ(tree->GetText({2, 3}), "图示");
+  EXPECT_EQ(tree->GetText({2, 4}), "图示乙\n");
+  EXPECT_EQ(tree->GetText({4, 100}), "丙丁\n");
+  EXPECT_TRUE(tree->GetText({2, 2}).empty());
+  EXPECT_TRUE(tree->GetText({6, 100}).empty());
+  EXPECT_TRUE(MarkdownRenderTree().GetText({0, 1}).empty());
+}
+
+TEST(MarkdownRenderTreeTest, SeparatesCellsAndRowsInGlobalText) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("前\n\n|ab|cd|\n|-|-|\n|![图示](pic)|ef|\n\n后",
+                           context.get());
+  EXPECT_EQ(tree->GetText({0, 100}), "前\nab cd\n图示 ef\n后\n");
+  EXPECT_EQ(tree->GetText({2, 3}), "b ");
+  EXPECT_EQ(tree->GetText({3, 7}), "cd\n图示 e");
+  EXPECT_EQ(tree->GetText({6, 8}), "ef\n");
+}
+
+TEST(MarkdownRenderTreeTest, KeepsExplicitLineBreaksInGlobalText) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("a\n\nb\n", context.get(), SourceType::kPlainText);
+  EXPECT_EQ(tree->GetText({0, 5}), "a\n\nb\n");
+  EXPECT_EQ(tree->GetText({1, 4}), "\n\nb");
+}
+
+TEST(MarkdownRenderTreeTest, StopsGlobalTextAtTruncatedLine) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("首\n\nABCDEFGHIJ![尾](pic)\n\n末"), style, context.get());
+  layout->Layout({70, 200, 2, context.get()});
+  auto tree = layout->BuildRenderTree();
+  const auto end = tree->GetRoot()->GetCharRange().end_;
+  ASSERT_GT(end, 1);
+  ASSERT_LT(end, 11);
+  EXPECT_EQ(tree->GetText({0, 100}),
+            "首\n" + std::string("ABCDEFGHIJ", end - 1));
+  EXPECT_TRUE(tree->GetText({end, 100}).empty());
+}
+
+TEST(MarkdownRenderTreeTest, CopiesListPrefixesOnlyAtItemStarts) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("- 甲乙\n- ![图示](pic)丙", context.get());
+  EXPECT_EQ(tree->GetRoot()->GetCharRange().end_, 4);
+  EXPECT_EQ(tree->GetText({0, 4}), "- 甲乙\n- 图示丙\n");
+  EXPECT_EQ(tree->GetText({0, 1}), "- 甲");
+  EXPECT_EQ(tree->GetText({1, 2}), "乙\n");
+  EXPECT_EQ(tree->GetText({1, 3}), "乙\n- 图示");
+  EXPECT_TRUE(tree->GetText({2, 2}).empty());
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(2), 7);
+}
+
+TEST(MarkdownRenderTreeTest, CopiesTaskStatesAndNestedListNumbers) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("> 3. [X] **done**\n>    + [ ] todo\n> 4. next",
+                           context.get());
+  EXPECT_EQ(tree->GetRoot()->GetCharRange().end_, 12);
+  EXPECT_EQ(tree->GetText({0, 12}), "[x] done\n[ ] todo\n4. next\n");
+  EXPECT_EQ(tree->GetText({4, 9}), "[ ] todo\n4. n");
+  EXPECT_EQ(tree->GetText({9, 12}), "ext\n");
+}
+
+TEST(MarkdownRenderTreeTest, CopiesMarkerOnceForMultiParagraphItem) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* item = layout.AppendChild<LayoutListItem>(layout.GetRoot());
+  item->marker_.emplace(LayoutListMarker::Ordered{"3)", {}});
+  for (auto* text : {"first", "second"}) {
+    auto* p = layout.AppendChild<LayoutParagraph>(item);
+    MarkdownLayoutTreeBuilder::AppendText(layout, p, text);
+  }
+  layout.Layout({300, 200, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  EXPECT_EQ(tree->GetText({0, 11}), "3) first\nsecond\n");
+  EXPECT_EQ(tree->GetText({5, 11}), "second\n");
+}
+
+TEST(MarkdownRenderTreeTest, CopiesNestedPrefixesBeforeTruncatedText) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* outer = layout.AppendChild<LayoutListItem>(layout.GetRoot());
+  outer->marker_.emplace(LayoutListMarker::Ordered{"2.", {}});
+  auto* inner = layout.AppendChild<LayoutListItem>(outer);
+  inner->marker_.emplace(LayoutListMarker::Ordered{"i)", {}});
+  auto* p = layout.AppendChild<LayoutParagraph>(inner);
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "first\nsecond");
+  layout.Layout({300, 200, 1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  EXPECT_EQ(tree->GetText({0, 3}), "2. i) fir");
+  EXPECT_EQ(tree->GetText({1, 3}), "ir");
+  const auto end = tree->GetRoot()->GetCharRange().end_;
+  ASSERT_LE(end, 6);
+  EXPECT_EQ(tree->GetText({0, 100}), "2. i) " + std::string("first\n", end));
 }
 
 }  // namespace

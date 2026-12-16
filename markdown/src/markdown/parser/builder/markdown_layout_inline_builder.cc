@@ -143,8 +143,10 @@ void MarkdownLayoutInlineBuilder::Build(const MarkdownDomNode& parent,
 void MarkdownLayoutInlineBuilder::AppendFormulaOrReplacement(
     MarkdownDomNode& node, tttext::Style style, bool is_block) {
   if (node.GetType() == Type::kFormula) {
-    const auto& text = static_cast<const MarkdownDomFormula&>(node).GetText();
-    AppendObject(node, style, LayoutPlaceholder::Formula{text, is_block}, text);
+    const auto& formula = static_cast<const MarkdownDomFormula&>(node);
+    AppendObject(node, style,
+                 LayoutPlaceholder::Formula{formula.GetText(), is_block},
+                 formula.GetAltText());
     return;
   }
 

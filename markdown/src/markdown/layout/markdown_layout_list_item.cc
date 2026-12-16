@@ -92,6 +92,16 @@ MeasureResult LayoutListMarker::Measure(MarkdownContext* context) {
   return drawable_->Measure({});
 }
 
+std::string LayoutListMarker::GetAltText() const {
+  if (const auto* ordered = std::get_if<Ordered>(&content_)) {
+    return ordered->text_ + " ";
+  }
+  if (const auto* task = std::get_if<Task>(&content_)) {
+    return task->state_ == MarkdownTaskState::kChecked ? "[x] " : "[ ] ";
+  }
+  return "- ";
+}
+
 void LayoutListItem::LayoutChildren(LayoutContent& content,
                                     const LayoutConstraints& limits,
                                     const LayoutEdges& insets) {

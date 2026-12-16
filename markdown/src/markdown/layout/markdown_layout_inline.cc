@@ -22,7 +22,8 @@ void LayoutPlaceholder::AppendToParagraph(
     tttext::Paragraph& paragraph, const LayoutConstraints& limits,
     std::vector<LayoutObject>& objects) const {
   const auto index = paragraph.GetCharCount();
-  auto drawable = CreateDrawable(limits);
+  auto alt_text = alt_text_;
+  auto drawable = CreateDrawable(limits, alt_text);
   if (drawable && IsBlockView()) {
     auto size =
         drawable->Measure({.width_ = limits.block_view_width_,
@@ -31,16 +32,16 @@ void LayoutPlaceholder::AppendToParagraph(
                            .height_mode_ = tttext::LayoutMode::kAtMost});
     size.width_ = limits.width_;
     auto slot = std::make_shared<LayoutViewSlot>(size);
-    objects.push_back({index, std::move(drawable), slot.get()});
+    objects.push_back(
+        {index, std::move(drawable), slot.get(), std::move(alt_text)});
     paragraph.AddShapeRun(&style_, std::move(slot), false);
     return;
   }
   if (!drawable) {
     const auto* image = std::get_if<Image>(&payload_);
-    if (!alt_text_.empty() &&
-        (!image || image->image_style_.enable_alt_text_)) {
+    if (!alt_text.empty() && (!image || image->image_style_.enable_alt_text_)) {
       drawable =
-          MarkdownTextDelegate::FromText(limits.context_, alt_text_, style_);
+          MarkdownTextDelegate::FromText(limits.context_, alt_text, style_);
     } else {
       drawable = std::make_shared<MarkdownEmptySpaceDelegate>(0);
     }
@@ -53,7 +54,7 @@ void LayoutPlaceholder::AppendToParagraph(
   if (IsGhost()) {
     paragraph.AddGhostShapeRun(&style_, std::move(drawable));
   } else {
-    objects.push_back({index, drawable});
+    objects.push_back({index, drawable, nullptr, std::move(alt_text)});
     paragraph.AddShapeRun(&style_, std::move(drawable), false);
   }
 }
@@ -90,7 +91,7 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::LoadImage(
 }
 
 std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
-    const LayoutConstraints& limits) const {
+    const LayoutConstraints& limits, std::string& alt_text) const {
   auto* context = limits.context_;
   auto* loader = context->GetResourceLoader();
   const float width = limits.width_;
@@ -110,6 +111,9 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
     return LoadImage(*image, limits);
   }
   if (auto* formula = std::get_if<Formula>(&payload_)) {
+    if (alt_text.empty()) {
+      alt_text = formula->text_;
+    }
     if (loader) {
       auto drawable = loader->LoadFormula(formula->text_.c_str(), font_size,
                                           style_.GetForegroundColor(), width,
@@ -118,8 +122,7 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
         return drawable;
       }
     }
-    return MarkdownTextDelegate::FromText(
-        context, alt_text_.empty() ? formula->text_ : alt_text_, style_);
+    return MarkdownTextDelegate::FromText(context, alt_text, style_);
   } else if (loader) {
     const auto* view = std::get_if<InlineView>(&payload_);
     std::shared_ptr<MarkdownDrawable> drawable;
@@ -133,8 +136,12 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
       const auto& replacement = std::get<Replacement>(payload_);
       auto result = loader->LoadReplacementView(
           replacement.data_, replacement.node_id_, width, limits.height_);
+      if (!result.view_) {
+        return nullptr;
+      }
       drawable = std::move(result.view_);
-      if (drawable && replacement.is_block_) {
+      alt_text = std::move(result.alt_text_);
+      if (replacement.is_block_) {
         return std::make_shared<BlockViewWrapper>(std::move(drawable), 0);
       }
     }

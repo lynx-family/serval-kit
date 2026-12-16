@@ -372,8 +372,8 @@ MarkdownDomNode* DomBuilder::MakeInline(const MarkdownInlineNode& node) {
     }
     case Syntax::kFormula: {
       auto* formula = tree_.CreateNode<MarkdownDomFormula>();
-      formula->SetText(
-          static_cast<const MarkdownFormulaNode&>(node).GetFormula());
+      const auto& source = static_cast<const MarkdownFormulaNode&>(node);
+      formula->SetText(source.GetFormula(), source.GetText());
       return formula;
     }
   }

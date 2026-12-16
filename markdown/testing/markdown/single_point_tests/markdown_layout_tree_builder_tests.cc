@@ -1640,9 +1640,13 @@ TEST(MarkdownLayoutTreeBuilderTest, ImageAltTextRespectsStyleOnLoadFailure) {
     EXPECT_EQ(image->alt_text_, "alt");
     EXPECT_EQ(paragraph->GetCharRange().end_, 3);
 
+    auto render = tree->BuildRenderTree();
+    const auto* text_node =
+        static_cast<const RenderParagraph*>(render->GetNode(1));
+    EXPECT_EQ(text_node->GetText({0, 3}), "aaltb");
     MockMarkdownCanvas canvas(&loader);
     canvas.StartPaint();
-    tree->BuildRenderTree()->Draw(&canvas, context.get());
+    render->Draw(&canvas, context.get());
     canvas.EndPaint();
     std::string text;
     for (const auto& op : canvas.GetJson()[0].GetArray()) {
@@ -1714,7 +1718,7 @@ TEST(MarkdownLayoutTreeBuilderTest, AlignsBlockViewAcrossNestedListColumns) {
   auto* p = tree.AppendChild<LayoutParagraph>(parent);
   p->box_style_.padding_.top_ = 7;
   MarkdownLayoutTreeBuilder::AppendPlaceholder(
-      tree, p, LayoutPlaceholder::InlineView{"card", true});
+      tree, p, LayoutPlaceholder::InlineView{"card", true}, "card text");
 
   tree.Layout({370, 300, -1, context.get()});
   ASSERT_EQ(loader.objects_.size(), 1u);
@@ -1742,6 +1746,7 @@ TEST(MarkdownLayoutTreeBuilderTest, AlignsBlockViewAcrossNestedListColumns) {
   ASSERT_EQ(view->origins_.size(), 1u);
   EXPECT_EQ(view->origins_[0], (PointF{100, 50 + y}));
   ASSERT_EQ(para->GetBlockViews().size(), 1u);
+  EXPECT_EQ(para->GetText({0, 1}), "card text");
   const auto& placement = para->GetBlockViews().front();
   EXPECT_EQ(placement.char_index_, 1);
   EXPECT_EQ(placement.rect_, RectF(100, 50 + y, 370, 20));
@@ -2383,7 +2388,8 @@ TEST(MarkdownLayoutTreeBuilderTest, TruncationViewReplacesClippedInlineView) {
   auto style = TruncationViewStyle();
   MarkdownParserDiscount parser;
   auto tree = MarkdownLayoutTreeBuilder::Build(
-      parser.Parse("甲![](inlineview://badge)\n\n乙"), style, context.get());
+      parser.Parse("甲![标签](inlineview://badge)\n\n乙"), style,
+      context.get());
   const auto& box = tree->Layout({22, 25, -1, context.get()});
   ASSERT_TRUE(box.overflow_);
   ASSERT_EQ(loader.objects_.size(), 2u);
@@ -2396,12 +2402,26 @@ TEST(MarkdownLayoutTreeBuilderTest, TruncationViewReplacesClippedInlineView) {
   EXPECT_EQ(more->origins_[0].x_, 17);
   auto render = tree->BuildRenderTree();
   const auto* last = static_cast<const RenderParagraph*>(render->GetNode(1));
+  EXPECT_EQ(last->GetText({0, 2}), "甲");
   const auto* placement = last->GetTruncationView();
   ASSERT_NE(placement, nullptr);
   EXPECT_EQ(placement->drawable_, more);
   EXPECT_EQ(placement->rect_.GetLeft(), 10);
   render->UpdateTruncationBounds();
   EXPECT_EQ(more->bounds_, placement->rect_);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, FormulaFallbackDrawsOriginalDelimiters) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownParserDiscount parser;
+  for (const auto* source : {"a $x$ b $$z$$", "$$x+y$$", R"(\[x+y\])"}) {
+    auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse(source),
+                                                 MakeStyle(), context.get());
+    tree->Layout({300, 100, -1, context.get()});
+    EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), source);
+  }
 }
 
 }  // namespace

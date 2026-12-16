@@ -13,6 +13,34 @@
 
 namespace serval::markdown {
 
+std::string RenderParagraph::GetText(Range range) const {
+  const auto chars = GetCharRange();
+  const auto end = std::min(range.end_, chars.end_ - chars.start_);
+  auto next = range.start_;
+  if (next >= end) {
+    return {};
+  }
+  auto alt = std::lower_bound(alt_texts_.begin(), alt_texts_.end(), next,
+                              [](const AltText& item, int32_t index) {
+                                return item.char_index_ < index;
+                              });
+  if (alt == alt_texts_.end() || alt->char_index_ >= end) {
+    return paragraph_->GetContentString(next, end - next);
+  }
+  std::string text;
+  for (; alt != alt_texts_.end() && alt->char_index_ < end; ++alt) {
+    if (next < alt->char_index_) {
+      text += paragraph_->GetContentString(next, alt->char_index_ - next);
+    }
+    text += alt->text_;
+    next = alt->char_index_ + 1;
+  }
+  if (next < end) {
+    text += paragraph_->GetContentString(next, end - next);
+  }
+  return text;
+}
+
 std::vector<RectF> RenderParagraph::GetLineRects(uint32_t start,
                                                  uint32_t end) const {
   std::vector<RectF> rects;

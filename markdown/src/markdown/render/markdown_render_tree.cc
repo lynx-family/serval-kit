@@ -188,19 +188,20 @@ struct MarkdownRenderTree::TextBounds {
   float width{0};
 };
 
-MarkdownRenderTree::TextBounds MarkdownRenderTree::GetTextBounds(
-    Range range) const {
-  TextBounds bounds;
+namespace {
+
+template <typename Visitor>
+void VisitParagraphs(const std::vector<RenderParagraph*>& paragraphs,
+                     Range range, Visitor visit) {
   if (range.start_ >= range.end_) {
-    return bounds;
+    return;
   }
   // Paragraphs are emitted in document order.
-  auto it =
-      std::upper_bound(paragraphs_.begin(), paragraphs_.end(), range.start_,
-                       [](int32_t pos, const RenderParagraph* paragraph) {
-                         return pos < paragraph->GetCharRange().end_;
-                       });
-  for (; it != paragraphs_.end(); ++it) {
+  auto it = std::upper_bound(paragraphs.begin(), paragraphs.end(), range.start_,
+                             [](int32_t pos, const RenderParagraph* paragraph) {
+                               return pos < paragraph->GetCharRange().end_;
+                             });
+  for (; it != paragraphs.end(); ++it) {
     auto* paragraph = *it;
     const auto chars = paragraph->GetCharRange();
     if (chars.start_ >= range.end_) {
@@ -208,16 +209,52 @@ MarkdownRenderTree::TextBounds MarkdownRenderTree::GetTextBounds(
     }
     const Range local{std::max(range.start_, chars.start_) - chars.start_,
                       std::min(range.end_, chars.end_) - chars.start_};
-    auto lines = paragraph->GetLineRects(local.start_, local.end_);
-    if (lines.empty()) {
-      continue;
+    if (local.start_ < local.end_) {
+      visit(paragraph, local);
     }
-    const float offset = bounds.width;
-    for (const auto& line : lines) {
-      bounds.width += line.GetWidth();
-    }
-    bounds.fragments.push_back({paragraph, local, offset, std::move(lines)});
   }
+}
+
+}  // namespace
+
+std::string MarkdownRenderTree::GetText(Range range) const {
+  std::string text;
+  VisitParagraphs(
+      paragraphs_, range, [&](const RenderParagraph* paragraph, Range local) {
+        if (local.start_ == 0) {
+          text += paragraph->text_prefix_;
+        }
+        const auto part = paragraph->GetText(local);
+        text += part;
+        // A truncated paragraph has a laid-out end before its actual text end.
+        if (static_cast<uint32_t>(local.end_) ==
+            paragraph->GetParagraph()->GetCharCount()) {
+          const auto& suffix = paragraph->text_suffix_;
+          // Plain text already includes each explicit line break.
+          if (suffix != "\n" || part.empty() || part.back() != '\n') {
+            text += suffix;
+          }
+        }
+      });
+  return text;
+}
+
+MarkdownRenderTree::TextBounds MarkdownRenderTree::GetTextBounds(
+    Range range) const {
+  TextBounds bounds;
+  VisitParagraphs(
+      paragraphs_, range, [&](RenderParagraph* paragraph, Range local) {
+        auto lines = paragraph->GetLineRects(local.start_, local.end_);
+        if (lines.empty()) {
+          return;
+        }
+        const float offset = bounds.width;
+        for (const auto& line : lines) {
+          bounds.width += line.GetWidth();
+        }
+        bounds.fragments.push_back(
+            {paragraph, local, offset, std::move(lines)});
+      });
   return bounds;
 }
 

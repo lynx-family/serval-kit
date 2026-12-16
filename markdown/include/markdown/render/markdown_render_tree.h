@@ -64,6 +64,10 @@ class L_EXPORT MarkdownRenderTree {
   }
   void ClearAttachments();
 
+  // Document [start, end) in laid-out characters. Include list markers at
+  // item starts and paragraph or cell separators at complete paragraph ends.
+  std::string GetText(Range range) const;
+
   // Document [start, end) in laid-out characters. Line boxes are in page
   // coordinates after scrolling and clipping, in document order.
   std::vector<RectF> GetTextLineBoundingRect(Range range) const;

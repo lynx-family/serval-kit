@@ -34,6 +34,7 @@ struct LayoutListMarker {
   explicit LayoutListMarker(Task task);
 
   MeasureResult Measure(MarkdownContext* context);
+  std::string GetAltText() const;
   float GetTopOnLine(const tttext::TextLine& line,
                      const MeasureResult& size) const;
 

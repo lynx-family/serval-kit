@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -37,17 +38,27 @@ struct TruncationPlacement {
 
 class RenderParagraph final : public RenderNode {
  public:
+  struct AltText {
+    int32_t char_index_;  // Paragraph-local placeholder position.
+    std::string text_;
+  };
+
   RenderParagraph(const RectF& rect,
                   std::shared_ptr<tttext::Paragraph> paragraph,
                   std::shared_ptr<tttext::LayoutRegion> region,
                   Range char_range = {}, PointF origin = {},
                   std::vector<BlockViewPlacement> block_views = {},
-                  std::shared_ptr<const TruncationPlacement> truncation = {})
+                  std::shared_ptr<const TruncationPlacement> truncation = {},
+                  std::vector<AltText> alt_texts = {},
+                  std::string text_prefix = {}, std::string text_suffix = "\n")
       : RenderNode(RenderNodeType::kParagraph, rect, char_range, origin),
         paragraph_(std::move(paragraph)),
         region_(std::move(region)),
         block_views_(std::move(block_views)),
-        truncation_(std::move(truncation)) {}
+        truncation_(std::move(truncation)),
+        alt_texts_(std::move(alt_texts)),
+        text_prefix_(std::move(text_prefix)),
+        text_suffix_(std::move(text_suffix)) {}
 
   const tttext::Paragraph* GetParagraph() const { return paragraph_.get(); }
   // Textra's LayoutDrawer takes a mutable region pointer.
@@ -63,6 +74,10 @@ class RenderParagraph final : public RenderNode {
 
   void AddInlineAttachment(
       const std::shared_ptr<const MarkdownTextAttachment>& attachment);
+
+  // Paragraph-local [start, end) in laid-out characters. Each placeholder
+  // expands to its alt text after slicing, without changing character offsets.
+  std::string GetText(Range range) const;
 
   // Paragraph-local character range, with one bounding box per line.
   std::vector<RectF> GetLineRects(uint32_t start, uint32_t end) const;
@@ -99,6 +114,10 @@ class RenderParagraph final : public RenderNode {
   std::vector<AttachmentFragment> relative_attachments_;
   std::vector<BlockViewPlacement> block_views_;
   std::shared_ptr<const TruncationPlacement> truncation_;
+  std::vector<AltText> alt_texts_;
+  // Added by global range extraction only. Neither occupies a character.
+  std::string text_prefix_;
+  std::string text_suffix_;
 };
 
 }  // namespace serval::markdown

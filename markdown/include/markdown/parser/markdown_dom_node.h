@@ -186,10 +186,17 @@ class MarkdownDomFormula final : public MarkdownDomNode {
   MarkdownDomFormula() : MarkdownDomNode(MarkdownDomType::kFormula) {}
   ~MarkdownDomFormula() override = default;
   const std::string& GetText() const { return text_; }
-  void SetText(std::string_view text) { text_ = text; }
+  const std::string& GetAltText() const {
+    return alt_text_.empty() ? text_ : alt_text_;
+  }
+  void SetText(std::string_view text, std::string_view alt_text = {}) {
+    text_ = text;
+    alt_text_ = alt_text;
+  }
 
  protected:
   std::string text_;
+  std::string alt_text_;
 };
 class MarkdownDomHtmlNode final : public MarkdownDomNode {
  public:

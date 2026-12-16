@@ -39,6 +39,7 @@ struct LayoutObject {
   std::shared_ptr<MarkdownDrawable> drawable_;
   // Only block views have a separate, column-sized run owned by the paragraph.
   tttext::RunDelegate* block_slot_{nullptr};
+  std::string alt_text_;
 };
 
 class LayoutInline : public LayoutNode {
@@ -121,7 +122,7 @@ class LayoutPlaceholder final : public LayoutInline {
 
  private:
   std::shared_ptr<MarkdownDrawable> CreateDrawable(
-      const LayoutConstraints& limits) const;
+      const LayoutConstraints& limits, std::string& alt_text) const;
   static std::shared_ptr<MarkdownDrawable> LoadImage(
       const Image& image, const LayoutConstraints& limits);
 };
