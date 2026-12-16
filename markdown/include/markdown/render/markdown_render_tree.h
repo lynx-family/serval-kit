@@ -73,6 +73,13 @@ class L_EXPORT MarkdownRenderTree {
   // Overrides belong to this render result and do not trigger layout.
   void ApplyStyleInRange(const MarkdownBaseStylePart& style, Range range);
 
+  // Account for scrolling when locating a laid-out character, even outside
+  // the viewport. No selectable text returns -1 or an empty range.
+  using CharRangeType = RenderNode::CharRangeType;
+  int32_t GetCharIndexByPoint(PointF point) const;
+  Range GetCharRangeByPoint(PointF point,
+                            CharRangeType type = CharRangeType::kChar) const;
+
   // Document [start, end) in laid-out characters. Line boxes are in page
   // coordinates after scrolling and clipping, in document order.
   std::vector<RectF> GetTextLineBoundingRect(Range range) const;

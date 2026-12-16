@@ -5,7 +5,9 @@
 #include "markdown/render/markdown_render_block.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
+#include <utility>
 
 #include "markdown/draw/markdown_canvas.h"
 #include "markdown/draw/markdown_path.h"
@@ -15,6 +17,10 @@
 
 namespace serval::markdown {
 namespace {
+
+float DistanceToInterval(float value, float start, float end) {
+  return std::abs(value - std::clamp(value, start, end));
+}
 
 float LineInset(const MarkdownLineStylePart& line) {
   // Round caps extend half a stroke past each centerline endpoint.
@@ -34,9 +40,35 @@ void DrawBox(tttext::ICanvasHelper* canvas, const RectF& rect, float radius,
 
 }  // namespace
 
+const RenderNode* RenderNode::GetPrevious() const {
+  return index_in_parent_ == 0 ? nullptr
+                               : parent_->GetChild(index_in_parent_ - 1);
+}
+
+const RenderNode* RenderNode::GetNext() const {
+  if (!parent_ || index_in_parent_ + 1 == parent_->GetChildCount()) {
+    return nullptr;
+  }
+  return parent_->GetChild(index_in_parent_ + 1);
+}
+
 RenderBlock::RenderBlock(const RectF& rect, const LayoutBlock& source)
     : RenderBlock(rect, source.GetCharRange(), source.GetOrigin()) {
+  if (source.GetType() == LayoutNodeType::kTableRow) {
+    child_order_ = ChildOrder::kHorizontal;
+  }
   source.ApplyRenderStyle(*this);
+}
+
+void RenderBlock::AppendChild(RenderNode* child) {
+  // Negative margins can overlap siblings or change their visual order.
+  if (child_order_ == ChildOrder::kVertical && !children_.empty() &&
+      children_.back()->GetRect().GetBottom() > child->GetRect().GetTop()) {
+    child_order_ = ChildOrder::kOverlapping;
+  }
+  child->parent_ = this;
+  child->index_in_parent_ = GetChildCount();
+  children_.push_back(child);
 }
 
 bool RenderBlock::CanDrawLine(float length, const MarkdownLineStylePart& line) {
@@ -60,6 +92,61 @@ void RenderBlock::AddLineAttachment(PointF start, PointF end,
       line.radius_ > 0 ? tttext::Cap::kRound_Cap : tttext::Cap::kButt_Cap;
   attachment.style_.width_ = std::make_unique<MarkdownLengthValue>(
       line.width_, StyleValuePattern::kRawPx);
+}
+
+Range RenderBlock::HitTestContent(PointF local, CharRangeType type) const {
+  if (scroll_x_) {
+    local.x_ -= scroll_x_offset_;
+  }
+
+  using Distance = std::pair<float, float>;
+  const RenderNode* closest = nullptr;
+  Distance best;
+  const auto consider = [&](const RenderNode* child) {
+    const auto chars = child->GetCharRange();
+    if (chars.start_ == chars.end_) {
+      return;
+    }
+    const auto& rect = child->GetRect();
+    const float dx =
+        DistanceToInterval(local.x_, rect.GetLeft(), rect.GetRight());
+    const float dy =
+        DistanceToInterval(local.y_, rect.GetTop(), rect.GetBottom());
+    // A row chooses the nearest column first, then a paragraph within it.
+    const auto distance = child_order_ == ChildOrder::kHorizontal
+                              ? Distance{dx, dy}
+                              : Distance{dy, dx};
+    if (!closest || distance < best) {
+      closest = child;
+      best = distance;
+    }
+  };
+  if (child_order_ == ChildOrder::kVertical && children_.size() > 1) {
+    const auto split =
+        std::lower_bound(children_.begin(), children_.end(), local.y_,
+                         [](const RenderNode* node, float y) {
+                           return node->GetRect().GetBottom() < y;
+                         });
+    // Compare the nearest sibling with text above and any siblings within
+    // that distance below. A shared edge can require comparing both X spans.
+    for (auto it = split; it != children_.begin() && !closest;) {
+      consider(*--it);
+    }
+    for (auto it = split; it != children_.end(); ++it) {
+      if (closest && (*it)->GetRect().GetTop() - local.y_ > best.first) {
+        break;
+      }
+      consider(*it);
+    }
+  } else {
+    for (const auto* child : children_) {
+      consider(child);
+      if (closest && best == Distance{}) {
+        break;
+      }
+    }
+  }
+  return closest ? closest->HitTest(local, type) : Range{};
 }
 
 void RenderBlock::DrawContent(tttext::ICanvasHelper* canvas,
@@ -104,7 +191,7 @@ void RenderBlock::DrawContent(tttext::ICanvasHelper* canvas,
     DrawBorder(canvas, bounds, radius);
   }
   DrawAttachments(canvas, context);
-  for (auto* child = GetFirstChild(); child; child = child->GetNext()) {
+  for (const auto* child : children_) {
     if (!child->DrawIfVisible(canvas, context, max_char_count)) {
       break;
     }

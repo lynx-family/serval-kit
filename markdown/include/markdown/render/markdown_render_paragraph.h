@@ -111,6 +111,10 @@ class RenderParagraph final : public RenderNode {
   void DrawAttachments(tttext::ICanvasHelper* canvas, MarkdownContext* context,
                        AttachmentLayer layer, int32_t end) const;
 
+  Range HitTestContent(PointF local, CharRangeType type) const override;
+  int32_t GetCharIndexByPoint(PointF local) const;
+  Range GetSentenceRange(int32_t index) const;
+
   // Region lines refer to the paragraph. Destroy the region first.
   std::shared_ptr<tttext::Paragraph> paragraph_;
   std::shared_ptr<tttext::LayoutRegion> region_;

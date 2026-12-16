@@ -78,12 +78,22 @@ TEST_F(MarkdownLayoutTableTest, SharesColumnWidthsAndAlignsToTallestCell) {
   EXPECT_EQ(second->GetLayoutBox().border_rect_, RectF(50, 0, 135, 19));
   EXPECT_EQ(last->GetLayoutBox().border_rect_, RectF(185, 0, 135, 19));
   auto narrow = tree_.BuildRenderTree();
-  ASSERT_EQ(narrow->GetNodeCount(), 7u);
-  EXPECT_EQ(narrow->GetNode(1)->GetRect(), RectF(5, 9, 40, 14));
-  EXPECT_EQ(narrow->GetNode(4)->GetRect(), RectF(0, 33, 50, 19));
+  ASSERT_EQ(narrow->GetNodeCount(), 9u);
+  ASSERT_EQ(narrow->GetRoot()->GetChildCount(), 2);
+  const auto* header_row = narrow->GetRoot()->GetFirstChild();
+  const auto* body_row = header_row->GetNext();
+  ASSERT_EQ(header_row->GetChildCount(), 3);
+  ASSERT_EQ(body_row->GetChildCount(), 3);
+  const auto* label_node = header_row->GetFirstChild();
+  ASSERT_EQ(label_node->GetType(), RenderNodeType::kParagraph);
+  EXPECT_EQ(label_node->GetRect(), RectF(5, 9, 40, 14));
+  const auto* empty_node = body_row->GetFirstChild();
+  EXPECT_EQ(body_row->GetRect(), RectF(0, 33, 320, 19));
+  EXPECT_EQ(empty_node->GetRect(), RectF(0, 0, 50, 19));
+  EXPECT_EQ(empty_node->GetPageOrigin(), (PointF{0, 33}));
   EXPECT_EQ(empty->GetCharRange().start_, 40);
   EXPECT_EQ(empty->GetCharRange().end_, 40);
-  EXPECT_EQ(narrow->GetNode(4)->GetCharRange().start_, 40);
+  EXPECT_EQ(empty_node->GetCharRange().start_, 40);
   EXPECT_EQ(second->GetCharRange().start_, 40);
 
   a->vertical_align_ = MarkdownVerticalAlign::kBottom;
@@ -95,7 +105,7 @@ TEST_F(MarkdownLayoutTableTest, SharesColumnWidthsAndAlignsToTallestCell) {
   tree_.Layout({500, 200, -1, context_.get()});
   EXPECT_EQ(table->GetLayoutBox().border_rect_, RectF(0, 0, 430, 38));
   EXPECT_EQ(middle->GetLayoutBox().line_count_, 1);
-  EXPECT_EQ(narrow->GetNode(1)->GetRect(), RectF(5, 9, 40, 14));
+  EXPECT_EQ(label_node->GetRect(), RectF(5, 9, 40, 14));
 }
 
 TEST_F(MarkdownLayoutTableTest, SizesColumnBeforeApplyingParagraphLineLimit) {
@@ -117,8 +127,11 @@ TEST_F(MarkdownLayoutTableTest, SizesColumnBeforeApplyingParagraphLineLimit) {
   EXPECT_EQ(cell->GetLayoutBox().border_rect_, RectF(0, 0, 55, 14));
   EXPECT_EQ(next->GetLayoutBox().border_rect_, RectF(55, 0, 20, 14));
   auto render = tree_.BuildRenderTree();
-  ASSERT_EQ(render->GetNodeCount(), 3u);
-  const auto* first = static_cast<const RenderParagraph*>(render->GetNode(1));
+  ASSERT_EQ(render->GetNodeCount(), 4u);
+  const auto* row_node = render->GetRoot()->GetFirstChild();
+  ASSERT_EQ(row_node->GetChildCount(), 2);
+  const auto* first =
+      static_cast<const RenderParagraph*>(row_node->GetFirstChild());
   EXPECT_FLOAT_EQ(first->GetParagraph()->GetMaxIntrinsicWidth(), 50);
   EXPECT_EQ(first->GetRegion()->GetLineCount(), 1u);
   // The second cell follows the laid-out line, even though both lines were
@@ -128,7 +141,7 @@ TEST_F(MarkdownLayoutTableTest, SizesColumnBeforeApplyingParagraphLineLimit) {
   EXPECT_LT(end, 6);
   EXPECT_EQ(first->GetCharRange().end_, end);
   EXPECT_EQ(next->GetCharRange().start_, end);
-  EXPECT_EQ(render->GetNode(2)->GetCharRange().start_, end);
+  EXPECT_EQ(first->GetNext()->GetCharRange().start_, end);
   EXPECT_EQ(row->GetCharRange().end_, end + 2);
   EXPECT_EQ(table->GetCharRange().end_, end + 2);
 
@@ -285,7 +298,7 @@ TEST_F(MarkdownLayoutTableTest, AppliesRowLimitBeforeSizingAndHeightAtLayout) {
   EXPECT_EQ(table->GetCharRange().end_, 3);
   EXPECT_EQ(loader.widths_, (std::vector<float>{40}));
   EXPECT_EQ(cell->GetLayoutBox().border_rect_.GetWidth(), 18);
-  EXPECT_EQ(tree_.BuildRenderTree()->GetNodeCount(), 2u);
+  EXPECT_EQ(tree_.BuildRenderTree()->GetNodeCount(), 3u);
 }
 
 TEST_F(MarkdownLayoutTableTest, ReusesPreparedImageAtSameContentWidth) {
@@ -343,7 +356,7 @@ TEST_F(MarkdownLayoutTableTest, OmitsEmptyTableButPreservesCellPadding) {
   EXPECT_EQ(box.line_count_, 1);
   EXPECT_EQ(table->GetLayoutBox().border_rect_, RectF(0, 0, 8, 6));
   EXPECT_EQ(cell->GetLayoutBox().border_rect_, RectF(0, 0, 6, 4));
-  EXPECT_EQ(tree_.BuildRenderTree()->GetNodeCount(), 3u);
+  EXPECT_EQ(tree_.BuildRenderTree()->GetNodeCount(), 4u);
 }
 
 TEST_F(MarkdownLayoutTableTest, PreservesFractionalGridAndShortRows) {

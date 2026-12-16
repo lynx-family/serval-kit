@@ -81,6 +81,16 @@ class RectF {
   bool Contains(float x, float y) const;
   bool InterSects(float left, float top, float right, float bottom) const;
   bool InterSects(const RectF& rect) const;
+  RectF Intersection(const RectF& other) const {
+    const float left = std::max(GetLeft(), other.GetLeft());
+    const float top = std::max(GetTop(), other.GetTop());
+    const float right = std::min(GetRight(), other.GetRight());
+    const float bottom = std::min(GetBottom(), other.GetBottom());
+    if (left >= right || top >= bottom) {
+      return {};
+    }
+    return MakeLTRB(left, top, right, bottom);
+  }
   bool IsEmpty() const {
     return FloatsEqual(GetWidth(), 0) || FloatsEqual(GetHeight(), 0);
   }

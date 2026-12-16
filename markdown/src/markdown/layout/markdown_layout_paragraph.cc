@@ -248,7 +248,7 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
       }
       alt_texts.push_back({index, object.alt_text_});
     }
-    // Unstyled rows and cells can be flattened out of the render tree.
+    // Unstyled cells can be flattened out of the render tree.
     std::string suffix = "\n";
     if (GetParent()->GetType() == LayoutNodeType::kTableCell && !GetNext()) {
       const auto* row =

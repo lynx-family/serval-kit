@@ -6,6 +6,7 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_SELECTION_H_
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -29,7 +30,10 @@ class L_EXPORT MarkdownSelection {
   enum class RectCoordinate { kAbsolute, kRelative };
   enum class CharRangeType { kChar, kWord, kSentence, kParagraph };
 
- public:
+  static constexpr std::string_view kSentenceEndPatterns[] = {
+      "。", "？", "\n", "\r", "！", "……", ". ", "? ", "! ", "; ", "；",
+  };
+
   static Range GetCharRangeByPoint(const MarkdownPage* page, PointF point,
                                    CharRangeType type);
   /**
@@ -62,11 +66,6 @@ class L_EXPORT MarkdownSelection {
       const MarkdownPage* page, int32_t char_pos_start, int32_t char_pos_end);
 
  private:
-  static inline std::vector<std::string_view> SentenceEndPattens() {
-    return {
-        "。", "？", "\n", "\r", "！", "……", ". ", "? ", "! ", "; ", "；",
-    };
-  }
   static int FindClosestMarkdownRegionLineIndexOrRowIndex(
       MarkdownPageRegion* region, float y) {
     y -= region->rect_.GetTop();

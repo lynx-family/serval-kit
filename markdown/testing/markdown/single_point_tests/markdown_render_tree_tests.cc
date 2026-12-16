@@ -444,13 +444,15 @@ TEST(MarkdownRenderTreeTest, RetainsScrollViewportAndCellBorder) {
 
   layout.Layout({80, 60});
   auto tree = layout.BuildRenderTree();
-  ASSERT_EQ(tree->GetNodeCount(), 3u);
+  ASSERT_EQ(tree->GetNodeCount(), 4u);
   const auto* viewport = static_cast<const RenderBlock*>(tree->GetNode(1));
   EXPECT_TRUE(viewport->scroll_x_);
   EXPECT_EQ(viewport->content_width_, 160);
   EXPECT_EQ(viewport->viewport_rect_, RectF::MakeWH(80, 8));
-  const auto* grid = static_cast<const RenderBlock*>(tree->GetNode(2));
-  EXPECT_EQ(grid->GetParent(), viewport);
+  const auto* row_node = viewport->GetFirstChild();
+  EXPECT_EQ(row_node->GetRect(), RectF(0, 0, 160, 8));
+  const auto* grid = static_cast<const RenderBlock*>(row_node->GetFirstChild());
+  EXPECT_EQ(grid->GetParent(), row_node);
   EXPECT_EQ(grid->GetRect(), RectF(0, 3, 160, 5));
   EXPECT_EQ(grid->border_width_.left_, 2);
 }
@@ -528,6 +530,36 @@ TEST(MarkdownRenderTreeTest, PreservesBlockOrderAndParentRelativeGeometry) {
   EXPECT_EQ(nested->GetRect(), RectF::MakeLTWH(3, 4, 120, 60));
   EXPECT_EQ(nested->GetPageOrigin(), (PointF{13, 24}));
   EXPECT_EQ(last->GetPageOrigin(), (PointF{0, 128}));
+}
+
+TEST(MarkdownRenderTreeTest, KeepsDirectChildOrderAcrossVectorGrowth) {
+  MarkdownRenderTree tree({320, 480});
+  auto* root = tree.GetRoot();
+  EXPECT_TRUE(root->GetChildren().empty());
+  EXPECT_EQ(root->GetFirstChild(), nullptr);
+  EXPECT_EQ(root->GetLastChild(), nullptr);
+  EXPECT_EQ(root->GetNext(), nullptr);
+  EXPECT_EQ(root->GetPrevious(), nullptr);
+
+  std::vector<const RenderNode*> expected;
+  for (int i = 0; i < 64; ++i) {
+    auto* block = tree.AppendChild<RenderBlock>(root, {0, i * 7.f, 320, 7});
+    expected.push_back(block);
+    // Node IDs include descendants, while sibling indices are parent-local.
+    tree.AppendChild<RenderBlock>(block, {1, 2, 10, 3});
+  }
+  ASSERT_EQ(root->GetChildren(), expected);
+  for (size_t i = 0; i < expected.size(); ++i) {
+    const auto* child = root->GetChild(i);
+    EXPECT_EQ(child, expected[i]);
+    EXPECT_EQ(child->GetParent(), root);
+    EXPECT_EQ(tree.GetNode(child->GetId()), child);
+    EXPECT_EQ(child->GetPrevious(), i == 0 ? nullptr : expected[i - 1]);
+    EXPECT_EQ(child->GetNext(),
+              i + 1 == expected.size() ? nullptr : expected[i + 1]);
+    ASSERT_EQ(child->GetChildCount(), 1);
+    EXPECT_EQ(child->GetChild(0)->GetParent(), child);
+  }
 }
 
 TEST(MarkdownRenderTreeTest, KeepsPaintValuesAfterLayoutTreeIsReleased) {
@@ -1467,6 +1499,9 @@ TEST(MarkdownRenderTreeTest, DrawsOriginalParagraphAfterRelayout) {
   const auto* child = block->GetFirstChild();
   ASSERT_EQ(child->GetType(), RenderNodeType::kParagraph);
   EXPECT_EQ(child->GetChildCount(), 0);
+  EXPECT_TRUE(child->GetChildren().empty());
+  EXPECT_EQ(child->GetFirstChild(), nullptr);
+  EXPECT_EQ(child->GetLastChild(), nullptr);
   EXPECT_EQ(child->GetPageOrigin(), (PointF{16, 13}));
   const auto* node = static_cast<const RenderParagraph*>(child);
   EXPECT_EQ(node->GetRegion()->GetLine(0)->GetParagraph(),
@@ -2351,6 +2386,259 @@ TEST(MarkdownRenderTreeTest, LayersRangeColorsOnTruncatedParagraph) {
     }
   }
   EXPECT_EQ(backgrounds, 1);
+}
+
+using CharRangeType = MarkdownRenderTree::CharRangeType;
+
+PointF CharCenter(const MarkdownRenderTree& tree, int32_t index) {
+  const auto rect = tree.GetTextBoundingRect({index, index + 1});
+  EXPECT_FALSE(rect.IsEmpty());
+  return {rect.GetLeft() + rect.GetWidth() / 2,
+          rect.GetTop() + rect.GetHeight() / 2};
+}
+
+void ExpectHitRange(const MarkdownRenderTree& tree, PointF point,
+                    CharRangeType type, Range expected) {
+  const auto range = tree.GetCharRangeByPoint(point, type);
+  EXPECT_EQ(range.start_, expected.start_);
+  EXPECT_EQ(range.end_, expected.end_);
+}
+
+TEST(MarkdownRenderTreeTest, HitsNearestWrappedLineAndParagraphInPageSpace) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->box_style_.margin_ = {2, 0, 0, 3};
+  root->box_style_.padding_ = {1, 0, 0, 5};
+  auto* first = layout.AppendChild<LayoutParagraph>(root);
+  auto* second = layout.AppendChild<LayoutParagraph>(root);
+  second->box_style_.margin_.top_ = 8;
+  first->paragraph_style_.SetLineHeightInPxExact(14);
+  second->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, first, "甲乙丙丁戊")
+      ->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, second, "己庚")
+      ->style_.SetTextSize(10);
+  layout.Layout({38, 100, -1, context.get()});
+  layout.Align({100, 50});
+  auto tree = layout.BuildRenderTree();
+  for (int i = 0; i < 7; ++i) {
+    const auto point = CharCenter(*tree, i);
+    EXPECT_EQ(tree->GetCharIndexByPoint(point), i);
+    ExpectHitRange(*tree, point, CharRangeType::kChar, {i, i + 1});
+  }
+  EXPECT_EQ(tree->GetCharIndexByPoint({-1, -1}), 0);
+  EXPECT_EQ(tree->GetCharIndexByPoint({100, 10}), 2);
+  EXPECT_EQ(tree->GetCharIndexByPoint({0, 33}), 3);
+  EXPECT_EQ(tree->GetCharIndexByPoint({0, 37}), 5);
+  EXPECT_EQ(tree->GetCharIndexByPoint({100, 100}), 6);
+  ExpectHitRange(*tree, {22, 21}, CharRangeType::kParagraph, {0, 5});
+  ExpectHitRange(*tree, {22, 41}, CharRangeType::kParagraph, {5, 7});
+}
+
+TEST(MarkdownRenderTreeTest, RowPicksNearestTextAcrossPaddingBeforeY) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* table = layout.AppendChild<LayoutTable>(layout.GetRoot());
+  table->box_style_.margin_ = {3, 0, 0, 4};
+  auto* row = layout.AppendChild<LayoutTableRow>(table);
+  auto* left = layout.AppendChild<LayoutTableCell>(row);
+  auto* right = layout.AppendChild<LayoutTableCell>(row);
+  right->box_style_.padding_.left_ = 12;
+  right->vertical_align_ = MarkdownVerticalAlign::kBottom;
+  auto* first = layout.AppendChild<LayoutParagraph>(left);
+  auto* second = layout.AppendChild<LayoutParagraph>(right);
+  first->paragraph_style_.SetLineHeightInPxExact(18);
+  second->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, first, "甲乙\n丙")
+      ->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, second, "丁戊")
+      ->style_.SetTextSize(10);
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  const float edge = table->GetLayoutBox().border_rect_.GetLeft() +
+                     right->GetLayoutBox().border_rect_.GetLeft();
+  EXPECT_EQ(tree->GetCharIndexByPoint({edge - 1, 8}), 1);
+  // The 12px gap belongs to the right cell's padding. Once the cell is
+  // flattened, the nearer paragraph wins, even above the right paragraph.
+  ExpectHitRange(*tree, {edge + 1, 8}, CharRangeType::kParagraph, {0, 4});
+  EXPECT_EQ(tree->GetCharIndexByPoint({edge + 7, 8}), 4);
+  EXPECT_EQ(tree->GetCharIndexByPoint(CharCenter(*tree, 3)), 3);
+  EXPECT_EQ(tree->GetCharIndexByPoint(CharCenter(*tree, 5)), 5);
+  ExpectHitRange(*tree, {edge + 7, 8}, CharRangeType::kParagraph, {4, 6});
+}
+
+TEST(MarkdownRenderTreeTest, RowBreaksHorizontalTiesByYAndSkipsEmptyCells) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* table = layout.AppendChild<LayoutTable>(layout.GetRoot());
+  auto* row = layout.AppendChild<LayoutTableRow>(table);
+  auto* left = layout.AppendChild<LayoutTableCell>(row);
+  auto* empty = layout.AppendChild<LayoutTableCell>(row);
+  auto* right = layout.AppendChild<LayoutTableCell>(row);
+  empty->background_color_ = 0xff123456;
+  empty->box_style_.padding_.right_ = 20;
+  auto append = [&](LayoutTableCell* cell, const char* text) {
+    auto* p = layout.AppendChild<LayoutParagraph>(cell);
+    p->paragraph_style_.SetLineHeightInPxExact(14);
+    MarkdownLayoutTreeBuilder::AppendText(layout, p, text)
+        ->style_.SetTextSize(10);
+  };
+  append(left, "甲");
+  append(left, "乙");
+  append(right, "丙");
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  const auto* row_node = tree->GetRoot()->GetFirstChild();
+  ASSERT_EQ(row_node->GetChildCount(), 4);
+  EXPECT_EQ(tree->GetCharIndexByPoint({5, 5}), 0);
+  EXPECT_EQ(tree->GetCharIndexByPoint({5, 22}), 1);
+  EXPECT_EQ(tree->GetCharIndexByPoint({11, 22}), 1);
+  EXPECT_EQ(tree->GetCharIndexByPoint({29, 5}), 2);
+  // Equal X distances still favor the paragraph closest to the touch height.
+  EXPECT_EQ(tree->GetCharIndexByPoint({20, 25}), 1);
+}
+
+TEST(MarkdownRenderTreeTest, HitTestComparesOverlappingSiblingsByYThenX) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto append = [&]() {
+    auto* p = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+    p->paragraph_style_.SetLineHeightInPxExact(14);
+    MarkdownLayoutTreeBuilder::AppendText(layout, p, "字")
+        ->style_.SetTextSize(10);
+    return p;
+  };
+  append();
+  append();
+  auto* last = append();
+  last->box_style_.margin_.top_ = -20;
+  last->box_style_.margin_.left_ = 35;
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  ASSERT_EQ(tree->GetTextBoundingRect({2, 3}), RectF(35, 8, 10, 14));
+  EXPECT_EQ(tree->GetCharIndexByPoint({40, 6}), 0);
+  EXPECT_EQ(tree->GetCharIndexByPoint({40, 11}), 2);
+  EXPECT_EQ(tree->GetCharIndexByPoint({3, 18}), 1);
+  EXPECT_EQ(tree->GetCharIndexByPoint({40, 18}), 2);
+}
+
+TEST(MarkdownRenderTreeTest, HitTestKeepsCellWhenOnlyItsPaddingIsVisible) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* table = layout.AppendChild<LayoutTable>(layout.GetRoot());
+  table->scroll_x_ = true;
+  auto* row = layout.AppendChild<LayoutTableRow>(table);
+  auto* left = layout.AppendChild<LayoutTableCell>(row);
+  auto* right = layout.AppendChild<LayoutTableCell>(row);
+  right->box_style_.border_width_.left_ = 1;
+  right->box_style_.padding_.left_ = 5;
+  auto* first = layout.AppendChild<LayoutParagraph>(left);
+  auto* second = layout.AppendChild<LayoutParagraph>(right);
+  MarkdownLayoutTreeBuilder::AppendText(layout, first, "甲")
+      ->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, second, "乙丙")
+      ->style_.SetTextSize(10);
+  // The second cell starts at x=10, but its text starts at x=16.
+  layout.Layout({13, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  EXPECT_FALSE(tree->GetTextBoundingRect({0, 1}).IsEmpty());
+  EXPECT_TRUE(tree->GetTextBoundingRect({1, 3}).IsEmpty());
+  EXPECT_EQ(tree->GetCharIndexByPoint({9, 5}), 0);
+  EXPECT_EQ(tree->GetCharIndexByPoint({12, 5}), 1);
+  ExpectHitRange(*tree, {12, 5}, CharRangeType::kParagraph, {1, 3});
+}
+
+TEST(MarkdownRenderTreeTest, HitTestAppliesScrollWithoutClippingToViewports) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->box_style_.margin_.left_ = 3;
+  root->scroll_x_ = true;
+  auto* paragraph = layout.AppendChild<LayoutParagraph>(root);
+  paragraph->box_style_.margin_.left_ = 4;
+  paragraph->scroll_x_ = true;
+  paragraph->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, paragraph,
+                                        "甲乙丙丁戊\n己庚辛壬癸")
+      ->style_.SetTextSize(10);
+  layout.Layout({37, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  auto* outer = tree->GetRoot();
+  EXPECT_EQ(tree->GetCharIndexByPoint({12, 7}), 0);
+  // The inner viewport ends at x=23 and the outer one ends at y=14.
+  outer->scroll_x_offset_ = -14;
+  outer->viewport_rect_ = RectF::MakeWH(30, 14);
+  EXPECT_EQ(tree->GetCharIndexByPoint({12, 7}), 1);
+  EXPECT_EQ(tree->GetCharIndexByPoint({18, 7}), 2);
+  EXPECT_EQ(tree->GetCharIndexByPoint({-100, 7}), 0);
+  EXPECT_EQ(tree->GetCharIndexByPoint({38, 7}), 4);
+  EXPECT_EQ(tree->GetCharIndexByPoint({18, 100}), 8);
+  outer->scroll_x_offset_ = -40;
+  EXPECT_TRUE(tree->GetTextBoundingRect({0, 11}).IsEmpty());
+  EXPECT_EQ(tree->GetCharIndexByPoint({12, 7}), 4);
+  ExpectHitRange(*tree, {12, 7}, CharRangeType::kChar, {4, 5});
+}
+
+TEST(MarkdownRenderTreeTest, HitRangesKeepPlaceholderAndUnicodeIndices) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto tree =
+      RenderSource("首\n\n中😀。A![多字](pic)！B? C……尾", context.get());
+  for (int i = 0; i < 14; ++i) {
+    EXPECT_EQ(tree->GetCharIndexByPoint(CharCenter(*tree, i)), i);
+  }
+  const auto sentence = CharRangeType::kSentence;
+  ExpectHitRange(*tree, CharCenter(*tree, 3), sentence, {1, 4});
+  ExpectHitRange(*tree, CharCenter(*tree, 4), sentence, {4, 7});
+  ExpectHitRange(*tree, CharCenter(*tree, 5), sentence, {4, 7});
+  ExpectHitRange(*tree, CharCenter(*tree, 9), sentence, {7, 10});
+  ExpectHitRange(*tree, CharCenter(*tree, 12), sentence, {10, 13});
+  ExpectHitRange(*tree, CharCenter(*tree, 13), sentence, {13, 14});
+  ExpectHitRange(*tree, CharCenter(*tree, 5), CharRangeType::kWord, {5, 6});
+}
+
+TEST(MarkdownRenderTreeTest, HitRangesStopAtLaidOutEnd) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto empty = RenderSource("", context.get());
+  EXPECT_EQ(empty->GetCharIndexByPoint({}), -1);
+  ExpectHitRange(*empty, {}, CharRangeType::kParagraph, {});
+  MarkdownParserDiscount parser;
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("首\n\nABCDEFGHIJ\n\n末"), style, context.get());
+  layout->Layout({70, 200, 2, context.get()});
+  auto tree = layout->BuildRenderTree();
+  const auto end = tree->GetRoot()->GetCharRange().end_;
+  ASSERT_GT(end, 1);
+  ASSERT_LT(end, 11);
+  EXPECT_EQ(tree->GetCharIndexByPoint({100, 200}), end - 1);
+  ExpectHitRange(*tree, {100, 200}, CharRangeType::kSentence, {1, end});
+  ExpectHitRange(*tree, {100, 200}, CharRangeType::kParagraph, {1, end});
+}
+
+TEST(MarkdownRenderTreeTest, HitsBlankLineAndExplicitBreaksInPlainText) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("前\n\n后", context.get(), SourceType::kPlainText);
+  const auto first = CharCenter(*tree, 0);
+  const auto last = CharCenter(*tree, 3);
+  const auto middle = (first + last) / 2;
+  EXPECT_EQ(tree->GetCharIndexByPoint(middle), 2);
+  ExpectHitRange(*tree, first, CharRangeType::kSentence, {0, 2});
+  ExpectHitRange(*tree, middle, CharRangeType::kSentence, {2, 3});
+  ExpectHitRange(*tree, last, CharRangeType::kSentence, {3, 4});
+}
+
+TEST(MarkdownRenderTreeTest, HitsGlobalRangesAcrossTableRows) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree =
+      RenderSource("前\n\n|甲|乙|\n|-|-|\n|丙|丁|\n\n后", context.get());
+  for (int i = 0; i < 6; ++i) {
+    const auto point = CharCenter(*tree, i);
+    EXPECT_EQ(tree->GetCharIndexByPoint(point), i);
+    ExpectHitRange(*tree, point, CharRangeType::kParagraph, {i, i + 1});
+  }
 }
 
 }  // namespace

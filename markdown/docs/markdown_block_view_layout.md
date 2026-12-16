@@ -47,13 +47,13 @@ auto render = tree->BuildRenderTree();
 1. **排版。** [MarkdownLayoutTree::Layout](../src/markdown/layout/markdown_layout_tree.cc#L16) 把传入的 `width_` 保存到 `LayoutConstraints::block_view_width_`。根节点和子块的间距及 `max_width_` 只影响局部 `width_`。块视图按通栏宽度调用 [LoadInlineView](../src/markdown/layout/markdown_layout_inline.cc#L131) 和 [Measure](../src/markdown/layout/markdown_layout_inline.cc#L29)，宿主使用 `kDefinite`。Textra 收到的占位宽度为正文列宽，高度和基线取自宿主。根盒仍受自身的 `max_width_` 限制，块视图可以超出根盒。
 2. **对齐。** [Align](../src/markdown/layout/markdown_layout_tree.cc#L27) 传入文档在宿主中的绝对原点，递归时保持该参数不变。[各块](../src/markdown/layout/markdown_layout_block.cc#L43)将自身 `border_rect_` 的左上角加到父节点的边框盒原点上。根节点以文档原点为基准。段落以内容区原点为基准，按字符顺序对齐实际排入的对象。普通对象使用 Textra 的最终偏移。带图注的图片还要加上图注位置和水平对齐产生的偏移。
 3. **记录矩形。** [LayoutParagraph::AlignContent](../src/markdown/layout/markdown_layout_paragraph.cc#L198) 使用 `Align` 传入的 `origin.x_` 作为块视图左边缘，顶部取段落内容区绝对纵坐标加占位的 `GetYOffset()`。调用实际对象的 `Align`，保存全局字符下标、实测矩形和对象。重复调用 `Align` 从本轮布局重新计算，偏移不会累加。
-4. **发布与绘制。** 每个 [RenderNode](../include/markdown/render/markdown_render_node.h#L40) 都复制对齐时的宿主绝对原点。`RenderBlock` 使用边框盒原点，`RenderParagraph` 使用内容区原点。[RenderParagraph](../include/markdown/render/markdown_render_paragraph.h#L67) 保存块视图矩形，绘制时减去段落内容区的宿主原点，转换回画布局部坐标。占位本身不绘制。字符前缀只显示下标小于前缀长度的块视图。
+4. **发布与绘制。** 每个 [RenderNode](../include/markdown/render/markdown_render_node.h#L42) 都复制对齐时的宿主绝对原点。`RenderBlock` 使用边框盒原点，`RenderParagraph` 使用内容区原点。[RenderParagraph](../include/markdown/render/markdown_render_paragraph.h#L67) 保存块视图矩形，绘制时减去段落内容区的宿主原点，转换回画布局部坐标。占位本身不绘制。字符前缀只显示下标小于前缀长度的块视图。
 
 对齐后，用 [LayoutBlock::GetOrigin()](../include/markdown/layout/markdown_layout_block.h#L69) 读取宿主坐标。块节点记录边框盒左上角。需要内容区坐标时，[LayoutBlock::GetContentOrigin()](../include/markdown/layout/markdown_layout_block.h#L70) 在该点上加 `content_rect_` 的偏移。行内节点不保存原点。段落将可见对象的绝对坐标直接传给对象的 `Align`，通栏块视图的矩形由段落单独记录。重新排版时清除上一轮的坐标，本轮未排入的块节点保持 `{0, 0}`。
 
 在 Render Tree 中，`GetRect()` 相对于保留的父节点，`GetPageOrigin()` 相对于页面，`GetOrigin()` 包含传给 `Align` 的宿主偏移。重新对齐 Layout Tree 后，已发布的 Render Tree 保留原坐标。
 
-旧 Document 的 `GetInlineViews()` 和独立的 `GetTruncationDelegate()`、`GetTruncationOrigin()` 路径保持原样。新树单独保存自定义截断视图的段内矩形。`Align` 使用宿主坐标定位，[UpdateTruncationBounds](../src/markdown/render/markdown_render_tree.cc#L167) 使用页面坐标发布边界，无需先调用 `Align`。
+旧 Document 的 `GetInlineViews()` 和独立的 `GetTruncationDelegate()`、`GetTruncationOrigin()` 路径保持原样。新树单独保存自定义截断视图的段内矩形。`Align` 使用宿主坐标定位，[UpdateTruncationBounds](../src/markdown/render/markdown_render_tree.cc#L156) 使用页面坐标发布边界，无需先调用 `Align`。
 
 ## 回归测试
 

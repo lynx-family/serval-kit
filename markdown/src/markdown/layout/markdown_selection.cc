@@ -733,7 +733,7 @@ Range MarkdownSelection::GetSentenceOfChar(tttext::Paragraph* paragraph,
                         static_cast<size_t>(char_pos));
   size_t sentence_start = std::string::npos, sentence_end = std::string::npos,
          sentence_end_length = 0;
-  for (auto& patten : SentenceEndPattens()) {
+  for (auto patten : kSentenceEndPatterns) {
     // match before
     auto sentence_before_end = content_string.rfind(patten, byte_pos_start);
     if (sentence_before_end != std::string::npos) {
@@ -757,7 +757,7 @@ Range MarkdownSelection::GetSentenceOfChar(tttext::Paragraph* paragraph,
     if (sentence_end == 0) {
       sentence_start = 0;
     } else {
-      for (auto& patten : SentenceEndPattens()) {
+      for (auto patten : kSentenceEndPatterns) {
         // match before
         auto sentence_before_end =
             content_string.rfind(patten, sentence_end - 1);
@@ -773,7 +773,7 @@ Range MarkdownSelection::GetSentenceOfChar(tttext::Paragraph* paragraph,
       sentence_start = 0;
     }
   } else {
-    for (auto& patten : SentenceEndPattens()) {
+    for (auto patten : kSentenceEndPatterns) {
       // match after
       auto current_sentence_end = content_string.find(patten, byte_pos_start);
       if (current_sentence_end != std::string::npos) {

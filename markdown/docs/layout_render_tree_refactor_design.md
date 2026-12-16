@@ -21,7 +21,7 @@
 | **旧体系去留** | 彻底替换旧体系，迁移完成后移除 `MarkdownElement` / `MarkdownPage` / `MarkdownPageRegion`，拆分 `MarkdownDocument` 为排版侧上下文与渲染树快照；保持 `MarkdownView` 对外接口与各端宿主 API 兼容。 |
 | **Textra 接入方式** | 升级 Textra 至最新主线分支并通过其 **C API** 接入；引入内部轻量 C++ RAII 封装层（`text/`），使 `MarkdownDrawable` / `MarkdownCanvas` 彻底解耦 `tttext::*` C++ 继承体系。 |
 | **跨平台升级节奏** | 全平台纳入设计，分阶段实施：先更新 `DEPS.testing` 跑通 C++ 核心与全量单测，再按 Android / iOS / Harmony / Skity 逐端适配并更新包依赖。 |
-| **树基类与内存模型** | DOM 树、排版树、渲染树三棵树统一继承侵入式双向链表基类 `MarkdownNode`；排版树与渲染树分别由各自树根对象（`MarkdownLayoutTree` / `MarkdownRenderTree`）通过集中式节点池托管内存；DOM 树保持非托管语义兼容外部 Parser。 |
+| **树基类与内存模型** | DOM 树和排版树沿用 `MarkdownNode` 的侵入式双向链表。外部 Parser 提供的 DOM 节点仍由外部管理。渲染树由 `RenderBlock` 按绘制顺序保存直接子节点的指针数组。排版树与渲染树分别由 `MarkdownLayoutTree` 和 `MarkdownRenderTree` 的节点池管理节点生命周期。 |
 | **排版树设计与生命周期** | 排版树按基础排版类型拆分（Block：`block`/`listitem`/`quote`/`table`/`tablerow`/`tablecell`/`paragraph`；Inline：`text`/`placeholder`），实际排版算法与对应节点类放在一起。构建阶段仅做样式匹配与节点合并（纯数据/资源请求）；Textra `Paragraph` 构建与 `placeholder` 资源加载延迟到 `Layout()` 阶段执行。 |
 | **Paragraph 跨线程所有权** | 采用 **独占转移（`std::unique_ptr`）**：每次排版由排版树构建 Textra `Paragraph` 与 `LayoutRegion`，生成渲染树时将两者所有权直接 `std::move` 给渲染树，彻底杜绝跨线程共享可变 Textra 对象。 |
 | **渲染树模型与折叠** | 渲染树仅保留最简 **2 类节点**：`RenderBlock`（容器、边框/背景/quote线/split线/table行列格/`scroll_x` 裁剪滚动）与 `RenderParagraph`（文本段落、排版结果、内联资源与文本附着）；允许仅排版节点折叠偏移以压平渲染树层级；`enable_region_view` 以渲染树顶层子节点为复用粒度。 |
@@ -368,7 +368,7 @@ classDiagram
 
 ### 6.1 最简 2 类节点模型
 
-渲染树仅包含 2 种具体节点类型，统一继承 `RenderNode : public MarkdownNode`，由 `MarkdownRenderTree` 集中式节点池托管内存：
+渲染树的两种具体节点 `RenderBlock` 和 `RenderParagraph` 都继承 `RenderNode`。节点由 `MarkdownRenderTree` 的节点池统一持有。构建时只在末尾追加子节点，因此子节点在父块中的下标保持稳定。通过父块和下标即可在常数时间内访问相邻节点。
 
 ```cpp
 enum class RenderNodeType : uint8_t {
@@ -376,19 +376,20 @@ enum class RenderNodeType : uint8_t {
   kParagraph = 1,
 };
 
-class RenderNode : public MarkdownNode {
+class RenderNode {
  public:
+  virtual ~RenderNode() = default;
   RenderNodeType GetType() const;
+  const RenderBlock* GetParent() const;
+  const RenderNode* GetChild(size_t index) const;
 
-  // 相对父 RenderBlock 内容原点的局部矩形；顶层节点即相对页面原点
+ private:
+  int32_t index_in_parent_{0};
+  const RenderBlock* parent_{nullptr};
+  // 相对父 RenderBlock 的局部矩形，根节点相对页面原点
   RectF rect_{};
-  // 预计算好的页面绝对坐标原点（生成渲染树时一次性算出，避免绘制/查询重复累加）
   PointF page_origin_{};
-  // 该子树覆盖的全局解析字符区间 [char_start_, char_start_ + char_count_)
-  int32_t char_start_{0};
-  int32_t char_count_{0};
-  // 语义标记（可选，用于辅助判定表格/行/单元格/引用等行为，如打字机表格按行显隐）
-  RenderSemanticHint semantic_hint_{RenderSemanticHint::kNone};
+  Range char_range_{};
 };
 ```
 
@@ -404,7 +405,7 @@ class RenderNode : public MarkdownNode {
   - `float content_width_{0}`（实际内容宽度，`max_scroll_offset = max(0, content_width - viewport_width)`）
   - `float scroll_x_offset_{0}`（**仅在渲染线程读写**，用于绘制平移、命中偏移与子视图滚动同步）
   - `uint32_t scroll_id_`（稳定滚动槽位标识，用于渲染线程切换渲染树时继承偏移量）
-- **子节点**：通过 `MarkdownNode` 链表挂载子 `RenderBlock` 或 `RenderParagraph`。
+- **子节点**由 `std::vector<const RenderNode*> children_` 按绘制顺序保存。绘制和命中查询共用这份数组。纵向互不重叠的子节点支持按 Y 二分定位。表格行及有重叠的块逐个比较子节点。段落是叶子节点，无需分配子节点数组。
 
 #### 2. `RenderParagraph`（文本段落渲染节点）
 

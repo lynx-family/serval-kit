@@ -6,12 +6,74 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <string_view>
 #include <utility>
 
 #include "markdown/element/markdown_attachments.h"
 #include "markdown/element/markdown_drawable.h"
+#include "markdown/utils/markdown_string_utils.h"
 
 namespace serval::markdown {
+
+Range RenderParagraph::HitTestContent(PointF local, CharRangeType type) const {
+  const auto chars = GetCharRange();
+  if (type == CharRangeType::kParagraph) {
+    return chars;
+  }
+  const auto index = GetCharIndexByPoint(local);
+  if (type == CharRangeType::kSentence) {
+    return GetSentenceRange(index);
+  }
+  // Match MarkdownSelection, where kWord currently selects one character.
+  const auto start = chars.start_ + index;
+  return {start, start + 1};
+}
+
+int32_t RenderParagraph::GetCharIndexByPoint(PointF local) const {
+  // The midpoint of a line gap separates the two lines' hit areas.
+  uint32_t first = 0, last = region_->GetLineCount() - 1;
+  while (first < last) {
+    const auto mid = first + (last - first) / 2;
+    const float bottom = region_->GetLine(mid)->GetLineBottom();
+    const float top = region_->GetLine(mid + 1)->GetLineTop();
+    if (local.y_ < (bottom + top) / 2) {
+      last = mid;
+    } else {
+      first = mid + 1;
+    }
+  }
+  const auto* line = region_->GetLine(first);
+  const auto index =
+      line->GetStartCharPos() + line->GetCharPosByCoordinateX(local.x_);
+  // Textra can return the exclusive end for a point past the last glyph.
+  return static_cast<int32_t>(std::min(index, line->GetEndCharPos() - 1));
+}
+
+Range RenderParagraph::GetSentenceRange(int32_t index) const {
+  const auto chars = GetCharRange();
+  // Keep placeholders as one character and omit any truncated suffix.
+  const auto text = paragraph_->GetContentString(0, chars.end_ - chars.start_);
+  const std::string_view content(text);
+  const auto pos = UTF8IndexToCIndex(text.data(), text.size(), index);
+  size_t start = 0, end = text.size();
+  for (auto separator : MarkdownSelection::kSentenceEndPatterns) {
+    const auto before = content.substr(0, pos).rfind(separator);
+    if (before != std::string_view::npos) {
+      start = std::max(start, before + separator.size());
+    }
+    // A hit inside a multi-character separator belongs to the sentence it ends.
+    const auto from = std::max(pos + 1, separator.size()) - separator.size();
+    const auto after = content.find(separator, from);
+    if (after != std::string_view::npos) {
+      end = std::min(end, after + separator.size());
+    }
+  }
+  const auto global_index = [&](size_t byte) {
+    return chars.start_ + static_cast<int32_t>(CIndexToUTF8Index(
+                              text.data(), text.size(), byte));
+  };
+  return {global_index(start), global_index(end)};
+}
 
 std::string RenderParagraph::GetText(Range range) const {
   const auto chars = GetCharRange();

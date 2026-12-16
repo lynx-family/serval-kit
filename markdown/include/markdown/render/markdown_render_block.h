@@ -40,6 +40,10 @@ class RenderBlock final : public RenderNode {
         content_width_(rect.GetWidth()) {}
   RenderBlock(const RectF& rect, const LayoutBlock& source);
 
+  const std::vector<const RenderNode*>& GetChildren() const override {
+    return children_;
+  }
+
   static bool CanDrawLine(float length, const MarkdownLineStylePart& line);
   void AddLineAttachment(PointF start, PointF end,
                          const MarkdownLineStylePart& line);
@@ -52,7 +56,7 @@ class RenderBlock final : public RenderNode {
   std::vector<RenderLineAttachment> line_attachments_;
   std::unique_ptr<RenderListMarker> marker_;
 
-  // Row boundaries survive flattening of unstyled rows and cells.
+  // Table height for partial drawing through a given row.
   struct TableRow {
     int32_t char_end_;
     float table_height_;
@@ -67,6 +71,15 @@ class RenderBlock final : public RenderNode {
   float scroll_x_offset_{0};  // Signed translation inside the viewport.
 
  private:
+  friend class MarkdownRenderTree;
+
+  void AppendChild(RenderNode* child);
+  Range HitTestContent(PointF local, CharRangeType type) const override;
+  enum class ChildOrder { kVertical, kHorizontal, kOverlapping };
+  ChildOrder child_order_{ChildOrder::kVertical};
+  // Non-owning, in paint order. The tree's node pool owns each child.
+  std::vector<const RenderNode*> children_;
+
   void DrawContent(tttext::ICanvasHelper* canvas, MarkdownContext* context,
                    int32_t max_char_count) const override;
   void DrawBorder(tttext::ICanvasHelper* canvas, const RectF& bounds,

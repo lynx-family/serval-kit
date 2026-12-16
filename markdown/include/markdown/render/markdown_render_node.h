@@ -10,24 +10,26 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <vector>
 
+#include "markdown/layout/markdown_selection.h"
 #include "markdown/utils/markdown_definition.h"
-#include "markdown/utils/markdown_node.h"
 
 namespace serval::markdown {
 
 class MarkdownContext;
+class RenderBlock;
 
 enum class RenderNodeType : uint8_t {
   kBlock,
   kParagraph,
 };
 
-class RenderNode : private MarkdownNode {
+class RenderNode {
  public:
   RenderNode(const RenderNode&) = delete;
   RenderNode& operator=(const RenderNode&) = delete;
-  ~RenderNode() override = default;
+  virtual ~RenderNode() = default;
 
   RenderNodeType GetType() const { return type_; }
   size_t GetId() const { return id_; }
@@ -48,21 +50,33 @@ class RenderNode : private MarkdownNode {
     DrawIfVisible(canvas, context, max_char_count);
   }
 
-  using MarkdownNode::GetChildCount;
-  const RenderNode* GetParent() const {
-    return static_cast<const RenderNode*>(parent_);
+  // The point is in parent coordinates. Results use document indices.
+  using CharRangeType = MarkdownSelection::CharRangeType;
+  Range HitTest(PointF point, CharRangeType type) const {
+    point.Translate(-rect_.GetLeft(), -rect_.GetTop());
+    return HitTestContent(point, type);
   }
-  const RenderNode* GetPrevious() const {
-    return static_cast<const RenderNode*>(previous_);
+
+  const RenderBlock* GetParent() const { return parent_; }
+  const RenderNode* GetPrevious() const;
+  const RenderNode* GetNext() const;
+  virtual const std::vector<const RenderNode*>& GetChildren() const {
+    static const std::vector<const RenderNode*> empty;
+    return empty;
   }
-  const RenderNode* GetNext() const {
-    return static_cast<const RenderNode*>(next_);
+  int32_t GetChildCount() const {
+    return static_cast<int32_t>(GetChildren().size());
+  }
+  const RenderNode* GetChild(size_t index) const {
+    return GetChildren()[index];
   }
   const RenderNode* GetFirstChild() const {
-    return static_cast<const RenderNode*>(first_child_);
+    const auto& children = GetChildren();
+    return children.empty() ? nullptr : children.front();
   }
   const RenderNode* GetLastChild() const {
-    return static_cast<const RenderNode*>(last_child_);
+    const auto& children = GetChildren();
+    return children.empty() ? nullptr : children.back();
   }
 
  protected:
@@ -96,8 +110,12 @@ class RenderNode : private MarkdownNode {
   virtual void DrawContent(tttext::ICanvasHelper* canvas,
                            MarkdownContext* context,
                            int32_t max_char_count) const = 0;
+  virtual Range HitTestContent(PointF local, CharRangeType type) const = 0;
 
   RenderNodeType type_;
+  // Siblings are appended in order and never reordered.
+  int32_t index_in_parent_{0};
+  const RenderBlock* parent_{nullptr};
   size_t id_{0};
   Range char_range_;
   RectF rect_;

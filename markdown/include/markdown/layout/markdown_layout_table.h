@@ -40,6 +40,8 @@ class LayoutTableRow final : public LayoutBlock {
   bool IsHeader() const { return is_header_; }
 
  protected:
+  // Keep the horizontal group even when all of its cells are flattened.
+  bool NeedsRenderBlock() const override { return true; }
   void LayoutChildren(LayoutContent& content, const LayoutConstraints& limits,
                       const LayoutEdges& insets) override;
 

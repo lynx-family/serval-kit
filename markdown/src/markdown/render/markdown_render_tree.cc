@@ -63,34 +63,23 @@ struct ParagraphViewport {
   std::optional<RectF> clip;
 };
 
-RectF Intersect(const RectF& a, const RectF& b) {
-  const float left = std::max(a.GetLeft(), b.GetLeft());
-  const float top = std::max(a.GetTop(), b.GetTop());
-  const float right = std::min(a.GetRight(), b.GetRight());
-  const float bottom = std::min(a.GetBottom(), b.GetBottom());
-  if (left >= right || top >= bottom) {
-    return {};
-  }
-  return RectF::MakeLTRB(left, top, right, bottom);
-}
-
 ParagraphViewport GetParagraphViewport(const RenderParagraph& paragraph) {
   ParagraphViewport viewport{paragraph.GetPageOrigin(), std::nullopt};
-  for (auto* node = paragraph.GetParent(); node; node = node->GetParent()) {
-    const auto& block = *static_cast<const RenderBlock*>(node);
+  for (const auto* block = paragraph.GetParent(); block;
+       block = block->GetParent()) {
     // Scrolling moves the paragraph and all inner clips before this block
     // applies its own stationary viewport.
-    if (block.scroll_x_) {
-      viewport.origin.x_ += block.scroll_x_offset_;
+    if (block->scroll_x_) {
+      viewport.origin.x_ += block->scroll_x_offset_;
       if (viewport.clip) {
-        viewport.clip->Offset(block.scroll_x_offset_, 0);
+        viewport.clip->Offset(block->scroll_x_offset_, 0);
       }
     }
-    if (block.scroll_x_ || block.clip_to_viewport_) {
-      const auto origin = block.GetPageOrigin();
-      auto clip = block.viewport_rect_;
+    if (block->scroll_x_ || block->clip_to_viewport_) {
+      const auto origin = block->GetPageOrigin();
+      auto clip = block->viewport_rect_;
       clip.Offset(origin.x_, origin.y_);
-      viewport.clip = viewport.clip ? Intersect(*viewport.clip, clip) : clip;
+      viewport.clip = viewport.clip ? viewport.clip->Intersection(clip) : clip;
       if (viewport.clip->IsEmpty()) {
         break;
       }
@@ -251,6 +240,16 @@ void MarkdownRenderTree::ApplyStyleInRange(const MarkdownBaseStylePart& style,
                   });
 }
 
+int32_t MarkdownRenderTree::GetCharIndexByPoint(PointF point) const {
+  const auto range = GetCharRangeByPoint(point);
+  return range.start_ == range.end_ ? -1 : range.start_;
+}
+
+Range MarkdownRenderTree::GetCharRangeByPoint(PointF point,
+                                              CharRangeType type) const {
+  return GetRoot()->HitTest(point, type);
+}
+
 MarkdownRenderTree::TextBounds MarkdownRenderTree::GetTextBounds(
     Range range) const {
   TextBounds bounds;
@@ -282,7 +281,7 @@ std::vector<RectF> MarkdownRenderTree::GetTextLineBoundingRect(
     for (auto rect : fragment.lines) {
       rect.Offset(origin.x_, origin.y_);
       if (clip) {
-        rect = Intersect(rect, *clip);
+        rect = rect.Intersection(*clip);
       }
       if (!rect.IsEmpty()) {
         rects.push_back(rect);
