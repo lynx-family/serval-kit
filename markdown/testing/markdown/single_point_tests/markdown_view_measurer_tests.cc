@@ -404,7 +404,7 @@ TEST(MarkdownViewMeasurerTest, Utf16ContentPreservesFollowingParagraph) {
   measurer.SetContent(U16StringToU8(content));
   measurer.Measure({});
   EXPECT_EQ(measurer.GetDocument()->GetLineTexts(),
-            (std::vector<std::string>{"ok test X \U0001f600", "tail"}));
+            (std::vector<std::string>{"ok test   X  \U0001f600", "tail"}));
 }
 
 TEST(MarkdownViewMeasurerTest, Utf16SyntaxRangeRoundTripsThroughContentRange) {
@@ -433,19 +433,41 @@ TEST(MarkdownViewMeasurerTest, Utf16SyntaxRangeRoundTripsThroughContentRange) {
   EXPECT_EQ(updated.front().start_, 5);
 }
 
-TEST(MarkdownViewMeasurerTest, Utf16SourceOffsetsAccountForDiscardedUnits) {
+TEST(MarkdownViewMeasurerTest, Utf16ReplacementsPreserveSourceOffsets) {
   MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
   std::u16string text = u"a\U0001f600";
   text += {0, 0xd800, u'b', 0xdc00, u'c'};
-  measurer.SetContentRange({0, static_cast<int32_t>(text.size())});
+  const auto length = static_cast<int32_t>(text.size());
+  measurer.SetContentRange({0, length});
   measurer.SetUtf16Content(text);
   measurer.Measure({});
   const auto document = measurer.GetDocument();
-  EXPECT_EQ(document->MarkdownOffsetToCharOffset(5), 2);
-  EXPECT_EQ(document->CharOffsetToMarkdownOffset(2), 5);
-  EXPECT_EQ(document->MarkdownOffsetToCharOffset(7), 3);
-  EXPECT_EQ(document->CharOffsetToMarkdownOffset(3), 7);
-  EXPECT_EQ(document->GetMarkdownContentRange().end_, 4);
+  EXPECT_EQ(document->GetMarkdownContent(), "a\U0001f600  b c");
+  EXPECT_EQ(document->GetMarkdownContentRange().end_, 7);
+  // Only the emoji takes two UTF-16 positions.
+  for (int32_t offset = 3; offset <= length; ++offset) {
+    EXPECT_EQ(document->MarkdownOffsetToCharOffset(offset), offset - 1);
+    EXPECT_EQ(document->CharOffsetToMarkdownOffset(offset - 1), offset);
+  }
+}
+
+TEST(MarkdownViewMeasurerTest, Utf16ReplacementsAroundCodeBlock) {
+  MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
+  const std::u16string block = u"```\nx  \n```";
+  std::u16string text{u'a', 0, u'\n', u'\n'};
+  text += block;
+  text += 0xd800;
+  measurer.SetUtf16Content(text);
+  measurer.Measure({});
+  const auto document = measurer.GetDocument();
+  const auto content = U8StringToU16(document->GetMarkdownContent());
+  EXPECT_EQ(content, u"a \n\n" + block + u" ");
+  const auto ranges = document->GetSyntaxSourceRanges("codeBlock");
+  ASSERT_EQ(ranges.size(), 1u);
+  const auto range = ranges.front();
+  EXPECT_EQ(range.end_, static_cast<int32_t>(text.size()));
+  EXPECT_EQ(content.substr(range.start_, range.end_ - range.start_),
+            block + u" ");
 }
 
 TEST(MarkdownViewMeasurerTest, SettersPreservePreviouslyMeasuredDocument) {

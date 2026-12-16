@@ -73,8 +73,7 @@ size_t FindMatchingParenthesis(std::string_view value, size_t open_index);
 std::vector<std::string_view> SplitTopLevel(std::string_view value, char split);
 
 std::u16string U8StringToU16(std::string_view u8_string);
-// A low surrogate or a discarded code unit consumes a UTF-16 position
-// without advancing the parser. Record only those boundaries.
+// Each surrogate pair occupies two UTF-16 positions and one parser code point.
 class Utf16SourceOffsets {
  public:
   int32_t ToCodePoint(int32_t offset) const;
@@ -85,7 +84,7 @@ class Utf16SourceOffsets {
   std::vector<std::pair<int32_t, int32_t>> skipped_;
 };
 
-// Omit embedded NULs and unpaired surrogates from Markdown text.
+// Replace each embedded NUL or unpaired surrogate with one ASCII space.
 std::string U16StringToU8(std::u16string_view u16_string);
 std::string U16StringToU8(std::u16string_view text,
                           Utf16SourceOffsets* offsets);

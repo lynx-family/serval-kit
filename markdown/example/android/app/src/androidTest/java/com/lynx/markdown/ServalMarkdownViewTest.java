@@ -68,7 +68,7 @@ public class ServalMarkdownViewTest {
     ServalMarkdownView view = new ServalMarkdownView(getContext());
     try {
       String block = "```\ncode😀\n```";
-      String source = "😀abc😀z\n\n" + block + "\n\ntail";
+      String source = "😀abc😀z\0\uD800x\uDC00y\n\n" + block + "\0\n\ntail";
       view.setContent(source);
       MarkdownMeasurer measurer = view.getMarkdownMeasurer();
       int width =
@@ -82,7 +82,10 @@ public class ServalMarkdownViewTest {
       assertEquals(1, ranges.length);
       int start = MarkdownValuePack.unpackPairFirst(ranges[0]);
       int end = MarkdownValuePack.unpackPairSecond(ranges[0]);
-      assertEquals(block, source.substring(start, end));
+      assertEquals(block + "\0", source.substring(start, end));
+      String content = view.getContent();
+      assertEquals("😀abc😀z  x y\n\n" + block + " \n\ntail", content);
+      assertEquals(block + " ", content.substring(start, end));
       assertEquals("abc😀", view.getContent(2, 7, Constants.INDEX_TYPE_SOURCE));
       assertEquals("abc😀", view.getContent(1, 5, Constants.INDEX_TYPE_CHAR));
     } finally {
