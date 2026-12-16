@@ -369,12 +369,20 @@ Current backend status:
   available images synchronously while drawing the tile. Harmony's
   `SvgDrawable` supports asynchronous fetching through its image cache and
   invalidate callback.
-- Android hosts can call `SVGDrawable.createForSize` on a worker. With a
-  positive size, static documents (including images and filters) produce a
-  fixed picture from the shared cache. Check `getMissingImageUrls()` after
-  accepting it, recheck the cache before loading, and record a replacement
-  on the worker when images arrive or the size changes. Animated documents
-  and unknown sizes use the regular drawable and its deferred loader below.
+- Create an `SVGDrawable` or `SrSVGView` once. Call
+  `drawable.updateData(content, width, height, color, loader, executor)`
+  or `[SrSVGView updateWithData:size:color:imageLoader:renderQueue:]` on the
+  main thread. Supply a background executor or dispatch queue to schedule the
+  initial parse and every static redraw. Passing `null` or `nil` uses the SDK
+  serial worker. Android falls back to that worker when a task is rejected or
+  dispatched on the main thread. iOS also uses its worker for the main queue.
+- The worker hands an animated session or DOM directly to the UI player.
+  A static document produces a Picture or UIImage. Loaders are called on the
+  main thread outside drawing and complete once on any thread. The SDK tracks
+  missing hrefs internally, records a new static image or refreshes the current
+  animation frame, and ignores stale results after close or a new document update.
+- The following cache and explicit retry rules apply to the older synchronous
+  provider APIs. The display entry points above handle refresh automatically.
 - Android `SVGDrawable` and iOS `SrSVGView` query decoded images by exact href.
   A loader can pass the same `SVGDrawable.ImageCache` to successive drawables
   or assign its `SrSVGImageCache` to `SrSVGView.imageCache`. Configure the

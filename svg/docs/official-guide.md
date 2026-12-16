@@ -264,6 +264,25 @@ controller.updateData(data)
 
 ### 6.2 Android 示例
 
+在主线程创建并挂载 Drawable。SDK 在后台解析 SVG、录制静态图。动画由 Drawable 播放，内嵌图片加载完成后自动刷新。
+
+```java
+SVGDrawable drawable = new SVGDrawable();
+imageView.setImageDrawable(drawable);
+
+// 内容或颜色变化时，继续更新同一个 Drawable。
+drawable.updateData(svgContent, widthPx, heightPx, "#4F6BFF",
+                    imageLoader, renderExecutor);
+```
+
+`renderExecutor` 可以传宿主已有的后台 `Executor`，生命周期由宿主管理。传 `null` 时使用 SDK 的串行后台线程。执行器抛出 `RejectedExecutionException` 或将任务派到主线程时，SDK 会回退到默认后台线程。
+
+`imageLoader` 实现 `SVGDrawable.ImageLoader`。SDK 在主线程调用 `load(href, callback)`，宿主在任意线程调用一次 `callback.onSuccess(bitmap)` 或 `callback.onFailed()`。加载期间不要阻塞主线程。没有内嵌图片时可以传 `null`。
+
+传入空内容可清空画面。尺寸未知时可以先传 0，待 Drawable 有效边界确定后开始渲染。替换或销毁 Drawable 时调用 `drawable.close()`，并确保仍在使用的 Bitmap 不会被回收。
+
+需要自行录制某一帧并检查诊断时，可使用底层接口。
+
 ```java
 SVGRender render = new SVGRender();
 render.setColor("#4F6BFF");
@@ -282,6 +301,29 @@ imageView.setImageDrawable(drawable);
 ```
 
 ### 6.3 iOS 示例
+
+在主线程更新同一个 `SrSVGView`，尺寸单位为像素。SDK 在后台解析并预绘静态图，将动画文档直接交给视图播放。
+
+```objective-c
+SrSVGView *svgView = [[SrSVGView alloc] initWithFrame:self.view.bounds];
+[self.view addSubview:svgView];
+CGFloat scale = svgView.contentScaleFactor;
+CGSize size = CGSizeMake(svgView.bounds.size.width * scale,
+                         svgView.bounds.size.height * scale);
+[svgView updateWithData:data
+                   size:size
+                  color:@"#4F6BFF"
+            imageLoader:imageLoader
+            renderQueue:renderQueue];
+```
+
+`renderQueue` 可以传宿主已有的后台 `dispatch_queue_t`。传 `nil` 或主队列时，SDK 会使用默认串行后台队列。两端的首次解析和后续静态重绘都使用选定的调度器，动画播放和界面更新仍由主线程处理。
+
+`imageLoader` 类型为 `SrSVGImageLoader`。SDK 在主线程传入 href 和完成回调，宿主在任意线程回传一次解码后的 UIImage，失败时回传 `nil`。尺寸或内容变化时重新调用更新方法，传入空 NSData 可清空视图。加载器若需要引用视图，请使用弱引用。
+
+两端都会对同一文档内重复的 href 去重。静态图可以先显示已就绪的部分，其他图片到达后在后台重绘。动画补图保留当前进度。宿主无需检查动画标记或调用 `invalidateResources`。
+
+需要同步解析诊断时，仍可使用以下接口。
 
 ```objective-c
 SrSVGView* svgView = [[SrSVGView alloc] initWithFrame:CGRectMake(0, 0, 120, 120)];

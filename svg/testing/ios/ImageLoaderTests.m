@@ -7,6 +7,7 @@
 
 #import <ServalSVG/SrSVGView.h>
 #import "SvgImageLoader.h"
+#import "platform/iOS/SrSVGPreparedImage.h"
 
 // Exercise the demo-local view through its existing initializer.
 @interface SvgImagePreviewView : SrSVGView
@@ -82,7 +83,38 @@ static NSUInteger RequestCount(NSString* url) {
 }
 @end
 
+@interface PlaybackTestView : SrSVGView
+@property(nonatomic, copy) void (^onDisplay)(void);
+@end
+
+@implementation PlaybackTestView
+- (void)setNeedsDisplay {
+  [super setNeedsDisplay];
+  if (self.onDisplay)
+    self.onDisplay();
+}
+@end
+
+static char renderQueueKey;
+
+@interface PlaybackTestCache : SrSVGImageCache
+@property(atomic) BOOL readOnWorker;
+@property(atomic) NSUInteger queueReads;
+@end
+
+@implementation PlaybackTestCache
+- (UIImage*)imageForHref:(NSString*)href {
+  if (!NSThread.isMainThread)
+    self.readOnWorker = YES;
+  if (dispatch_get_specific(&renderQueueKey) == &renderQueueKey)
+    self.queueReads++;
+  return [super imageForHref:href];
+}
+@end
+
 static NSUInteger RedPixelsInImage(UIImage* image) {
+  if (!image.CGImage)
+    return NSNotFound;
   size_t width = CGImageGetWidth(image.CGImage);
   size_t height = CGImageGetHeight(image.CGImage);
   NSMutableData* data = [NSMutableData dataWithLength:width * height * 4];
@@ -148,46 +180,342 @@ static NSUInteger RedPixelCount(UIView* view) {
       dataUsingEncoding:NSUTF8StringEncoding];
   XCTestExpectation* rendered = [self expectationWithDescription:@"Bitmap"];
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-    __block BOOL requested = NO;
-    BOOL animated = YES;
-    UIImage* image =
-        [SrSVG renderStaticImageWithData:data
-                                    size:CGSizeMake(16, 16)
-                                   color:nil
-                           imageCallback:^UIImage*(NSString* href) {
-                             XCTAssertFalse(NSThread.isMainThread);
-                             requested = YES;
-                             return [cache imageForHref:href];
-                           }
-                           hasAnimations:&animated];
-    XCTAssertTrue(requested);
-    XCTAssertFalse(animated);
-    XCTAssertNotNil(image);
-    XCTAssertEqual(RedPixelsInImage(image), 256u);
+    SrSVGPreparedImage* result =
+        [SrSVGPreparedImage prepareWithData:data
+                                       size:CGSizeMake(16, 16)
+                                      color:nil
+                                 imageCache:cache];
+    XCTAssertFalse(result.hasAnimations);
+    XCTAssertFalse(result.diagnostics.hasError);
+    XCTAssertEqual(result.missingImageURLs.count, 0u);
+    XCTAssertNotNil(result.image);
+    XCTAssertEqual(RedPixelsInImage(result.image), 256u);
     [rendered fulfill];
   });
   [self waitForExpectations:@[rendered] timeout:3];
 }
 
-- (void)testStaticBitmapDistinguishesAnimationFromDecodeFailure {
-  NSData* animatedData =
-      [@"<svg><rect width='10' height='10'>"
-        "<animate attributeName='x' from='0' to='1' "
-        "dur='1s'/></rect></svg>" dataUsingEncoding:NSUTF8StringEncoding];
+- (void)testUpdateRendersOnWorkerAndRefreshesPartialImages {
+  NSData* data = [@"<svg viewBox='0 0 48 16'>"
+                   "<image href='a' width='16' height='16'/>"
+                   "<image href='a' x='16' width='16' height='16'/>"
+                   "<image href='b' x='32' width='16' height='16'/></svg>"
+      dataUsingEncoding:NSUTF8StringEncoding];
+  PlaybackTestView* view =
+      [[PlaybackTestView alloc] initWithFrame:CGRectMake(0, 0, 48, 16)];
+  PlaybackTestCache* cache = [[PlaybackTestCache alloc] init];
+  view.imageCache = cache;
+  XCTestExpectation* requests =
+      [self expectationWithDescription:@"Two distinct requests"];
+  requests.expectedFulfillmentCount = 2;
+  NSMutableDictionary* loads = [NSMutableDictionary dictionary];
+  [view updateWithData:data
+                  size:view.bounds.size
+                 color:nil
+           imageLoader:^(NSString* href, void (^complete)(UIImage*)) {
+             XCTAssertTrue(NSThread.isMainThread);
+             XCTAssertNil(loads[href]);
+             loads[href] = [complete copy];
+             [requests fulfill];
+           }
+           renderQueue:nil];
+  XCTAssertEqual(loads.count, 0u);
+  [self waitForExpectations:@[requests] timeout:3];
+  XCTAssertTrue(cache.readOnWorker);
+  XCTAssertEqual(RedPixelCount(view), 0u);
+  UIImage* tile = [UIImage imageWithData:responseData];
+  for (NSString* key in @[@"a", @"b"]) {
+    XCTestExpectation* display = [self expectationWithDescription:key];
+    view.onDisplay = ^{
+      XCTAssertTrue(NSThread.isMainThread);
+      [display fulfill];
+    };
+    void (^complete)(UIImage*) = loads[key];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+      complete(tile);
+      complete(nil);
+    });
+    [self waitForExpectations:@[display] timeout:3];
+    view.onDisplay = nil;
+    XCTAssertEqual(RedPixelCount(view),
+                   [key isEqualToString:@"a"] ? 512u : 768u);
+  }
+  XCTAssertEqual(loads.count, 2u);
+}
+
+- (void)testCustomQueueHandlesInitialRenderAndResourceRefresh {
+  dispatch_queue_t queue =
+      dispatch_queue_create("svg.test.host", DISPATCH_QUEUE_SERIAL);
+  dispatch_queue_set_specific(queue, &renderQueueKey, &renderQueueKey, NULL);
+  PlaybackTestView* view =
+      [[PlaybackTestView alloc] initWithFrame:CGRectMake(0, 0, 16, 16)];
+  PlaybackTestCache* cache = [[PlaybackTestCache alloc] init];
+  view.imageCache = cache;
+  XCTestExpectation* rendered =
+      [self expectationWithDescription:@"Redraw on host queue"];
+  NSData* data = [@"<svg><image href='a' width='16' height='16'/></svg>"
+      dataUsingEncoding:NSUTF8StringEncoding];
+  __weak PlaybackTestView* weakView = view;
+  [view updateWithData:data
+                  size:view.bounds.size
+                 color:nil
+           imageLoader:^(NSString* href, void (^complete)(UIImage*)) {
+             XCTAssertTrue(NSThread.isMainThread);
+             XCTAssertEqual(cache.queueReads, 1u);
+             weakView.onDisplay = ^{
+               XCTAssertTrue(NSThread.isMainThread);
+               [rendered fulfill];
+             };
+             complete([UIImage imageWithData:responseData]);
+           }
+           renderQueue:queue];
+  [self waitForExpectations:@[rendered] timeout:3];
+  view.onDisplay = nil;
+  XCTAssertEqual(cache.queueReads, 2u);
+  XCTAssertEqual(RedPixelCount(view), 256u);
+}
+
+- (void)testMainQueueFallsBackToBackgroundRendering {
+  SrSVGView* view = [[SrSVGView alloc] initWithFrame:CGRectMake(0, 0, 16, 16)];
+  PlaybackTestCache* cache = [[PlaybackTestCache alloc] init];
+  view.imageCache = cache;
+  XCTestExpectation* requested =
+      [self expectationWithDescription:@"Main queue loader"];
+  NSData* data = [@"<svg><image href='tile' width='16' height='16'/></svg>"
+      dataUsingEncoding:NSUTF8StringEncoding];
+  [view updateWithData:data
+                  size:view.bounds.size
+                 color:nil
+           imageLoader:^(NSString* href, void (^complete)(UIImage*)) {
+             XCTAssertTrue(NSThread.isMainThread);
+             XCTAssertTrue(cache.readOnWorker);
+             complete(nil);
+             [requested fulfill];
+           }
+           renderQueue:dispatch_get_main_queue()];
+  [self waitForExpectations:@[requested] timeout:3];
+}
+
+- (void)testUpdateDropsSupersededWorkAndLateImages {
+  NSData* first = [@"<svg><image href='tile' width='16' height='16'/></svg>"
+      dataUsingEncoding:NSUTF8StringEncoding];
+  NSData* second =
+      [@"<svg><rect fill='currentColor' width='16' height='32'/></svg>"
+          dataUsingEncoding:NSUTF8StringEncoding];
+  PlaybackTestView* view =
+      [[PlaybackTestView alloc] initWithFrame:CGRectMake(0, 0, 16, 16)];
+  view.imageCache = [[SrSVGImageCache alloc] init];
+  __block void (^late)(UIImage*);
+  XCTestExpectation* request =
+      [self expectationWithDescription:@"First document"];
+  [view updateWithData:first
+                  size:view.bounds.size
+                 color:nil
+           imageLoader:^(NSString* href, void (^complete)(UIImage*)) {
+             late = [complete copy];
+             [request fulfill];
+           }
+           renderQueue:nil];
+  [self waitForExpectations:@[request] timeout:3];
+  [view updateWithData:first
+                  size:view.bounds.size
+                 color:nil
+           imageLoader:^(NSString* href, void (^complete)(UIImage*)) {
+             XCTFail(@"Superseded render started a request");
+           }
+           renderQueue:nil];
+  [view updateWithData:second
+                  size:CGSizeMake(32, 32)
+                 color:@"red"
+           imageLoader:nil
+           renderQueue:nil];
+  XCTestExpectation* display =
+      [self expectationWithDescription:@"New document"];
+  view.onDisplay = ^{ [display fulfill]; };
+  late([UIImage imageWithData:responseData]);
+  [self waitForExpectations:@[display] timeout:3];
+  view.onDisplay = nil;
+  XCTAssertNil([view.imageCache imageForHref:@"tile"]);
+  XCTAssertEqual(RedPixelCount(view), 128u);
+  [view updateWithData:[NSData data]
+                  size:CGSizeZero
+                 color:nil
+           imageLoader:nil
+           renderQueue:nil];
+  XCTAssertEqual(RedPixelCount(view), 0u);
+}
+
+- (void)testUpdateKeepsAnimationPositionWhenImageArrives {
+  NSData* data = [@"<svg viewBox='0 0 32 32'>"
+                   "<image href='tile' y='16' width='16' height='16'/>"
+                   "<rect width='32' height='16' fill='red'>"
+                   "<animate attributeName='x' from='0' to='32' dur='2s' "
+                   "repeatCount='indefinite'/>"
+                   "</rect></svg>" dataUsingEncoding:NSUTF8StringEncoding];
+  UIWindow* window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 32, 32)];
+  PlaybackTestView* view =
+      [[PlaybackTestView alloc] initWithFrame:window.bounds];
+  [window addSubview:view];
+  window.hidden = NO;
+  XCTestExpectation* moved =
+      [self expectationWithDescription:@"Animation advanced"];
+  __block void (^finish)(UIImage*);
+  __block NSUInteger calls = 0;
+  [view updateWithData:data
+                  size:CGSizeMake(64, 64)
+                 color:nil
+           imageLoader:^(NSString* href, void (^complete)(UIImage*)) {
+             ++calls;
+             finish = [complete copy];
+           }
+           renderQueue:nil];
+  __weak PlaybackTestView* weakView = view;
+  view.onDisplay = ^{
+    NSUInteger red = RedPixelCount(weakView);
+    if (finish && red > 0 && red < 480) {
+      weakView.onDisplay = nil;
+      weakView.hidden = YES;
+      [moved fulfill];
+    }
+  };
+  [self waitForExpectations:@[moved] timeout:4];
+  NSUInteger paused = RedPixelCount(view);
+  XCTestExpectation* ready =
+      [self expectationWithDescription:@"Image displayed"];
+  view.onDisplay = ^{ [ready fulfill]; };
+  if (finish)
+    finish([UIImage imageWithData:responseData]);
+  [self waitForExpectations:@[ready] timeout:3];
+  view.onDisplay = nil;
+  XCTAssertEqual(RedPixelCount(view), paused + 256u);
+  XCTAssertEqual(calls, 1u);
+  [view removeFromSuperview];
+  window.hidden = YES;
+}
+
+- (void)testStaticBitmapReportsDistinctMissesAndReusesTheViewCache {
+  NSData* data = [@"<svg viewBox='0 0 48 16'>"
+                   "<defs><pattern id='p' patternUnits='userSpaceOnUse' "
+                   "width='8' height='8'>"
+                   "<image href='b.png' width='8' height='8'/>"
+                   "</pattern></defs>"
+                   "<image href='a.png' width='16' height='16'/>"
+                   "<rect fill='url(#p)' x='16' width='16' height='16'/>"
+                   "<image href='a.png' x='32' width='16' height='16'/></svg>"
+      dataUsingEncoding:NSUTF8StringEncoding];
+  CGSize size = CGSizeMake(48, 16);
+  SrSVGPreparedImage* cold = [SrSVGPreparedImage prepareWithData:data
+                                                            size:size
+                                                           color:nil
+                                                      imageCache:nil];
+  NSSet* expected = [NSSet setWithArray:@[@"a.png", @"b.png"]];
+  XCTAssertEqualObjects(cold.missingImageURLs, expected);
+  XCTAssertFalse(cold.diagnostics.hasError);
+  XCTAssertNotNil(cold.image);
+  XCTAssertEqual(RedPixelsInImage(cold.image), 0u);
+
+  SrSVGView* view = [[SrSVGView alloc] initWithData:data];
+  view.frame = (CGRect){CGPointZero, size};
+  view.imageCache = [[SrSVGImageCache alloc] init];
+  UIImage* tile = [UIImage imageWithData:responseData];
+  [view.imageCache setImage:tile forHref:@"a.png"];
+  SrSVGPreparedImage* partial =
+      [SrSVGPreparedImage prepareWithData:data
+                                     size:size
+                                    color:nil
+                               imageCache:view.imageCache];
+  XCTAssertEqualObjects(partial.missingImageURLs,
+                        [NSSet setWithObject:@"b.png"]);
+  XCTAssertFalse(partial.diagnostics.hasError);
+  XCTAssertEqual(RedPixelsInImage(partial.image), 512u);
+
+  [view.imageCache setImage:tile forHref:@"b.png"];
+  SrSVGPreparedImage* warm =
+      [SrSVGPreparedImage prepareWithData:data
+                                     size:size
+                                    color:nil
+                               imageCache:view.imageCache];
+  XCTAssertEqualObjects(warm.missingImageURLs, [NSSet set]);
+  XCTAssertEqual(RedPixelsInImage(warm.image), 768u);
+  XCTAssertEqual(RedPixelCount(view), 768u);
+  XCTAssertEqualObjects(partial.missingImageURLs,
+                        [NSSet setWithObject:@"b.png"]);
+  XCTAssertEqual(RedPixelsInImage(partial.image), 512u);
+}
+
+- (void)testAnimatedDocumentSkipsPreRenderButStillSupportsSnapshots {
+  NSData* data = [@"<svg viewBox='0 0 16 16'>"
+                   "<image href='tile.png' width='16' height='16'/>"
+                   "<rect width='16' height='16' fill='black'>"
+                   "<animate attributeName='x' from='0' to='16' dur='2s'/>"
+                   "</rect></svg>" dataUsingEncoding:NSUTF8StringEncoding];
+  CGSize size = CGSizeMake(16, 16);
+  SrSVGPreparedImage* result = [SrSVGPreparedImage prepareWithData:data
+                                                              size:size
+                                                             color:nil
+                                                        imageCache:nil];
+  XCTAssertTrue(result.hasAnimations);
+  XCTAssertNil(result.image);
+  XCTAssertEqualObjects(result.missingImageURLs, [NSSet set]);
+  XCTAssertFalse(result.diagnostics.hasError);
+
+  SrSVG* renderer = [[SrSVG alloc] init];
+  SrSvgImageCallback provider = ^UIImage*(NSString* href) {
+    XCTAssertEqualObjects(href, @"tile.png");
+    return [UIImage imageWithData:responseData];
+  };
+  UIImage* first = [renderer getSrSvgDrawImageWithData:data
+                                               andSize:size
+                                           andCallback:provider];
+  XCTAssertNotNil(first);
+  XCTAssertTrue(renderer.hasAnimations);
+  XCTAssertEqual(RedPixelsInImage(first), 0u);
+  SrSVGRenderResult* diagnostics = nil;
+  UIImage* middle = [renderer getSrSvgDrawImageWithData:data
+                                                andSize:size
+                                               andColor:nil
+                                                 atTime:1
+                                            andCallback:provider
+                                                 result:&diagnostics];
+  XCTAssertNotNil(diagnostics);
+  XCTAssertFalse(diagnostics.hasError);
+  XCTAssertEqual(RedPixelsInImage(middle), 128u);
+}
+
+- (void)testPreRenderReportsInvalidDataAndSize {
   const uint8_t bytes[] = {0xff, 0xfe, 0xfa, 0xff};
   NSData* invalid = [NSData dataWithBytes:bytes length:sizeof(bytes)];
-  BOOL animated = NO;
-  for (NSData* data in @[animatedData, invalid]) {
-    XCTAssertNil([SrSVG renderStaticImageWithData:data
-                                             size:CGSizeMake(10, 10)
-                                            color:nil
-                                    imageCallback:^UIImage*(NSString* href) {
-                                      XCTFail(@"Unexpected image lookup");
-                                      return nil;
-                                    }
-                                    hasAnimations:&animated]);
-    XCTAssertEqual(animated, data == animatedData);
+  NSData* notSvg = [@"<html/>" dataUsingEncoding:NSUTF8StringEncoding];
+  NSData* svg = [@"<svg/>" dataUsingEncoding:NSUTF8StringEncoding];
+  for (NSData* data in @[invalid, notSvg, svg]) {
+    SrSVGPreparedImage* result = [SrSVGPreparedImage
+        prepareWithData:data
+                   size:data == svg ? CGSizeZero : CGSizeMake(16, 16)
+                  color:nil
+             imageCache:nil];
+    XCTAssertNotNil(result);
+    XCTAssertFalse(result.hasAnimations);
+    XCTAssertNil(result.image);
+    XCTAssertEqualObjects(result.missingImageURLs, [NSSet set]);
+    XCTAssertTrue(result.diagnostics.hasError);
+    XCTAssertGreaterThan(result.diagnostics.errorMessage.length, 0u);
   }
+}
+
+- (void)testPreRenderIncludesRuntimeDiagnosticsAndHostColor {
+  NSData* data = [@"<svg viewBox='0 0 16 16'>"
+                   "<use id='cycle' href='#cycle'/>"
+                   "<rect width='16' height='16' fill='currentColor'/></svg>"
+      dataUsingEncoding:NSUTF8StringEncoding];
+  SrSVGPreparedImage* result =
+      [SrSVGPreparedImage prepareWithData:data
+                                     size:CGSizeMake(16, 16)
+                                    color:@"#ff0000"
+                               imageCache:nil];
+  XCTAssertNotNil(result.image);
+  XCTAssertEqual(RedPixelsInImage(result.image), 256u);
+  XCTAssertTrue(result.diagnostics.hasError);
+  XCTAssertTrue([result.diagnostics.errorMessage containsString:@"recursive"]);
 }
 
 - (void)testSharedRequestsCoalesceAndNotifyBothViewsOnMainThread {
