@@ -32,6 +32,7 @@ class MarkdownLayoutInlineBuilder {
  private:
   struct InlineFrame;
 
+  void Advance(Range source, int32_t count);
   void AppendTextRun(std::string_view text, Range range,
                      const tttext::Style& style);
   void AppendObject(const MarkdownDomNode& node, const tttext::Style& style,

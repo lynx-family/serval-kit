@@ -34,6 +34,17 @@ class L_EXPORT MarkdownRenderTree {
   size_t GetNodeCount() const { return nodes_.size(); }
   const RenderNode* GetNode(size_t id) const { return nodes_[id].get(); }
 
+  // Source and laid-out character offsets both count Unicode code points.
+  // At a syntax gap, starts follow the next run and ends stay with the last.
+  int32_t SourceOffsetToCharOffset(int32_t source_offset) const;
+  int32_t CharOffsetToSourceOffset(int32_t char_offset) const;
+  Range SourceRangeToCharRange(Range source) const;
+  Range CharRangeToSourceRange(Range chars) const;
+
+  // Append paragraph-local mappings in document order during tree construction.
+  void AppendSourceMappings(Range paragraph,
+                            const std::vector<SourceMapping>& mappings);
+
   // Attach after building the tree. Fixed ranges are distributed immediately.
   // Negative endpoints count back from the visible prefix at Draw time,
   // with -1 denoting its exclusive end.
@@ -77,6 +88,7 @@ class L_EXPORT MarkdownRenderTree {
 
   std::vector<std::unique_ptr<RenderNode>> nodes_;
   std::vector<RenderParagraph*> paragraphs_;
+  std::vector<SourceMapping> source_mappings_;
   std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
   std::vector<size_t> relative_attachment_indices_;
   const RenderParagraph* truncation_paragraph_{nullptr};

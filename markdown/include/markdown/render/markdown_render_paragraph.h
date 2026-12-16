@@ -19,6 +19,11 @@ enum class AttachmentLayer;
 class MarkdownTextAttachment;
 class MarkdownDrawable;
 
+struct SourceMapping {
+  Range source_;
+  Range chars_;
+};
+
 struct BlockViewPlacement {
   int32_t char_index_;  // Document character index.
   RectF rect_;          // Absolute host coordinates at alignment time.

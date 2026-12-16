@@ -386,14 +386,6 @@ class MarkdownInlineSyntaxParserImpl {
           PushRawText(std::string_view(processing, 1));
           processing++;
         }
-      } else if (*processing == '\n') {
-        auto text = std::string_view(processing, 1);
-        tokens_.emplace_back(Token{
-            .type_ = TokenType::kNode,
-            .content_ = text,
-            .node_ = std::make_unique<MarkdownBreakLineNode>(text),
-        });
-        processing++;
       } else {
         PushRawText(std::string_view(processing, 1));
         processing++;
@@ -572,6 +564,25 @@ class MarkdownInlineSyntaxParserImpl {
                       node);
   }
 
+  // Preserve each line break's position in the input. Quoted and indented
+  // lines can have different source offsets after their prefixes are removed.
+  static void AppendLiteralText(MarkdownInlineNode* parent,
+                                std::string_view text) {
+    while (!text.empty()) {
+      const auto newline = text.find('\n');
+      const auto line = text.substr(0, newline);
+      if (!line.empty()) {
+        parent->AppendChild(std::make_unique<MarkdownRawTextNode>(line));
+      }
+      if (newline == std::string_view::npos) {
+        break;
+      }
+      parent->AppendChild(
+          std::make_unique<MarkdownBreakLineNode>(text.substr(newline, 1)));
+      text.remove_prefix(newline + 1);
+    }
+  }
+
   static void MergePiecesToNode(std::vector<Token>& tokens, const int32_t start,
                                 const int32_t end, MarkdownInlineNode* node) {
     std::string_view merged_text;
@@ -585,16 +596,12 @@ class MarkdownInlineSyntaxParserImpl {
           merged_text = MergeRawText(merged_text, tokens[i].content_);
         }
       } else if (tokens[i].type_ == TokenType::kNode) {
-        if (!merged_text.empty()) {
-          node->AppendChild(std::make_unique<MarkdownRawTextNode>(merged_text));
-          merged_text = "";
-        }
+        AppendLiteralText(node, merged_text);
+        merged_text = {};
         node->AppendChild(std::move(tokens[i].node_));
       }
     }
-    if (!merged_text.empty()) {
-      node->AppendChild(std::make_unique<MarkdownRawTextNode>(merged_text));
-    }
+    AppendLiteralText(node, merged_text);
   }
 
   static std::pair<MarkdownInlineSyntax, int32_t> StarCountToNode(
@@ -730,8 +737,7 @@ class MarkdownInlineSyntaxParserImpl {
   void PushBackSlash(std::string_view backslash) {
     auto node = std::make_unique<MarkdownInlineNode>(
         MarkdownInlineSyntax::kEscape, backslash);
-    node->AppendChild(
-        std::make_unique<MarkdownRawTextNode>(backslash.substr(1)));
+    AppendLiteralText(node.get(), backslash.substr(1));
     tokens_.emplace_back(Token{.type_ = TokenType::kNode,
                                .content_ = backslash,
                                .node_ = std::move(node)});
@@ -740,9 +746,9 @@ class MarkdownInlineSyntaxParserImpl {
   void PushInlineCode(std::string_view inline_code, int32_t backtick_count) {
     auto node = std::make_unique<MarkdownInlineNode>(
         MarkdownInlineSyntax::kInlineCode, inline_code);
-    auto raw = std::make_unique<MarkdownRawTextNode>(inline_code.substr(
-        backtick_count, inline_code.size() - 2 * backtick_count));
-    node->AppendChild(std::move(raw));
+    AppendLiteralText(
+        node.get(), inline_code.substr(backtick_count, inline_code.size() -
+                                                           2 * backtick_count));
     tokens_.emplace_back(Token{.type_ = TokenType::kNode,
                                .content_ = inline_code,
                                .node_ = std::move(node)});

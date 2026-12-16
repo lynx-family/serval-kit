@@ -106,6 +106,14 @@ TEST_F(ParityViewTest, ImageSourceMappingUsesUnicodeCharacterOffsets) {
   EXPECT_EQ(view_->CharOffsetToSourceOffset(3), 13);
 }
 
+TEST_F(ParityViewTest, MultilineInlineCodeTracksQuotedLineOffsets) {
+  Render("> `甲\n> 乙`丙");
+  EXPECT_EQ(view_->GetParsedContent({0, 100}), "甲\n乙丙\n");
+  EXPECT_EQ(view_->CharOffsetToSourceOffset(2), 7);
+  EXPECT_EQ(view_->SourceOffsetToCharOffset(7), 2);
+  EXPECT_EQ(view_->CharOffsetToSourceOffset(3), 9);
+}
+
 TEST_F(ParityViewTest, MaxHeightPropConstrainsLayoutAndCanBeRemoved) {
   view_->SetContent("first\n\nsecond\n\nthird\n\nfourth\n\nfifth");
   auto full = main_view_.Measure(ParityMeasureSpec());

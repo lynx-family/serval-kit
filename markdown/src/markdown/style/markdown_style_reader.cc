@@ -1683,10 +1683,7 @@ MarkdownStyleReaderImpl::ReadTextAttachments(Value* array,
     if (value->GetType() == ValueType::kMap) {
       auto attachment = std::make_unique<MarkdownTextAttachment>();
       ReadMarkdownAttachment(value->AsMap(), attachment.get());
-      if (attachment->index_type_ == CharIndexType::kSource) {
-        if (!document) {
-          continue;
-        }
+      if (document && attachment->index_type_ == CharIndexType::kSource) {
         attachment->start_index_ = document->MarkdownOffsetToCharOffset(
             attachment->start_index_,
             MarkdownDocument::MarkdownOffsetBoundaryType::kInclusive);

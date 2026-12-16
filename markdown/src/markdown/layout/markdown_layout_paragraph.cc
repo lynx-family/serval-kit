@@ -221,6 +221,7 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
     auto* paragraph = tree.AppendChild<RenderParagraph>(
         block, rect, paragraph_, region_, GetCharRange(), GetContentOrigin(),
         block_views_, truncation_);
+    tree.AppendSourceMappings(paragraph->GetCharRange(), source_mappings_);
     for (const auto& attachment : inline_attachments_) {
       paragraph->AddInlineAttachment(attachment);
     }

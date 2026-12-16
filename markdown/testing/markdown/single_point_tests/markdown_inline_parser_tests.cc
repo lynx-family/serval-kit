@@ -435,6 +435,24 @@ TEST(MarkdownInlineParserTest, InlineCode) {
          Root({InlineCode(3, "co`de``block````123")}));
 }
 
+TEST(MarkdownInlineParserTest, SplitsLiteralTextAtLineBreaks) {
+  const InlineNodeDescriptor br{.content_ = "\n",
+                                .syntax_ = MarkdownInlineSyntax::kBreakLine};
+  Expect(
+      "甲\n**乙\n丙**",
+      Root({RawText("甲"), br, Bold("*", {RawText("乙"), br, RawText("丙")})}));
+  const InlineNodeDescriptor code{
+      .content_ = "`\n**甲**\n\n&amp;\n`",
+      .syntax_ = MarkdownInlineSyntax::kInlineCode,
+      .children_ = {br, RawText("**甲**"), br, br, RawText("&amp;"), br}};
+  Expect(code.content_, Root({code}));
+  Expect("<span title='甲\n乙'>丙",
+         Root({RawText("<span title='甲"), br, RawText("乙'>丙")}));
+  auto escaped = Escape("\n");
+  escaped.children_ = {br};
+  Expect("甲\\\n乙", Root({RawText("甲"), escaped, RawText("乙")}));
+}
+
 TEST(MarkdownInlineParserTest, Image) {
   Expect("test![test](url)",
          Root({RawText("test"), Image("url", {RawText("test")})}));
@@ -578,7 +596,7 @@ void ExpectNode(MarkdownInlineNode* node, const InlineNodeDescriptor& desc) {
       EXPECT_EQ(entity->GetEntity(), desc.entity_.value());
     }
   }
-  EXPECT_EQ(node->Children().size(), desc.children_.size());
+  ASSERT_EQ(node->Children().size(), desc.children_.size());
   for (size_t i = 0; i < desc.children_.size(); ++i) {
     ExpectNode(node->Children()[i].get(), desc.children_[i]);
   }

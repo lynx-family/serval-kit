@@ -259,6 +259,14 @@ TEST(MarkdownParserDiscountTest, MapsJoinedLinesToOriginalCodePoints) {
   EXPECT_EQ(entity->GetText(), "&");
   ExpectNode(escape->GetFirstChild(), Type::kRawText, 23, 24);
 
+  root = parser.Parse("> `甲\n> 乙`");
+  auto* code = root->GetFirstChild()->GetFirstChild()->GetFirstChild();
+  ExpectNode(code, Type::kInlineCode, 2, 9);
+  ExpectChildren(code, {Type::kRawText, Type::kBreakLine, Type::kRawText});
+  ExpectNode(code->GetFirstChild(), Type::kRawText, 3, 4);
+  ExpectNode(code->GetFirstChild()->GetNext(), Type::kBreakLine, 4, 5);
+  ExpectNode(code->GetLastChild(), Type::kRawText, 7, 8);
+
   root = parser.Parse("> $$\n> x_1\n> $$Z");
   auto* p = root->GetFirstChild()->GetFirstChild();
   ExpectNode(p->GetFirstChild(), Type::kFormula, 2, 15);

@@ -15,6 +15,48 @@
 namespace serval::markdown {
 namespace {
 
+enum class Boundary { kStart, kEnd };
+
+int32_t MapOffset(const std::vector<SourceMapping>& mappings, int32_t offset,
+                  CharIndexType from, Boundary boundary) {
+  if (mappings.empty()) {
+    return 0;
+  }
+  const auto input = [from](const SourceMapping& span) {
+    return from == CharIndexType::kSource ? span.source_ : span.chars_;
+  };
+  const auto output = [from](const SourceMapping& span) {
+    return from == CharIndexType::kSource ? span.chars_ : span.source_;
+  };
+  const auto it =
+      std::upper_bound(mappings.begin(), mappings.end(), offset,
+                       [input](int32_t pos, const SourceMapping& span) {
+                         return pos < input(span).end_;
+                       });
+  if (it == mappings.end()) {
+    return output(mappings.back()).end_;
+  }
+  const auto in = input(*it);
+  const auto out = output(*it);
+  if (offset <= in.start_) {
+    if (boundary == Boundary::kEnd && it != mappings.begin()) {
+      return output(*(it - 1)).end_;
+    }
+    return out.start_;
+  }
+  // An image, formula or entity can fold many source characters into one.
+  return out.start_ + std::min(offset - in.start_, out.end_ - out.start_);
+}
+
+Range MapRange(const std::vector<SourceMapping>& mappings, Range range,
+               CharIndexType from) {
+  const auto start = MapOffset(mappings, range.start_, from, Boundary::kStart);
+  const auto end = range.start_ == range.end_
+                       ? start
+                       : MapOffset(mappings, range.end_, from, Boundary::kEnd);
+  return {start, end};
+}
+
 struct ParagraphViewport {
   PointF origin;
   std::optional<RectF> clip;
@@ -80,6 +122,42 @@ void MarkdownRenderTree::AppendNode(RenderBlock& parent,
   }
   parent.AppendChild(node.get());
   nodes_.push_back(std::move(node));
+}
+
+void MarkdownRenderTree::AppendSourceMappings(
+    Range paragraph, const std::vector<SourceMapping>& mappings) {
+  const auto count = paragraph.end_ - paragraph.start_;
+  for (auto [source, chars] : mappings) {
+    if (chars.start_ >= count) {
+      break;
+    }
+    if (chars.end_ > count) {
+      // Only a text run can be partially laid out. Keep its visible prefix.
+      source.end_ = source.start_ + (count - chars.start_);
+      chars.end_ = count;
+    }
+    source_mappings_.push_back(
+        {source,
+         {paragraph.start_ + chars.start_, paragraph.start_ + chars.end_}});
+  }
+}
+
+int32_t MarkdownRenderTree::SourceOffsetToCharOffset(int32_t offset) const {
+  return MapOffset(source_mappings_, offset, CharIndexType::kSource,
+                   Boundary::kStart);
+}
+
+int32_t MarkdownRenderTree::CharOffsetToSourceOffset(int32_t offset) const {
+  return MapOffset(source_mappings_, offset, CharIndexType::kParsedContent,
+                   Boundary::kStart);
+}
+
+Range MarkdownRenderTree::SourceRangeToCharRange(Range source) const {
+  return MapRange(source_mappings_, source, CharIndexType::kSource);
+}
+
+Range MarkdownRenderTree::CharRangeToSourceRange(Range chars) const {
+  return MapRange(source_mappings_, chars, CharIndexType::kParsedContent);
 }
 
 void MarkdownRenderTree::UpdateTruncationBounds(int32_t max_char_count) const {
@@ -177,6 +255,19 @@ RectF MarkdownRenderTree::GetTextBoundingRect(Range range) const {
 void MarkdownRenderTree::AddTextAttachments(
     std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments) {
   for (auto& attachment : attachments) {
+    if (attachment->index_type_ == CharIndexType::kSource) {
+      // Negative endpoints are relative to the visible character prefix.
+      auto& start = attachment->start_index_;
+      auto& end = attachment->end_index_;
+      const auto chars = SourceRangeToCharRange({start, end});
+      if (start >= 0) {
+        start = chars.start_;
+      }
+      if (end >= 0) {
+        end = chars.end_;
+      }
+      attachment->index_type_ = CharIndexType::kParsedContent;
+    }
     const auto index = attachments_.size();
     const Range range{attachment->start_index_, attachment->end_index_};
     attachments_.push_back(std::move(attachment));

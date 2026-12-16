@@ -42,6 +42,8 @@ class LayoutParagraph : public LayoutBlock {
     std::string title_;
   };
   std::vector<Link> links_;
+  // Keep the original source boundaries even when adjacent text runs merge.
+  std::vector<SourceMapping> source_mappings_;
   std::vector<std::shared_ptr<const MarkdownTextAttachment>>
       inline_attachments_;
 

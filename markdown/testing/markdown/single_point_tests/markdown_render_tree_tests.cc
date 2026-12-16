@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include "markdown/layout/markdown_layout_tree.h"
 #include "markdown/parser/builder/markdown_layout_table_builder.h"
 #include "markdown/parser/builder/markdown_layout_tree_builder.h"
+#include "markdown/parser/embed/markdown_parser_discount.h"
 #include "markdown/style/markdown_gradient.h"
 #include "markdown/style/markdown_style_reader.h"
 #include "markdown/utils/markdown_screen_metrics.h"
@@ -1527,10 +1529,6 @@ TEST(MarkdownRenderTreeTest, UpdatesGlobalLayersWithoutChangingInlineStyles) {
   foreground->AsMap()["layer"] = Value::MakeString("foreground");
   foreground->AsMap()["endIndex"] = Value::MakeInt(2);
   array->AsArray().push_back(std::move(foreground));
-  auto source = Value::MakeMap();
-  source->AsMap()["indexType"] = Value::MakeString("source");
-  source->AsMap()["endIndex"] = Value::MakeInt(1);
-  array->AsArray().push_back(std::move(source));
   tree->AddTextAttachments(
       MarkdownStyleReader::ReadTextAttachments(array.get(), context.get()));
   std::vector<std::unique_ptr<MarkdownTextAttachment>> background;
@@ -1926,4 +1924,153 @@ TEST(MarkdownRenderTreeTest, ClearsRelativeFragmentsEvenInSkippedParagraphs) {
   EXPECT_STREQ(standalone[2]["op"].GetString(), "glyphs");
 }
 
+namespace {
+
+std::unique_ptr<MarkdownRenderTree> RenderSource(
+    std::string_view source, MarkdownContext* context,
+    SourceType type = SourceType::kMarkdown) {
+  MarkdownParserDiscount parser(type);
+  auto style =
+      MarkdownStyleReader::ReadStyle({}, context->GetResourceLoader(), context);
+  auto layout =
+      MarkdownLayoutTreeBuilder::Build(parser.Parse(source), style, context);
+  layout->Layout({500, 1000, -1, context});
+  return layout->BuildRenderTree();
+}
+
+TEST(MarkdownRenderTreeTest, MapsSourceAttachmentsAcrossParagraphs) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto tree = RenderSource("甲**乙**\n\n[丙](url)丁", context.get());
+  // Character 2 starts at 丙, but the preceding selection ends just after 乙.
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(2), 9);
+  EXPECT_EQ(tree->CharRangeToSourceRange({1, 2}).end_, 4);
+  EXPECT_EQ(tree->CharRangeToSourceRange({2, 2}).end_, 9);
+  auto gap = tree->SourceRangeToCharRange({4, 9});
+  EXPECT_EQ(gap.start_, 2);
+  EXPECT_EQ(gap.end_, 2);
+
+  auto array = Value::MakeArray();
+  auto source = Value::MakeMap();
+  source->AsMap()["indexType"] = Value::MakeString("source");
+  source->AsMap()["startIndex"] = Value::MakeInt(2);
+  source->AsMap()["endIndex"] = Value::MakeInt(14);
+  auto style = Value::MakeMap();
+  style->AsMap()["color"] = Value::MakeString("#123456");
+  source->AsMap()["style"] = std::move(style);
+  array->AsArray().push_back(std::move(source));
+  auto marks =
+      MarkdownStyleReader::ReadTextAttachments(array.get(), context.get());
+  ASSERT_EQ(marks.size(), 1u);
+  EXPECT_EQ(marks.front()->index_type_, CharIndexType::kSource);
+  tree->AddTextAttachments(std::move(marks));
+  const auto& mark = *tree->GetTextAttachments().front();
+  EXPECT_EQ(mark.index_type_, CharIndexType::kParsedContent);
+  EXPECT_EQ(mark.start_index_, 1);
+  EXPECT_EQ(mark.end_index_, 3);
+
+  auto draw = [&](int32_t count = RenderNode::kAllChars) {
+    MockMarkdownCanvas canvas(&loader);
+    canvas.StartPaint();
+    tree->Draw(&canvas, context.get(), count);
+    canvas.EndPaint();
+    return canvas.GetResult();
+  };
+  const auto highlighted = draw();
+  const auto prefix = draw(3);
+  tree->ClearAttachments();
+  EXPECT_NE(draw(), highlighted);
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(9), 2);
+  auto& data = array->AsArray().front()->AsMap();
+  data["endIndex"] = Value::MakeInt(-1);
+  tree->AddTextAttachments(
+      MarkdownStyleReader::ReadTextAttachments(array.get(), context.get()));
+  EXPECT_EQ(draw(3), prefix);
+  EXPECT_NE(draw(), highlighted);
+
+  tree->ClearAttachments();
+  data["indexType"] = Value::MakeString("char");
+  data["startIndex"] = Value::MakeInt(1);
+  data["endIndex"] = Value::MakeInt(3);
+  tree->AddTextAttachments(
+      MarkdownStyleReader::ReadTextAttachments(array.get(), context.get()));
+  EXPECT_EQ(draw(), highlighted);
+}
+
+TEST(MarkdownRenderTreeTest, PreservesSourceBoundariesInMergedText) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("中😀&amp;文<br>字\\*", context.get());
+  ASSERT_EQ(tree->GetRoot()->GetCharRange().end_, 7);
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(2), 2);
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(5), 3);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(3), 7);
+  const auto br = tree->CharRangeToSourceRange({4, 5});
+  EXPECT_EQ(br.start_, 8);
+  EXPECT_EQ(br.end_, 12);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(6), 14);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(100), 15);
+
+  tree = RenderSource("> `甲\n> 乙`", context.get());
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(2), 7);
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(7), 2);
+
+  tree = RenderSource("中😀\n**文**", context.get(), SourceType::kPlainText);
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(6), 6);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(8), 8);
+  tree = RenderSource("", context.get());
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(1), 0);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(1), 0);
+}
+
+TEST(MarkdownRenderTreeTest, MapsShapesAndSkipsGhostRuns) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("中😀![img](url)b", context.get());
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(2), 2);
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(7), 3);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(3), 13);
+
+  tree = RenderSource("A[[ref]]B![v](inlineview://id)C", context.get());
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(5), 1);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(1), 8);
+  const auto view = tree->CharRangeToSourceRange({2, 3});
+  EXPECT_EQ(view.start_, 9);
+  EXPECT_EQ(view.end_, 30);
+
+  tree = RenderSource("> $$\n> x_1\n> $$Z", context.get());
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(0), 2);
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(8), 1);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(1), 15);
+}
+
+TEST(MarkdownRenderTreeTest, MapsTableCellsInDocumentOrder) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree =
+      RenderSource("甲\n\n|a|b|\n|-|-|\n|**文**|x|\n\n乙", context.get());
+  ASSERT_EQ(tree->GetRoot()->GetCharRange().end_, 6);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(3), 18);
+  EXPECT_EQ(tree->SourceOffsetToCharOffset(22), 4);
+  EXPECT_EQ(tree->CharOffsetToSourceOffset(5), 26);
+}
+
+TEST(MarkdownRenderTreeTest, KeepsOnlyLaidOutSourceRangesAcrossRelayout) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("**甲乙丙丁戊己庚辛**\n\n尾"), style, context.get());
+  layout->Layout({70, 200, 1, context.get()});
+  auto limited = layout->BuildRenderTree();
+  const auto end = limited->GetRoot()->GetCharRange().end_;
+  ASSERT_GT(end, 0);
+  ASSERT_LT(end, 8);
+  layout->Layout({300, 200, -1, context.get()});
+  auto full = layout->BuildRenderTree();
+  EXPECT_EQ(full->CharOffsetToSourceOffset(8), 14);
+  EXPECT_EQ(full->SourceOffsetToCharOffset(15), 9);
+  EXPECT_EQ(limited->CharOffsetToSourceOffset(end), 2 + end);
+  EXPECT_EQ(limited->SourceOffsetToCharOffset(14), end);
+}
+
+}  // namespace
 }  // namespace serval::markdown::testing

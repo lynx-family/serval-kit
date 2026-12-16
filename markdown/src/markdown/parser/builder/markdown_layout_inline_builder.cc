@@ -157,6 +157,14 @@ void MarkdownLayoutInlineBuilder::AppendFormulaOrReplacement(
                                               builder_.node_id_, is_block});
 }
 
+void MarkdownLayoutInlineBuilder::Advance(Range source, int32_t count) {
+  const auto start = offset_;
+  offset_ += count;
+  if (source.start_ < source.end_) {
+    paragraph_->source_mappings_.push_back({source, {start, offset_}});
+  }
+}
+
 void MarkdownLayoutInlineBuilder::AppendTextRun(std::string_view text,
                                                 Range range,
                                                 const tttext::Style& style) {
@@ -173,7 +181,7 @@ void MarkdownLayoutInlineBuilder::AppendTextRun(std::string_view text,
         builder_.tree_, paragraph_, std::string(text), &style);
     last_text_->SetSourceRange(range);
   }
-  offset_ += std::count_if(text.begin(), text.end(), IsUtf8StartByte);
+  Advance(range, std::count_if(text.begin(), text.end(), IsUtf8StartByte));
 }
 
 void MarkdownLayoutInlineBuilder::AppendObject(
@@ -184,7 +192,7 @@ void MarkdownLayoutInlineBuilder::AppendObject(
       &style);
   run->SetSourceRange(node.GetSourceRange());
   if (!run->IsGhost()) {
-    ++offset_;
+    Advance(node.GetSourceRange(), 1);
     auto& paragraph_style = paragraph_->paragraph_style_;
     paragraph_style.SetLineHeightInPxAtLeast(
         paragraph_style.GetLineHeightInPx());
