@@ -140,49 +140,66 @@ public class SVGDrawable
       executor = renderExecutor != null ? renderExecutor : DEFAULT_WORKER;
     }
 
-    private void execute(Runnable task) {
-      try {
-        executor.execute(() -> {
-          // A direct executor or CallerRunsPolicy must not rasterize on UI.
-          if (Looper.myLooper() == Looper.getMainLooper()) {
-            DEFAULT_WORKER.execute(task);
-          } else {
-            task.run();
-          }
-        });
-      } catch (RejectedExecutionException rejected) {
-        DEFAULT_WORKER.execute(task);
-      }
-    }
-
     void record() {
-      int width = getBounds().width();
-      int height = getBounds().height();
+      final int width = getBounds().width();
+      final int height = getBounds().height();
       if (mPlayback != this || recording || mHasAnimations || width <= 0 ||
           height <= 0) {
         return;
       }
       recording = true;
-      execute(() -> {
-        if (mPlayback != this) {
-          return;
+      Runnable task = new Runnable() {
+        @Override
+        public void run() {
+          // A direct executor or CallerRunsPolicy must not rasterize on UI.
+          if (Looper.myLooper() == Looper.getMainLooper()) {
+            DEFAULT_WORKER.execute(this);
+          } else {
+            recordOnWorker(width, height);
+          }
         }
-        SVGRender render = new SVGRender();
-        render.setColor(color);
-        SVGRender.SVGSession session = render.createSession(content);
-        if (!session.isValid()) {
-          session.close();
-          main.post(() -> recording = false);
-          return;
+      };
+      try {
+        executor.execute(task);
+      } catch (RejectedExecutionException rejected) {
+        DEFAULT_WORKER.execute(task);
+      }
+    }
+
+    private void recordOnWorker(final int width, final int height) {
+      if (mPlayback != this) {
+        return;
+      }
+      final SVGRender render = new SVGRender();
+      render.setColor(color);
+      final SVGRender.SVGSession session = render.createSession(content);
+      if (!session.isValid()) {
+        session.close();
+        main.post(new Runnable() {
+          @Override
+          public void run() {
+            recording = false;
+          }
+        });
+        return;
+      }
+      if (session.hasAnimations()) {
+        main.post(new Runnable() {
+          @Override
+          public void run() {
+            attachAnimation(render, session);
+          }
+        });
+        return;
+      }
+      final RecordingImages images = new RecordingImages(cache);
+      final SVGRender.SVGRenderResult result =
+          images.record(render, session, new Rect(0, 0, width, height));
+      main.post(new Runnable() {
+        @Override
+        public void run() {
+          publish(width, height, result, images);
         }
-        if (session.hasAnimations()) {
-          main.post(() -> attachAnimation(render, session));
-          return;
-        }
-        RecordingImages images = new RecordingImages(cache);
-        SVGRender.SVGRenderResult result =
-            images.record(render, session, new Rect(0, 0, width, height));
-        main.post(() -> publish(width, height, result, images));
       });
     }
 
@@ -207,10 +224,20 @@ public class SVGDrawable
       if (mImages != null) {
         mImages.close();
       }
-      mImages = loader == null ? null : new ImageResources((url, callback) -> {
-        request(url);
-        callback.onFailed();
-      }, cache);
+      if (loader == null) {
+        mImages = null;
+      } else {
+        SVGRender.ResourceManager provider = new SVGRender.ResourceManager() {
+          @Override
+          public void requestBitMap(String url,
+                                    SVGRender.BitmapRequestCallBack callback) {
+            // Report a synchronous miss. The loader refreshes the player on completion.
+            request(url);
+            callback.onFailed();
+          }
+        };
+        mImages = new ImageResources(provider, cache);
+      }
       render.setResourceManager(mImages);
     }
 
@@ -271,10 +298,15 @@ public class SVGDrawable
     }
 
     @Override
-    public void onSuccess(Bitmap bitmap) {
-      Playback playback = owner.get();
+    public void onSuccess(final Bitmap bitmap) {
+      final Playback playback = owner.get();
       if (playback != null && done.compareAndSet(false, true)) {
-        playback.main.post(() -> playback.loaded(href, bitmap));
+        playback.main.post(new Runnable() {
+          @Override
+          public void run() {
+            playback.loaded(href, bitmap);
+          }
+        });
       }
     }
 
