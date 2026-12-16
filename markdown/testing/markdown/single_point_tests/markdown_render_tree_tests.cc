@@ -2259,5 +2259,99 @@ TEST(MarkdownRenderTreeTest, CopiesNestedPrefixesBeforeTruncatedText) {
   EXPECT_EQ(tree->GetText({0, 100}), "2. i) " + std::string("first\n", end));
 }
 
+std::string DrawnTextWithColor(const MarkdownRenderTree& tree,
+                               MarkdownContext* context, uint32_t color,
+                               int32_t count = RenderNode::kAllChars) {
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree.Draw(&canvas, context, count);
+  canvas.EndPaint();
+  std::string result;
+  for (const auto& op : canvas.GetJson()[0].GetArray()) {
+    if (op.HasMember("text") &&
+        op["painter"]["fill_color"].GetUint() == color) {
+      result += op["text"].GetString();
+    }
+  }
+  return result;
+}
+
+TEST(MarkdownRenderTreeTest, AppliesStyleAcrossParagraphsTableCellsAndLists) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource(
+      "首甲\n\n# 标\n\n> 引\n\n|乙|丙|\n|-|-|\n|**丁**|戊|\n\n- 己尾",
+      context.get());
+  ASSERT_EQ(tree->GetRoot()->GetCharRange().end_, 10);
+  const auto bounds = tree->GetTextBoundingRect({1, 9});
+  auto style = MarkdownStyleReader::ReadBaseStyle({}, nullptr, context.get());
+  style.color_ = 0xff125689;
+  tree->ApplyStyleInRange(style, {1, 9});
+  EXPECT_EQ(DrawnTextWithColor(*tree, context.get(), style.color_),
+            "甲标引乙丙丁戊己");
+  EXPECT_EQ(DrawnTextWithColor(*tree, context.get(), style.color_, 7),
+            "甲标引乙丙丁");
+  EXPECT_EQ(tree->GetTextBoundingRect({1, 9}), bounds);
+  EXPECT_EQ(tree->GetText({0, 10}), "首甲\n标\n引\n乙 丙\n丁 戊\n- 己尾\n");
+}
+
+TEST(MarkdownRenderTreeTest, KeepsStyleOverridesLocalToRenderResult) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* p = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "ABCDE");
+  layout.Layout({300, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  auto other = layout.BuildRenderTree();
+  auto style = MarkdownStyleReader::ReadBaseStyle({}, nullptr, context.get());
+  style.color_ = 0xff123456;
+  tree->ApplyStyleInRange(style, {0, 4});
+  style.color_ = 0xff654321;
+  tree->ApplyStyleInRange(style, {1, 3});
+  tree->ApplyStyleInRange(style, {4, 4});
+  EXPECT_EQ(DrawnTextWithColor(*tree, context.get(), 0xff123456), "AD");
+  EXPECT_TRUE(DrawnTextWithColor(*other, context.get(), 0xff123456).empty());
+  EXPECT_TRUE(DrawnTextWithColor(*other, context.get(), 0xff654321).empty());
+  EXPECT_EQ(DrawnTextWithColor(*tree, context.get(), 0xff654321), "BC");
+}
+
+TEST(MarkdownRenderTreeTest, LayersRangeColorsOnTruncatedParagraph) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("ABCDEFGHIJ\n\nhidden"), style, context.get());
+  layout->Layout({90, 200, 1, context.get()});
+  auto tree = layout->BuildRenderTree();
+  const auto end = tree->GetRoot()->GetCharRange().end_;
+  ASSERT_GT(end, 2);
+  ASSERT_LT(end, 10);
+  auto text = MarkdownStyleReader::ReadBaseStyle({}, nullptr, context.get());
+  auto background = text;
+  text.color_ = 0xff123456;
+  background.background_color_ = 0xffabcdef;
+  tree->ApplyStyleInRange(text, {1, 100});
+  tree->ApplyStyleInRange(background, {1, 100});
+  EXPECT_EQ(DrawnTextWithColor(*tree, context.get(), text.color_),
+            std::string("BCDEFGHIJ", end - 1));
+
+  MockMarkdownResourceLoader loader;
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 2);
+  canvas.EndPaint();
+  const auto bounds = tree->GetTextBoundingRect({1, 2});
+  int backgrounds = 0;
+  for (const auto& op : canvas.GetJson()[0].GetArray()) {
+    if (std::string_view(op["op"].GetString()) == "rect" &&
+        op["painter"]["fill_color"].GetUint() == background.background_color_) {
+      ++backgrounds;
+      EXPECT_FLOAT_EQ(op["rect"]["left"].GetFloat(), bounds.GetLeft());
+      EXPECT_FLOAT_EQ(op["rect"]["right"].GetFloat(), bounds.GetRight());
+    }
+  }
+  EXPECT_EQ(backgrounds, 1);
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing

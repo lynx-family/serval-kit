@@ -11,6 +11,7 @@
 
 #include "markdown/element/markdown_attachments.h"
 #include "markdown/element/markdown_drawable.h"
+#include "markdown/parser/embed/markdown_parser_embed.h"
 
 namespace serval::markdown {
 namespace {
@@ -237,6 +238,17 @@ std::string MarkdownRenderTree::GetText(Range range) const {
         }
       });
   return text;
+}
+
+void MarkdownRenderTree::ApplyStyleInRange(const MarkdownBaseStylePart& style,
+                                           Range range) {
+  auto run_style = std::make_shared<tttext::Style>();
+  // Font selection is already fixed by shaping.
+  MarkdownParserEmbed::SetTextStyle(nullptr, style, run_style.get());
+  VisitParagraphs(paragraphs_, range,
+                  [&](RenderParagraph* paragraph, Range local) {
+                    paragraph->style_overrides_.push_back({local, run_style});
+                  });
 }
 
 MarkdownRenderTree::TextBounds MarkdownRenderTree::GetTextBounds(

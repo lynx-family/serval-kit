@@ -16,6 +16,7 @@
 #include "markdown/render/markdown_render_block.h"
 #include "markdown/render/markdown_render_node.h"
 #include "markdown/render/markdown_render_paragraph.h"
+#include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_marco.h"
 
 namespace serval::markdown {
@@ -67,6 +68,10 @@ class L_EXPORT MarkdownRenderTree {
   // Document [start, end) in laid-out characters. Include list markers at
   // item starts and paragraph or cell separators at complete paragraph ends.
   std::string GetText(Range range) const;
+
+  // Apply text and background colors to laid-out document chars [start, end).
+  // Overrides belong to this render result and do not trigger layout.
+  void ApplyStyleInRange(const MarkdownBaseStylePart& style, Range range);
 
   // Document [start, end) in laid-out characters. Line boxes are in page
   // coordinates after scrolling and clipping, in document order.

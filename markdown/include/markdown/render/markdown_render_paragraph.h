@@ -101,6 +101,11 @@ class RenderParagraph final : public RenderNode {
     float width_{0};
   };
 
+  struct StyleOverride {
+    Range range_;
+    std::shared_ptr<const tttext::Style> style_;
+  };
+
   void DrawContent(tttext::ICanvasHelper* canvas, MarkdownContext* context,
                    int32_t max_char_count) const override;
   void DrawAttachments(tttext::ICanvasHelper* canvas, MarkdownContext* context,
@@ -109,6 +114,7 @@ class RenderParagraph final : public RenderNode {
   // Region lines refer to the paragraph. Destroy the region first.
   std::shared_ptr<tttext::Paragraph> paragraph_;
   std::shared_ptr<tttext::LayoutRegion> region_;
+  std::vector<StyleOverride> style_overrides_;
   std::vector<InlineAttachment> inline_attachments_;
   std::vector<AttachmentFragment> fixed_attachments_;
   std::vector<AttachmentFragment> relative_attachments_;

@@ -268,6 +268,7 @@ class MarkdownParserEmbed {
   friend class MarkdownConverter;
   friend class MarkdownLayoutTreeBuilder;
   friend class MarkdownLayoutInlineBuilder;
+  friend class MarkdownRenderTree;
 };
 }  // namespace serval::markdown
 

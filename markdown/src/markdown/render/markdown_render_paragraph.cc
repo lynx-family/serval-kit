@@ -129,6 +129,14 @@ void RenderParagraph::DrawContent(tttext::ICanvasHelper* canvas,
   const int32_t end =
       max_char_count >= range.end_ ? kAllChars : max_char_count - range.start_;
   DrawAttachments(canvas, context, AttachmentLayer::kBackground, end);
+  // Multiple render trees built from one layout share the Textra paragraph.
+  if (!style_overrides_.empty()) {
+    paragraph_->SaveStyle();
+    for (const auto& item : style_overrides_) {
+      const auto [from, to] = item.range_;
+      paragraph_->ApplyStyleInRange(*item.style_, from, to - from);
+    }
+  }
   tttext::LayoutDrawer drawer(canvas);
   if (end == kAllChars) {
     drawer.DrawLayoutPage(region_.get());
@@ -143,6 +151,9 @@ void RenderParagraph::DrawContent(tttext::ICanvasHelper* canvas,
       drawer.DrawTextLine(line, 0,
                           std::min(limit, line->GetEndCharPos()) - start);
     }
+  }
+  if (!style_overrides_.empty()) {
+    paragraph_->RestoreStyle();
   }
   const auto origin = GetOrigin();
   for (const auto& view : block_views_) {
