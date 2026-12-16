@@ -32,7 +32,13 @@ void MarkdownViewMeasurer::SetEventListener(
 }
 
 void MarkdownViewMeasurer::SetContent(std::string_view content) {
+  source_offsets_ = {};
   content_ = content;
+  NeedsMeasure();
+}
+
+void MarkdownViewMeasurer::SetUtf16Content(std::u16string_view content) {
+  content_ = U16StringToU8(content, &source_offsets_);
   NeedsMeasure();
 }
 
@@ -114,9 +120,11 @@ void MarkdownViewMeasurer::InitialDocument() {
   auto new_document = std::make_shared<MarkdownDocument>(context_);
   new_document->InheritState(document_.get());
   document_ = std::move(new_document);
-  document_->SetMarkdownContent(content_);
+  document_->SetMarkdownContent(content_, source_offsets_);
   document_->SetContentID(content_id_);
-  document_->SetMarkdownContentRange({content_start_, content_end_});
+  document_->SetMarkdownContentRange(
+      {source_offsets_.ToCodePoint(content_start_),
+       source_offsets_.ToCodePoint(content_end_)});
   document_->SetMaxLines(text_max_lines_);
   document_->SetStyle(style_);
   document_->AllowBreakAroundPunctuation(break_around_punctuation_);

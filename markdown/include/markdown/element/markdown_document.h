@@ -21,6 +21,7 @@
 #include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_marco.h"
+#include "markdown/utils/markdown_string_utils.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
 
 namespace serval::markdown {
@@ -68,8 +69,10 @@ class L_EXPORT MarkdownDocument {
         loader_(loader),
         touch_state_(MarkdownTouchState::kNone) {}
   const std::string& GetMarkdownContent() const { return markdown_content_; }
-  void SetMarkdownContent(std::string_view content) {
+  void SetMarkdownContent(std::string_view content,
+                          const Utf16SourceOffsets& offsets = {}) {
     markdown_content_ = content;
+    source_offsets_ = offsets;
   }
   const std::string& GetContentID() const { return content_id_; }
   void SetContentID(std::string_view id) { content_id_ = id; }
@@ -204,6 +207,7 @@ class L_EXPORT MarkdownDocument {
 
  private:
   std::string markdown_content_;
+  Utf16SourceOffsets source_offsets_;
   std::string content_id_;
   Range content_range_{0, std::numeric_limits<int32_t>::max()};
   float max_width_{std::numeric_limits<float>::max()};

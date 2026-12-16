@@ -15,7 +15,6 @@
 #include "markdown/platform/android/markdown_platform_android.h"
 #include "markdown/platform/android/markdown_run_delegate.h"
 #include "markdown/utils/markdown_screen_metrics.h"
-#include "markdown/utils/markdown_string_utils.h"
 #include "markdown/view/markdown_view.h"
 
 namespace serval::markdown {
@@ -249,10 +248,7 @@ std::shared_ptr<MarkdownDrawable> AndroidMarkdownMeasurer::LoadFormula(
       env, env->NewLocalRef(measurer_ref_.Get()));
   if (!owner.Get())
     return nullptr;
-  const auto utf16 = U8StringToU16(formula);
-  android::ScopedLocalJavaRef<jstring> text(
-      env, env->NewString(reinterpret_cast<const jchar*>(utf16.data()),
-                          static_cast<jsize>(utf16.size())));
+  auto text = android::NewJavaString(env, formula);
   android::ScopedLocalJavaRef<jfloatArray> metrics(env, env->NewFloatArray(3));
   const auto id =
       env->CallIntMethod(owner.Get(), methods_.load_formula_, text.Get(),

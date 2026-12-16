@@ -33,6 +33,7 @@ class MarkdownViewMeasurer {
   void SetEventListener(MarkdownEventListener* event_listener);
 
   void SetContent(std::string_view content);
+  void SetUtf16Content(std::u16string_view content);
   void SetContentID(std::string_view id);
   void SetContentRange(Range range);
   int32_t GetContentStart() const { return content_start_; }
@@ -67,6 +68,7 @@ class MarkdownViewMeasurer {
  private:
   std::shared_ptr<MarkdownDocument> document_;
   std::string content_;
+  Utf16SourceOffsets source_offsets_;
   std::string content_id_;
   MarkdownStyle style_{};
   int32_t text_max_lines_{-1};
