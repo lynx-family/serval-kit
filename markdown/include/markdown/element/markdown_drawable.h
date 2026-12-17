@@ -4,6 +4,9 @@
 
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_DRAWABLE_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_DRAWABLE_H_
+#include <cstdint>
+#include <string>
+
 #include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_definition.h"
 #include "markdown/utils/markdown_textlayout_headers.h"
@@ -49,6 +52,12 @@ class MarkdownDrawable : public tttext::RunDelegate {
  protected:
   virtual MeasureResult OnMeasure(MeasureSpec spec) = 0;
   MeasureResult measure_result_{};
+};
+
+struct MarkdownImage {
+  std::string url_;
+  int32_t char_index_;
+  MarkdownDrawable* image_;  // Owned by the image run, possibly via a caption.
 };
 
 class MarkdownBackgroundDrawable : public MarkdownDrawable {

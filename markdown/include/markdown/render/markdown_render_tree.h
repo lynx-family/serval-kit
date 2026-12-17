@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "markdown/element/markdown_drawable.h"
 #include "markdown/render/markdown_render_block.h"
 #include "markdown/render/markdown_render_node.h"
 #include "markdown/render/markdown_render_paragraph.h"
@@ -53,6 +54,22 @@ class L_EXPORT MarkdownRenderTree {
   // Append paragraph-local mappings in document order during tree construction.
   void AppendSourceMappings(Range paragraph,
                             const std::vector<SourceMapping>& mappings);
+
+  struct Link {
+    Range range_;
+    std::string url_;
+    std::string title_;
+    const RenderParagraph* paragraph_;
+
+    L_EXPORT std::string GetContent() const;
+  };
+
+  // Document order and global offsets, limited to laid-out characters.
+  // Paragraph and image pointers belong to this render result.
+  const std::vector<Link>& GetLinks() const { return links_; }
+  const std::vector<MarkdownImage>& GetImages() const { return images_; }
+  void AddLink(Link link) { links_.push_back(std::move(link)); }
+  void AddImage(MarkdownImage image) { images_.push_back(std::move(image)); }
 
   // Attach after building the tree. Fixed ranges are distributed immediately.
   // Negative endpoints count back from the visible prefix at Draw time,
@@ -121,6 +138,8 @@ class L_EXPORT MarkdownRenderTree {
   std::string source_content_;
   std::string source_content_id_;
   std::vector<SourceMapping> source_mappings_;
+  std::vector<Link> links_;
+  std::vector<MarkdownImage> images_;
   std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
   std::vector<RenderParagraph*> fixed_attachment_paragraphs_;
   std::vector<size_t> relative_attachment_indices_;

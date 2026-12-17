@@ -226,12 +226,26 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
       if (index >= count) {
         break;
       }
+      if (object.image_) {
+        tree.AddImage(
+            {*object.image_url_, range.start_ + index, object.image_});
+      }
       placeholders.push_back({index, object.is_block_view_, object.alt_text_});
     }
     auto* paragraph = tree.AppendChild<RenderParagraph>(
         block, rect, paragraph_, region_, range, GetContentOrigin(),
         block_views_, truncation_, std::move(placeholders));
-    tree.AppendSourceMappings(paragraph->GetCharRange(), source_mappings_);
+    tree.AppendSourceMappings(range, source_mappings_);
+    for (const auto& link : links_) {
+      if (link.range_.start_ >= count) {
+        continue;
+      }
+      tree.AddLink({{range.start_ + link.range_.start_,
+                     range.start_ + std::min(link.range_.end_, count)},
+                    link.url_,
+                    link.title_,
+                    paragraph});
+    }
     for (const auto& attachment : inline_attachments_) {
       paragraph->AddInlineAttachment(attachment);
     }

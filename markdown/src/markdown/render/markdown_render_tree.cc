@@ -289,4 +289,9 @@ void MarkdownRenderTree::Draw(tttext::ICanvasHelper* canvas,
   }
 }
 
+std::string MarkdownRenderTree::Link::GetContent() const {
+  const auto start = paragraph_->GetCharRange().start_;
+  return paragraph_->GetText({range_.start_ - start, range_.end_ - start});
+}
+
 }  // namespace serval::markdown

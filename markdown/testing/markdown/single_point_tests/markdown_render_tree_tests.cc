@@ -1041,6 +1041,11 @@ TEST(MarkdownRenderTreeTest, LoadsStyledImageUsingTheLayoutContext) {
   context->SetResourceLoader(&loader);
   tree.Layout({120, 100, -1, context.get()});
   auto result = tree.BuildRenderTree();
+  ASSERT_EQ(result->GetImages().size(), 1u);
+  const auto& loaded = result->GetImages().front();
+  EXPECT_EQ(loaded.url_, "invalid");
+  EXPECT_EQ(loaded.char_index_, 0);
+  EXPECT_EQ(loaded.image_->GetAdvance(), 24);  // The caption is wider.
   ASSERT_EQ(result->GetNodeCount(), 2u);
   const auto* text = static_cast<const RenderParagraph*>(result->GetNode(1));
   ASSERT_EQ(text->GetRegion()->GetLineCount(), 1u);
@@ -2903,6 +2908,80 @@ TEST(MarkdownRenderTreeTest, SkipsOnlyBlockReplacementsInTextBounds) {
   EXPECT_FALSE(tree->GetTextBoundingRect({1, 2}).IsEmpty());
   EXPECT_EQ(tree->GetTextLineBoundingRect({0, 2}),
             tree->GetTextLineBoundingRect({1, 2}));
+}
+
+TEST(MarkdownRenderTreeTest, CollectsLinksAndImagesInDocumentOrder) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto tree = RenderSource(
+      "前😀[甲![图示](pic)](url \"说明\")\n\n"
+      "|a|[乙](cell)|\n|-|-|\n|![图](pic)|b|\n\n[丙](url)",
+      context.get());
+  const auto& links = tree->GetLinks();
+  ASSERT_EQ(links.size(), 3u);
+  EXPECT_EQ(links[0].url_, "url");
+  EXPECT_EQ(links[0].title_, "说明");
+  EXPECT_EQ(links[0].range_.start_, 2);
+  EXPECT_EQ(links[0].range_.end_, 4);
+  EXPECT_EQ(links[0].GetContent(), "甲图示");
+  EXPECT_EQ(links[1].url_, "cell");
+  EXPECT_EQ(links[1].range_.start_, 5);
+  EXPECT_EQ(links[1].range_.end_, 6);
+  EXPECT_EQ(links[1].GetContent(), "乙");
+  EXPECT_FALSE(tree->GetTextBoundingRect(links[1].range_).IsEmpty());
+  EXPECT_EQ(links[2].url_, "url");
+  EXPECT_EQ(links[2].range_.start_, 8);
+  EXPECT_EQ(links[2].GetContent(), "丙");
+
+  const auto& images = tree->GetImages();
+  ASSERT_EQ(images.size(), 2u);
+  EXPECT_EQ(images[0].url_, "pic");
+  EXPECT_EQ(images[0].char_index_, 3);
+  EXPECT_EQ(images[1].url_, "pic");
+  EXPECT_EQ(images[1].char_index_, 6);
+  EXPECT_EQ(static_cast<MockImage*>(images[1].image_)->src_, "pic");
+}
+
+TEST(MarkdownRenderTreeTest, SkipsFailedImagesAndOtherPlaceholders) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto tree = RenderSource(
+      "![失败](invalid)![按钮](inlineview://id)$x$[[ref]]![成功](ok)",
+      context.get());
+  ASSERT_EQ(tree->GetImages().size(), 1u);
+  EXPECT_EQ(tree->GetImages()[0].url_, "ok");
+  EXPECT_EQ(tree->GetImages()[0].char_index_, 3);
+}
+
+TEST(MarkdownRenderTreeTest, ClipsLinksAndImagesToEachLayoutResult) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownParserDiscount parser;
+  auto style = MarkdownStyleReader::ReadStyle({}, &loader, context.get());
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse(
+          "首\n\n[ABCDEFGHIJ](first)![图](pic)[末](second)\n\n[尾](last)"),
+      style, context.get());
+  layout->Layout({70, 200, 2, context.get()});
+  auto limited = layout->BuildRenderTree();
+  const auto end = limited->GetRoot()->GetCharRange().end_;
+  ASSERT_GT(end, 1);
+  ASSERT_LT(end, 11);
+  layout->Layout({500, 200, -1, context.get()});
+  auto full = layout->BuildRenderTree();
+  ASSERT_EQ(full->GetLinks().size(), 3u);
+  EXPECT_EQ(full->GetLinks()[0].GetContent(), "ABCDEFGHIJ");
+  ASSERT_EQ(full->GetImages().size(), 1u);
+  EXPECT_EQ(full->GetImages()[0].char_index_, 11);
+  ASSERT_EQ(limited->GetLinks().size(), 1u);
+  EXPECT_EQ(limited->GetLinks()[0].range_.start_, 1);
+  EXPECT_EQ(limited->GetLinks()[0].range_.end_, end);
+  EXPECT_EQ(limited->GetLinks()[0].GetContent(),
+            std::string("ABCDEFGHIJ", end - 1));
+  EXPECT_TRUE(limited->GetImages().empty());
 }
 
 }  // namespace

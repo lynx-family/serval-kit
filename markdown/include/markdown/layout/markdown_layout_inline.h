@@ -36,11 +36,15 @@ class LayoutViewSlot final : public tttext::RunDelegate {
 
 struct LayoutObject {
   uint32_t char_index_;
-  bool is_block_view_;
+  bool is_block_view_{false};
   std::shared_ptr<MarkdownDrawable> drawable_;
   // Full-width views use a separate slot. Block replacements draw in the run.
   tttext::RunDelegate* block_slot_{nullptr};
   std::string alt_text_;
+  // Borrow the original URL from the placeholder and the loaded image from
+  // the run. A caption wraps the image before the run is measured.
+  const std::string* image_url_{nullptr};
+  MarkdownDrawable* image_{nullptr};
 };
 
 class LayoutInline : public LayoutNode {
@@ -123,9 +127,10 @@ class LayoutPlaceholder final : public LayoutInline {
 
  private:
   std::shared_ptr<MarkdownDrawable> CreateDrawable(
-      const LayoutConstraints& limits, std::string& alt_text) const;
+      const LayoutConstraints& limits, LayoutObject& object) const;
   static std::shared_ptr<MarkdownDrawable> LoadImage(
-      const Image& image, const LayoutConstraints& limits);
+      const Image& image, const LayoutConstraints& limits,
+      LayoutObject& object);
 };
 
 }  // namespace serval::markdown
