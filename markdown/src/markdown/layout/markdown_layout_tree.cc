@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <utility>
 
+#include "markdown/element/markdown_context.h"
+#include "markdown/parser/markdown_resource_loader.h"
+
 namespace serval::markdown {
 
 MarkdownLayoutTree::MarkdownLayoutTree() {
@@ -21,7 +24,19 @@ const LayoutBox& MarkdownLayoutTree::Layout(
   if (!truncation_view_id_.empty()) {
     limits.truncation_view_id_ = truncation_view_id_.c_str();
   }
-  return GetRoot()->Layout(limits);
+  const auto& box = GetRoot()->Layout(limits);
+  custom_cursor_.reset();
+  if (!cursor_style_.custom_cursor_.empty()) {
+    if (auto* loader = limits.context_->GetResourceLoader()) {
+      custom_cursor_ = loader->LoadInlineView(
+          cursor_style_.custom_cursor_.c_str(), limits.width_, limits.height_);
+      if (custom_cursor_) {
+        custom_cursor_->Measure({.width_ = limits.width_,
+                                 .width_mode_ = tttext::LayoutMode::kAtMost});
+      }
+    }
+  }
+  return box;
 }
 
 void MarkdownLayoutTree::Align(PointF origin) {
@@ -35,6 +50,7 @@ std::unique_ptr<MarkdownRenderTree> MarkdownLayoutTree::BuildRenderTree(
   auto tree = std::make_unique<MarkdownRenderTree>(
       box.border_rect_, root->GetCharRange(), root->GetOrigin(), source_content,
       source_content_id);
+  tree->SetTypewriterCursor(cursor_style_, custom_cursor_);
   if (!box.placed_) {
     return tree;
   }

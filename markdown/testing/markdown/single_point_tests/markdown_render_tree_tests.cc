@@ -2984,5 +2984,101 @@ TEST(MarkdownRenderTreeTest, ClipsLinksAndImagesToEachLayoutResult) {
   EXPECT_TRUE(limited->GetImages().empty());
 }
 
+TEST(MarkdownRenderTreeTest, UsesTargetCharacterFontSizeForTypewriterCursor) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  auto* p = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  p->paragraph_style_.SetLineHeightInPxExact(40);
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "甲")
+      ->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "乙丙")
+      ->style_.SetTextSize(22);
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "丁")
+      ->style_.SetTextSize(14);
+  layout.Layout({200, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  const auto frame = tree->PrepareTypewriterFrame(context.get(), 1, true);
+  ASSERT_TRUE(frame.cursor_);
+  const auto second = tree->PrepareTypewriterFrame(context.get(), 2, true);
+  EXPECT_EQ(second.cursor_, frame.cursor_);
+  const auto rect = tree->GetTextCharBoundingRect({1, 2}).front();
+  EXPECT_EQ(frame.cursor_rect_.GetLeft(), rect.GetLeft());
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), frame);
+  canvas.EndPaint();
+  const auto& ops = canvas.GetJson()[0];
+  ASSERT_EQ(ops.Size(), 2u);
+  EXPECT_STREQ(ops[0]["text"].GetString(), "甲");
+  EXPECT_STREQ(ops[1]["text"].GetString(), "…");
+  EXPECT_FLOAT_EQ(ops[1]["painter"]["text_size"].GetFloat(), 22);
+  const auto last = tree->PrepareTypewriterFrame(context.get(), 3, true);
+  const auto end = tree->PrepareTypewriterFrame(context.get(), 4, false);
+  EXPECT_NE(last.cursor_, frame.cursor_);
+  EXPECT_EQ(end.cursor_, last.cursor_);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), end);
+  canvas.EndPaint();
+  const auto& final_ops = canvas.GetJson()[0];
+  EXPECT_FLOAT_EQ(
+      final_ops[final_ops.Size() - 1]["painter"]["text_size"].GetFloat(), 14);
+  EXPECT_FALSE(tree->PrepareTypewriterFrame(context.get(), 4, true).cursor_);
+  EXPECT_FALSE(MarkdownRenderTree()
+                   .PrepareTypewriterFrame(context.get(), 1, false)
+                   .cursor_);
+}
+
+TEST(MarkdownRenderTreeTest, CursorFollowsScrollAndSkipsBlockViews) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id,
+                                                     float width,
+                                                     float height) override {
+      return LoadImage(id, width, 16, width, height, 0);
+    }
+  } loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto tree =
+      RenderSource("甲乙丙丁\n\n![](blockview://card)\n\n戊", context.get());
+  auto* root = tree->GetRoot();
+  const auto target = tree->GetTextCharBoundingRect({2, 3}).front();
+  root->scroll_x_ = true;
+  root->viewport_rect_ = {0, 0, target.GetLeft(), 100};
+  EXPECT_FALSE(tree->PrepareTypewriterFrame(context.get(), 2, true).cursor_);
+  root->scroll_x_offset_ = -target.GetLeft();
+  const auto frame = tree->PrepareTypewriterFrame(context.get(), 2, true);
+  ASSERT_TRUE(frame.cursor_);
+  EXPECT_EQ(frame.cursor_rect_.GetLeft(), 0);
+  EXPECT_EQ(frame.clip_, root->viewport_rect_);
+  root->scroll_x_ = false;
+  EXPECT_FALSE(tree->PrepareTypewriterFrame(context.get(), 4, true).cursor_);
+  EXPECT_TRUE(tree->PrepareTypewriterFrame(context.get(), 5, true).cursor_);
+}
+
+TEST(MarkdownRenderTreeTest, TypewriterEndsAtLastLaidOutCharacter) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("甲乙丙丁戊己庚辛"), style, context.get());
+  layout->Layout({70, 100, 1, context.get()});
+  auto tree = layout->BuildRenderTree();
+  const auto end = tree->GetRoot()->GetCharRange().end_;
+  ASSERT_GT(end, 0);
+  ASSERT_LT(end, 8);
+  const auto frame = tree->PrepareTypewriterFrame(context.get(), end, false);
+  ASSERT_TRUE(frame.cursor_);
+  EXPECT_EQ(frame.cursor_rect_.GetLeft(),
+            tree->GetTextCharBoundingRect({end - 1, end}).front().GetRight());
+  EXPECT_FALSE(tree->PrepareTypewriterFrame(context.get(), end, true).cursor_);
+  layout->SetTypewriterCursorStyle({"missing", MarkdownVerticalAlign::kTop});
+  layout->Layout({300, 100, -1, context.get()});
+  auto missing = layout->BuildRenderTree();
+  EXPECT_FALSE(missing->PrepareTypewriterFrame(context.get(), 1, true).cursor_);
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing

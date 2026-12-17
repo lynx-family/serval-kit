@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -114,6 +115,32 @@ class L_EXPORT MarkdownRenderTree {
   void Draw(tttext::ICanvasHelper* canvas, MarkdownContext* context,
             int32_t max_char_count = RenderNode::kAllChars) const;
 
+  struct TypewriterFrame {
+    int32_t max_char_count_;
+    RectF cursor_rect_{};  // Page coordinates after scrolling.
+    std::shared_ptr<MarkdownDrawable> cursor_{};
+    std::optional<RectF> clip_{};
+
+    // Use the same host origin as MarkdownLayoutTree::Align.
+    void AlignCursor(PointF document_origin = {}) const {
+      if (cursor_) {
+        cursor_->Align(document_origin.x_ + cursor_rect_.GetLeft(),
+                       document_origin.y_ + cursor_rect_.GetTop());
+      }
+    }
+  };
+
+  void SetTypewriterCursor(const MarkdownTypewriterCursorStylePart& style,
+                           std::shared_ptr<MarkdownDrawable> custom_cursor);
+  // The cursor follows the next laid-out character. At the end of a stream
+  // it stays to the right of the final character until content is complete.
+  // Prepare again after scrolling. Drawing a prepared frame never measures.
+  TypewriterFrame PrepareTypewriterFrame(MarkdownContext* context,
+                                         int32_t max_char_count,
+                                         bool content_complete);
+  void Draw(tttext::ICanvasHelper* canvas, MarkdownContext* context,
+            const TypewriterFrame& frame) const;
+
   // Only blocks can contain children. Paragraphs own their inline runs.
   template <typename T, typename... Args>
   T* AppendChild(RenderBlock* parent, const RectF& rect, Args&&... args) {
@@ -129,6 +156,7 @@ class L_EXPORT MarkdownRenderTree {
     return static_cast<RenderParagraph*>(nodes_[paragraph.GetId()].get());
   }
   void AppendNode(RenderBlock& parent, std::unique_ptr<RenderNode> node);
+  void PrepareDefaultCursor(MarkdownContext* context, float text_size);
   std::vector<RectF> GetTextRects(Range range,
                                   MarkdownSelection::RectType type) const;
   void DistributeAttachment(size_t index, Range range, bool relative,
@@ -144,6 +172,10 @@ class L_EXPORT MarkdownRenderTree {
   std::vector<RenderParagraph*> fixed_attachment_paragraphs_;
   std::vector<size_t> relative_attachment_indices_;
   const RenderParagraph* truncation_paragraph_{nullptr};
+  MarkdownVerticalAlign cursor_align_{MarkdownVerticalAlign::kBaseline};
+  bool use_default_cursor_{true};
+  float cursor_text_size_{0};
+  std::shared_ptr<MarkdownDrawable> cursor_;
 };
 
 }  // namespace serval::markdown

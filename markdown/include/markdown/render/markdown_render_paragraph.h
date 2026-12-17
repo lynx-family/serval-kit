@@ -112,6 +112,7 @@ class RenderParagraph final : public RenderNode {
   Range HitTestContent(PointF local, CharRangeType type) const override;
   int32_t GetCharIndexByPoint(PointF local) const;
   Range GetSentenceRange(int32_t index) const;
+  uint32_t FirstLineForChar(uint32_t index) const;
   std::vector<Placeholder>::const_iterator FirstPlaceholder(
       int32_t start) const;
   void VisitParagraphs(Range range,

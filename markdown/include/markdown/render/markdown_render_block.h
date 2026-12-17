@@ -77,6 +77,9 @@ class RenderBlock final : public RenderNode {
 
   void AppendChild(RenderNode* child);
   Range HitTestContent(PointF local, CharRangeType type) const override;
+  void ApplyViewport(TextViewport& viewport) const;
+  const RenderParagraph* FindParagraph(int32_t index,
+                                       TextViewport& viewport) const;
   template <typename Visitor>
   void VisitChildrenInRange(Range range, Visitor visit) const;
   void AppendText(Range range, std::string& text,

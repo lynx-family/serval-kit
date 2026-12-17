@@ -10,6 +10,7 @@
 
 #include "markdown/element/markdown_attachments.h"
 #include "markdown/element/markdown_drawable.h"
+#include "markdown/element/markdown_run_delegates.h"
 #include "markdown/parser/embed/markdown_parser_embed.h"
 
 namespace serval::markdown {
@@ -267,7 +268,17 @@ void MarkdownRenderTree::DistributeAttachment(
 void MarkdownRenderTree::Draw(tttext::ICanvasHelper* canvas,
                               MarkdownContext* context,
                               int32_t max_char_count) const {
+  Draw(canvas, context, TypewriterFrame{max_char_count});
+}
+
+void MarkdownRenderTree::Draw(tttext::ICanvasHelper* canvas,
+                              MarkdownContext* context,
+                              const TypewriterFrame& frame) const {
+  const auto max_char_count = frame.max_char_count_;
   UpdateTruncationBounds(max_char_count);
+  if (!use_default_cursor_ && cursor_) {
+    cursor_->SetBounds(frame.cursor_rect_);
+  }
   const auto visible_end =
       std::min(max_char_count, GetRoot()->GetCharRange().end_);
   const auto resolve = [visible_end](int32_t index) {
@@ -287,11 +298,103 @@ void MarkdownRenderTree::Draw(tttext::ICanvasHelper* canvas,
   for (auto* paragraph : touched) {
     paragraph->relative_attachments_.clear();
   }
+  if (frame.cursor_) {
+    canvas->Save();
+    if (frame.clip_) {
+      const auto& clip = *frame.clip_;
+      canvas->ClipRect(clip.GetLeft(), clip.GetTop(), clip.GetRight(),
+                       clip.GetBottom(), true);
+    }
+    frame.cursor_->Draw(canvas, frame.cursor_rect_.GetLeft(),
+                        frame.cursor_rect_.GetTop());
+    canvas->Restore();
+  }
 }
 
 std::string MarkdownRenderTree::Link::GetContent() const {
   const auto start = paragraph_->GetCharRange().start_;
   return paragraph_->GetText({range_.start_ - start, range_.end_ - start});
+}
+
+void MarkdownRenderTree::SetTypewriterCursor(
+    const MarkdownTypewriterCursorStylePart& style,
+    std::shared_ptr<MarkdownDrawable> custom_cursor) {
+  cursor_align_ = style.vertical_align_;
+  use_default_cursor_ = style.custom_cursor_.empty();
+  cursor_ = std::move(custom_cursor);
+}
+
+void MarkdownRenderTree::PrepareDefaultCursor(MarkdownContext* context,
+                                              float text_size) {
+  if (cursor_ && cursor_text_size_ == text_size) {
+    return;
+  }
+  tttext::Style style;
+  style.SetFontDescriptor(
+      tttext::FontDescriptor{{}, tttext::FontStyle::Normal(), 0});
+  style.SetTextSize(text_size);
+  style.SetForegroundColor(tttext::TTColor(tttext::TTColor::BLACK));
+  cursor_ = MarkdownTextDelegate::FromText(context, "…", style);
+  cursor_->Measure({.width_mode_ = tttext::LayoutMode::kAtMost});
+  cursor_text_size_ = text_size;
+}
+
+MarkdownRenderTree::TypewriterFrame MarkdownRenderTree::PrepareTypewriterFrame(
+    MarkdownContext* context, int32_t max_char_count, bool content_complete) {
+  TypewriterFrame frame{max_char_count};
+  const auto end = GetRoot()->GetCharRange().end_;
+  const bool at_end = max_char_count >= end;
+  if (max_char_count <= 0 || end == 0 || (at_end && content_complete) ||
+      (!use_default_cursor_ && !cursor_)) {
+    return frame;
+  }
+
+  // The next character already accounts for wrapping and paragraph changes.
+  const auto index = at_end ? end - 1 : max_char_count;
+  RenderNode::TextViewport viewport;
+  const auto* paragraph = GetRoot()->FindParagraph(index, viewport);
+  const auto local = index - paragraph->GetCharRange().start_;
+  const auto object = paragraph->FirstPlaceholder(local);
+  if (object != paragraph->placeholders_.end() &&
+      object->char_index_ == local && object->is_block_view_) {
+    return frame;
+  }
+  const auto* line =
+      paragraph->GetRegion()->GetLine(paragraph->FirstLineForChar(local));
+  float bounds[4];
+  line->GetCharBoundingRect(bounds, local);
+  const auto [left, top, width, height] = bounds;
+  if (use_default_cursor_) {
+    // Textra includes the previous run's end in QueryStyle. Query the
+    // character's trailing boundary so a style change applies immediately.
+    tttext::Style style;
+    line->GetParagraph()->QueryStyle(local + 1, &style);
+    PrepareDefaultCursor(context, style.GetTextSize());
+  }
+  const auto cursor_height = cursor_->GetDescent() - cursor_->GetAscent();
+  float y = line->GetLineBaseLine() + cursor_->GetAscent();
+  switch (cursor_align_) {
+    case MarkdownVerticalAlign::kTop:
+      y = line->GetLineTop();
+      break;
+    case MarkdownVerticalAlign::kBottom:
+      y = line->GetLineBottom() - cursor_height;
+      break;
+    case MarkdownVerticalAlign::kCenter:
+      y = line->GetLineTop() + (line->GetLineHeight() - cursor_height) / 2;
+      break;
+    default:
+      break;
+  }
+  const auto origin = paragraph->GetPageOrigin();
+  const float x = origin.x_ + viewport.scroll_x + left + (at_end ? width : 0);
+  const RectF rect{x, origin.y_ + y, cursor_->GetAdvance(), cursor_height};
+  if (!viewport.Clip(rect).IsEmpty()) {
+    frame.cursor_ = cursor_;
+    frame.cursor_rect_ = rect;
+    frame.clip_ = viewport.clip;
+  }
+  return frame;
 }
 
 }  // namespace serval::markdown

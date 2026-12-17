@@ -198,6 +198,7 @@ std::unique_ptr<MarkdownLayoutTree> MarkdownLayoutTreeBuilder::Build(
     return nullptr;
   }
   auto tree = std::make_unique<MarkdownLayoutTree>();
+  tree->SetTypewriterCursorStyle(style.typewriter_cursor_.typewriter_cursor_);
   const auto& truncation = style.truncation_.truncation_;
   if (truncation.truncation_type_ == MarkdownTruncationType::kView) {
     tree->SetTruncationViewId(truncation.content_);

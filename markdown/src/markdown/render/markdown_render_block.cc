@@ -13,6 +13,7 @@
 #include "markdown/draw/markdown_path.h"
 #include "markdown/element/markdown_context.h"
 #include "markdown/layout/markdown_layout_block.h"
+#include "markdown/render/markdown_render_paragraph.h"
 #include "markdown/style/markdown_style_value.h"
 
 namespace serval::markdown {
@@ -190,8 +191,7 @@ void RenderBlock::VisitParagraphs(Range range,
   });
 }
 
-void RenderBlock::VisitTextBounds(Range range, TextViewport viewport,
-                                  const LineVisitor& visit) const {
+void RenderBlock::ApplyViewport(TextViewport& viewport) const {
   if (viewport.type == RectType::kSelection &&
       (clip_to_viewport_ || scroll_x_)) {
     // This viewport moves with its ancestors, but not with its own content.
@@ -203,6 +203,24 @@ void RenderBlock::VisitTextBounds(Range range, TextViewport viewport,
   if (scroll_x_) {
     viewport.scroll_x += scroll_x_offset_;
   }
+}
+
+const RenderParagraph* RenderBlock::FindParagraph(
+    int32_t index, TextViewport& viewport) const {
+  ApplyViewport(viewport);
+  const RenderParagraph* result = nullptr;
+  VisitChildrenInRange({index, index + 1}, [&](const RenderNode& child, Range) {
+    result = child.GetType() == RenderNodeType::kParagraph
+                 ? static_cast<const RenderParagraph*>(&child)
+                 : static_cast<const RenderBlock&>(child).FindParagraph(
+                       index, viewport);
+  });
+  return result;
+}
+
+void RenderBlock::VisitTextBounds(Range range, TextViewport viewport,
+                                  const LineVisitor& visit) const {
+  ApplyViewport(viewport);
   VisitChildrenInRange(range, [&](const RenderNode& child, Range overlap) {
     child.VisitTextBounds(overlap, viewport, visit);
   });

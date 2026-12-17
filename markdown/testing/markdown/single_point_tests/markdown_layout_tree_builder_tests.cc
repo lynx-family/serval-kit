@@ -1666,6 +1666,7 @@ class AlignedObject final : public MockImage {
   void Align(float x, float y) override { origins_.push_back({x, y}); }
   void SetBounds(RectF bounds) override { bounds_ = bounds; }
   MeasureResult OnMeasure(MeasureSpec spec) override {
+    ++measure_count_;
     spec_ = spec;
     if (spec.width_mode_ == tttext::LayoutMode::kDefinite) {
       width_ = spec.width_;
@@ -1674,6 +1675,7 @@ class AlignedObject final : public MockImage {
   }
 
   float load_width_;
+  int measure_count_{0};
   MeasureSpec spec_;
   std::vector<PointF> origins_;
   RectF bounds_;
@@ -2432,6 +2434,101 @@ TEST(MarkdownLayoutTreeBuilderTest, FormulaFallbackDrawsOriginalDelimiters) {
     tree->Layout({300, 100, -1, context.get()});
     EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), source);
   }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, TypewriterUsesNextCharacterThenFinalRight) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = MakeStyle();
+  style.normal_text_.base_.font_size_ = 10;
+  style.normal_text_.base_.line_height_ = 24;
+  style.root_.block_.padding_left_ = 3;
+  style.typewriter_cursor_.typewriter_cursor_ = {"cursor",
+                                                 MarkdownVerticalAlign::kTop};
+  MarkdownParserDiscount parser;
+  auto layout = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲乙丙丁"),
+                                                 style, context.get());
+  layout->Layout({23, 200, -1, context.get()});
+  layout->Align({30, 40});
+  auto tree = layout->BuildRenderTree();
+  ASSERT_EQ(loader.objects_.size(), 1u);
+  const auto& cursor = loader.objects_.front();
+  EXPECT_EQ(cursor->src_, "cursor");
+  EXPECT_EQ(cursor->load_width_, 23);
+  EXPECT_EQ(cursor->spec_.width_, 23);
+  EXPECT_EQ(cursor->spec_.width_mode_, tttext::LayoutMode::kAtMost);
+  EXPECT_EQ(cursor->spec_.height_mode_, tttext::LayoutMode::kIndefinite);
+  MockMarkdownCanvas canvas(&loader);
+  auto draw = [&](int step, bool complete) {
+    auto frame = tree->PrepareTypewriterFrame(context.get(), step, complete);
+    frame.AlignCursor({30, 40});
+    canvas.StartPaint();
+    tree->Draw(&canvas, context.get(), frame);
+    canvas.EndPaint();
+    EXPECT_EQ(cursor->bounds_, frame.cursor_rect_);
+    return frame.cursor_rect_;
+  };
+  EXPECT_TRUE(draw(0, false).IsEmpty());
+  // Only 10px remain on line one. A 12px cursor still starts at 乙.
+  EXPECT_EQ(draw(1, true), RectF(13, 0, 12, 20));
+  EXPECT_EQ(draw(2, true), RectF(3, 24, 12, 20));
+  const auto& ops = canvas.GetJson()[0];
+  const auto& last = ops[ops.Size() - 1];
+  ASSERT_STREQ(last["op"].GetString(), "image");
+  EXPECT_STREQ(last["src"].GetString(), "cursor");
+  EXPECT_EQ(last["rect"]["left"].GetFloat(), 3);
+  EXPECT_EQ(last["rect"]["top"].GetFloat(), 24);
+  EXPECT_EQ(draw(4, false), RectF(23, 24, 12, 20));
+  EXPECT_EQ(draw(10, false), RectF(23, 24, 12, 20));
+  EXPECT_TRUE(draw(4, true).IsEmpty());
+  EXPECT_EQ(cursor->origins_,
+            (std::vector<PointF>{{43, 40}, {33, 64}, {53, 64}, {53, 64}}));
+  EXPECT_EQ(cursor->measure_count_, 1);
+  EXPECT_EQ(loader.objects_.size(), 1u);
+  draw(1, false);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 1);
+  canvas.EndPaint();
+  EXPECT_TRUE(cursor->bounds_.IsEmpty());
+  EXPECT_EQ(canvas.GetResult().find("cursor"), std::string::npos);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, AlignsCursorInNextParagraphAndTableCell) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = MakeStyle();
+  style.normal_text_.base_.line_height_ = 32;
+  style.normal_text_.base_.paragraph_space_ = 6;
+  auto& cursor_style = style.typewriter_cursor_.typewriter_cursor_;
+  cursor_style.custom_cursor_ = "cursor";
+  MarkdownParserDiscount parser;
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("甲\n\n乙\n\n|a|b|\n|-|-|\n|c|d|"), style, context.get());
+  layout->Layout({300, 500, -1, context.get()});
+  auto tree = layout->BuildRenderTree();
+  ASSERT_EQ(loader.objects_.size(), 1u);
+  const auto* second = static_cast<const LayoutParagraph*>(
+      layout->GetRoot()->GetFirstChild()->GetNext());
+  const auto* line = second->GetFirstLine();
+  const auto rect = tree->GetTextBoundingRect({1, 2});
+  auto cursor_top = [&](MarkdownVerticalAlign align) {
+    cursor_style.vertical_align_ = align;
+    tree->SetTypewriterCursor(cursor_style, loader.objects_.front());
+    auto frame = tree->PrepareTypewriterFrame(context.get(), 1, true);
+    EXPECT_EQ(frame.cursor_rect_.GetLeft(), rect.GetLeft());
+    return frame.cursor_rect_.GetTop();
+  };
+  EXPECT_EQ(cursor_top(MarkdownVerticalAlign::kBaseline),
+            rect.GetTop() + line->GetLineBaseLine() - 13);
+  EXPECT_EQ(cursor_top(MarkdownVerticalAlign::kCenter),
+            rect.GetTop() + (rect.GetHeight() - 20) / 2);
+  EXPECT_EQ(cursor_top(MarkdownVerticalAlign::kBottom), rect.GetBottom() - 20);
+  EXPECT_EQ(cursor_top(MarkdownVerticalAlign::kTop), rect.GetTop());
+  const auto cell = tree->PrepareTypewriterFrame(context.get(), 3, true);
+  const auto next = tree->GetTextBoundingRect({3, 4});
+  EXPECT_EQ(cell.cursor_rect_, RectF(next.GetLeft(), next.GetTop(), 12, 20));
 }
 
 }  // namespace

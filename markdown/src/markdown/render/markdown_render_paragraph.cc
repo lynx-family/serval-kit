@@ -128,18 +128,23 @@ void RenderParagraph::AppendText(Range range, std::string& text,
   }
 }
 
-template <typename Visitor>
-void RenderParagraph::VisitLineRects(uint32_t start, uint32_t end,
-                                     RectType type, Visitor visit) const {
+uint32_t RenderParagraph::FirstLineForChar(uint32_t index) const {
   uint32_t first = 0, last = region_->GetLineCount();
   while (first < last) {
     const auto mid = first + (last - first) / 2;
-    if (region_->GetLine(mid)->GetEndCharPos() <= start) {
+    if (region_->GetLine(mid)->GetEndCharPos() <= index) {
       first = mid + 1;
     } else {
       last = mid;
     }
   }
+  return first;
+}
+
+template <typename Visitor>
+void RenderParagraph::VisitLineRects(uint32_t start, uint32_t end,
+                                     RectType type, Visitor visit) const {
+  const auto first = FirstLineForChar(start);
   auto object = FirstPlaceholder(start);
   for (uint32_t i = first; i < region_->GetLineCount(); ++i) {
     const auto* line = region_->GetLine(i);
