@@ -193,7 +193,7 @@ class L_EXPORT MarkdownRenderTree {
   std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
   std::vector<RenderParagraph*> fixed_attachment_paragraphs_;
   std::vector<size_t> relative_attachment_indices_;
-  const RenderParagraph* truncation_paragraph_{nullptr};
+  RenderParagraph* truncation_paragraph_{nullptr};
   MarkdownVerticalAlign cursor_align_{MarkdownVerticalAlign::kBaseline};
   bool use_default_cursor_{true};
   float cursor_text_size_{0};

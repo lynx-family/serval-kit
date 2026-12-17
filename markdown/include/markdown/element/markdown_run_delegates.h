@@ -287,6 +287,12 @@ class BlockViewWrapper : public MarkdownDrawable {
 
   void Align(float x, float y) override { delegate_->Align(ContentLeft(x), y); }
 
+  void SetBounds(RectF bounds) override {
+    bounds.SetLeft(ContentLeft(bounds.GetLeft()));
+    bounds.SetWidth(delegate_->GetAdvance());
+    delegate_->SetBounds(bounds);
+  }
+
   void Draw(tttext::ICanvasHelper* canvas, float x, float y) override {
     delegate_->Draw(canvas, ContentLeft(x), y);
   }
@@ -363,6 +369,7 @@ class ImageWithCaption final : public MarkdownDrawable {
         caption_position_(position),
         align_(align) {}
   void Align(float x, float y) override;
+  void SetBounds(RectF bounds) override;
   void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
 
  private:

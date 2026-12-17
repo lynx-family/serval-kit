@@ -43,6 +43,8 @@ class RenderNode {
   // The rect is relative to the parent. Page coordinates exclude scrolling.
   const RectF& GetRect() const { return rect_; }
   PointF GetPageOrigin() const { return page_origin_; }
+  // Current page position of the node. Its own scroll moves only its content.
+  PointF GetGlobalOffset() const { return global_offset_; }
   // Snapshot of this rect's top left in host coordinates at Align time.
   PointF GetOrigin() const { return origin_; }
 
@@ -57,10 +59,7 @@ class RenderNode {
 
   // The point is in parent coordinates. Results use document indices.
   using CharRangeType = MarkdownSelection::CharRangeType;
-  Range HitTest(PointF point, CharRangeType type) const {
-    point.Translate(-rect_.GetLeft(), -rect_.GetTop());
-    return HitTestContent(point, type);
-  }
+  Range HitTest(PointF point, CharRangeType type) const;
 
   const RenderBlock* GetParent() const { return parent_; }
   const RenderNode* GetPrevious() const;
@@ -86,11 +85,14 @@ class RenderNode {
 
  protected:
   using RectType = MarkdownSelection::RectType;
-  // Range queries descend in document order. Only geometry queries carry
-  // the accumulated scroll translation and the fixed clip in page coordinates.
+  RectF ToPageRect(RectF rect) const {
+    rect.Offset(global_offset_.x_, global_offset_.y_);
+    return rect;
+  }
+
+  // Intersection of ancestor clips in page coordinates.
   struct TextViewport {
     RectType type{RectType::kSelection};
-    float scroll_x{0};
     std::optional<RectF> clip{};
 
     // Keep fully clipped lines and nested viewports on the nearest edge.
@@ -114,11 +116,16 @@ class RenderNode {
         char_range_(char_range),
         rect_(rect),
         page_origin_{rect.GetLeft(), rect.GetTop()},
+        global_offset_(page_origin_),
         origin_(origin) {}
 
  private:
   friend class MarkdownRenderTree;
   friend class RenderBlock;
+
+  void UpdateGlobalOffset(PointF parent_offset) const {
+    global_offset_ = parent_offset + PointF{rect_.GetLeft(), rect_.GetTop()};
+  }
 
   bool DrawIfVisible(tttext::ICanvasHelper* canvas, MarkdownContext* context,
                      int32_t max_char_count) const {
@@ -138,7 +145,8 @@ class RenderNode {
   virtual void DrawContent(tttext::ICanvasHelper* canvas,
                            MarkdownContext* context,
                            int32_t max_char_count) const = 0;
-  virtual Range HitTestContent(PointF local, CharRangeType type) const = 0;
+  virtual void UpdateContentPosition() const = 0;
+  virtual Range HitTestPagePoint(PointF point, CharRangeType type) const = 0;
   // The separator belongs to the last complete paragraph in this subtree.
   virtual void AppendText(Range range, std::string& text,
                           char separator) const = 0;
@@ -155,6 +163,7 @@ class RenderNode {
   Range char_range_;
   RectF rect_;
   PointF page_origin_;
+  mutable PointF global_offset_;
   PointF origin_;
 };
 

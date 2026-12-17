@@ -357,6 +357,13 @@ void ImageWithCaption::Align(float x, float y) {
   image_->Align(x + ContentLeft(image_->GetAdvance()), y + ImageTop());
 }
 
+void ImageWithCaption::SetBounds(RectF bounds) {
+  const auto width = image_->GetAdvance();
+  image_->SetBounds({bounds.GetLeft() + ContentLeft(width),
+                     bounds.GetTop() + ImageTop(), width,
+                     image_->GetDescent() - image_->GetAscent()});
+}
+
 void ImageWithCaption::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
   image_->Draw(canvas, x + ContentLeft(image_->GetAdvance()), y + ImageTop());
   const float text_x_offset = x + ContentLeft(region_->GetPageWidth());

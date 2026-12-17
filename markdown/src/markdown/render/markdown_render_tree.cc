@@ -87,7 +87,6 @@ void MarkdownRenderTree::ApplyRootStyle(const LayoutBlock& root) {
 void MarkdownRenderTree::AppendNode(RenderBlock& parent,
                                     std::unique_ptr<RenderNode> node) {
   node->id_ = nodes_.size();
-  node->page_origin_ += parent.GetPageOrigin();
   if (node->GetType() == RenderNodeType::kParagraph) {
     auto* paragraph = static_cast<RenderParagraph*>(node.get());
     if (paragraph->GetTruncationView()) {
@@ -108,8 +107,7 @@ const RenderBlock* MarkdownRenderTree::GetScrollableRegionByPoint(
   // Reverse paint order puts nested viewports ahead of their ancestors.
   for (auto it = scrollable_regions_.rbegin(); it != scrollable_regions_.rend();
        ++it) {
-    const auto viewport = (*it)->GetPageViewport();
-    if (viewport.clip->Contains(point.x_, point.y_)) {
+    if ((*it)->IsPointInViewport(point)) {
       return *it;
     }
   }
@@ -184,14 +182,9 @@ void MarkdownRenderTree::UpdateTruncationBounds(int32_t max_char_count) const {
   if (!truncation_paragraph_) {
     return;
   }
-  const auto& view = *truncation_paragraph_->GetTruncationView();
-  RectF bounds;
-  if (max_char_count >= truncation_paragraph_->GetCharRange().end_) {
-    const auto origin = truncation_paragraph_->GetPageOrigin();
-    bounds = view.rect_;
-    bounds.Offset(origin.x_, origin.y_);
-  }
-  view.drawable_->SetBounds(bounds);
+  truncation_paragraph_->truncation_visible_ =
+      max_char_count >= truncation_paragraph_->GetCharRange().end_;
+  truncation_paragraph_->UpdateTruncationBounds();
 }
 
 std::string MarkdownRenderTree::GetText(Range range) const {
@@ -444,9 +437,8 @@ MarkdownRenderTree::TypewriterFrame MarkdownRenderTree::PrepareTypewriterFrame(
     default:
       break;
   }
-  const auto origin = paragraph->GetPageOrigin();
-  const float x = origin.x_ + viewport.scroll_x + left + (at_end ? width : 0);
-  const RectF rect{x, origin.y_ + y, cursor_->GetAdvance(), cursor_height};
+  const auto rect = paragraph->ToPageRect(
+      {left + (at_end ? width : 0), y, cursor_->GetAdvance(), cursor_height});
   if (!viewport.Clip(rect).IsEmpty()) {
     frame.cursor_ = cursor_;
     frame.cursor_rect_ = rect;

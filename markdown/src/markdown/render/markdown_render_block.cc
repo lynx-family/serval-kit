@@ -56,6 +56,13 @@ const RenderNode* RenderNode::GetNext() const {
   return parent_->GetChild(index_in_parent_ + 1);
 }
 
+Range RenderNode::HitTest(PointF point, CharRangeType type) const {
+  if (parent_) {
+    point += parent_->GetGlobalContentOffset();
+  }
+  return HitTestPagePoint(point, type);
+}
+
 RenderBlock::RenderBlock(const RectF& rect, const LayoutBlock& source)
     : RenderBlock(rect, source.GetCharRange(), source.GetOrigin()) {
   layout_block_id_ = source.GetId();
@@ -74,6 +81,8 @@ void RenderBlock::AppendChild(RenderNode* child) {
     child_order_ = ChildOrder::kOverlapping;
   }
   child->parent_ = this;
+  child->page_origin_ += GetPageOrigin();
+  child->UpdateGlobalOffset(GetGlobalContentOffset());
   child->index_in_parent_ = GetChildCount();
   children_.push_back(child);
 }
@@ -101,11 +110,8 @@ void RenderBlock::AddLineAttachment(PointF start, PointF end,
       line.width_, StyleValuePattern::kRawPx);
 }
 
-Range RenderBlock::HitTestContent(PointF local, CharRangeType type) const {
-  if (scroll_x_) {
-    local.x_ -= scroll_x_offset_;
-  }
-
+Range RenderBlock::HitTestPagePoint(PointF point, CharRangeType type) const {
+  const auto local = point - GetGlobalContentOffset();
   const bool row = child_order_ == ChildOrder::kTableRow;
   const bool ordered = child_order_ != ChildOrder::kOverlapping;
   const float pos = row ? local.x_ : local.y_;
@@ -152,7 +158,7 @@ Range RenderBlock::HitTestContent(PointF local, CharRangeType type) const {
       break;
     }
   }
-  return closest ? closest->HitTest(local, type) : Range{};
+  return closest ? closest->HitTestPagePoint(point, type) : Range{};
 }
 
 template <typename Visitor>
@@ -199,22 +205,19 @@ void RenderBlock::VisitParagraphs(Range range,
 void RenderBlock::ApplyViewport(TextViewport& viewport) const {
   if (viewport.type == RectType::kSelection &&
       (clip_to_viewport_ || scroll_x_)) {
-    // This viewport moves with its ancestors, but not with its own content.
-    const auto origin = GetPageOrigin();
-    auto clip = viewport_rect_;
-    clip.Offset(origin.x_ + viewport.scroll_x, origin.y_);
-    viewport.clip = viewport.Clip(clip);
-  }
-  if (scroll_x_) {
-    viewport.scroll_x += scroll_x_offset_;
+    viewport.clip = viewport.Clip(ToPageRect(viewport_rect_));
   }
 }
 
-RenderNode::TextViewport RenderBlock::GetPageViewport() const {
-  const auto* parent = GetParent();
-  auto viewport = parent ? parent->GetPageViewport() : TextViewport{};
-  ApplyViewport(viewport);
-  return viewport;
+bool RenderBlock::IsPointInViewport(PointF point) const {
+  for (auto* block = this; block; block = block->GetParent()) {
+    if ((block->clip_to_viewport_ || block->scroll_x_) &&
+        !block->ToPageRect(block->viewport_rect_)
+             .Contains(point.x_, point.y_)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 float RenderBlock::MinScrollXOffset() const {
@@ -229,9 +232,21 @@ bool RenderBlock::CanScrollX(float delta_x) const {
 }
 
 bool RenderBlock::ApplyScrollXOffset(float offset) {
-  const auto previous = scroll_x_offset_;
-  scroll_x_offset_ = std::clamp(offset, MinScrollXOffset(), 0.f);
-  return scroll_x_offset_ != previous;
+  offset = std::clamp(offset, MinScrollXOffset(), 0.f);
+  if (offset == scroll_x_offset_) {
+    return false;
+  }
+  scroll_x_offset_ = offset;
+  UpdateContentPosition();
+  return true;
+}
+
+void RenderBlock::UpdateContentPosition() const {
+  const auto offset = GetGlobalContentOffset();
+  for (const auto* child : children_) {
+    child->UpdateGlobalOffset(offset);
+    child->UpdateContentPosition();
+  }
 }
 
 bool RenderBlock::StartScrollInertia(float velocity_x) {

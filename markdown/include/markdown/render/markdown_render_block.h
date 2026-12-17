@@ -74,6 +74,9 @@ class RenderBlock final : public RenderNode {
 
   // Signed content translation in pixels. Negative values move content left.
   float GetScrollXOffset() const { return scroll_x_offset_; }
+  PointF GetGlobalContentOffset() const {
+    return GetGlobalOffset() + PointF{scroll_x_offset_, 0};
+  }
   bool CanScrollX(float delta_x) const;
   // Always interrupts inertia. Returns whether the clamped offset changed.
   bool SetScrollXOffset(float offset) {
@@ -98,13 +101,14 @@ class RenderBlock final : public RenderNode {
 
   float MinScrollXOffset() const;
   bool ApplyScrollXOffset(float offset);
+  void UpdateContentPosition() const override;
   float scroll_x_offset_{0};
   float scroll_x_velocity_{0};
 
   void AppendChild(RenderNode* child);
-  Range HitTestContent(PointF local, CharRangeType type) const override;
+  Range HitTestPagePoint(PointF point, CharRangeType type) const override;
   void ApplyViewport(TextViewport& viewport) const;
-  TextViewport GetPageViewport() const;
+  bool IsPointInViewport(PointF point) const;
   const RenderParagraph* FindParagraph(int32_t index,
                                        TextViewport& viewport) const;
   template <typename Visitor>

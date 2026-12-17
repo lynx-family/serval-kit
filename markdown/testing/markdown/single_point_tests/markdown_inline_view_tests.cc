@@ -5,6 +5,7 @@
 #include <memory>
 
 #include "gtest/gtest.h"
+#include "markdown/parser/builder/markdown_layout_tree_builder.h"
 #include "markdown/style/markdown_style_reader.h"
 #include "markdown/view/markdown_view_measurer.h"
 #include "markdown/view/markdown_view_renderer.h"
@@ -50,6 +51,11 @@ class InlineViewResourceLoader final : public MockMarkdownResourceLoader {
                                                    float max_width,
                                                    float max_height) override {
     return view_;
+  }
+
+  MarkdownReplacementView LoadReplacementView(void*, int32_t, float,
+                                              float) override {
+    return {view_, "replacement"};
   }
 
   std::shared_ptr<AlignedInlineView> view_ =
@@ -135,6 +141,38 @@ TEST(MarkdownInlineViewRenderTest, TableScrollUpdatesBoundsWithoutLayout) {
   EXPECT_FLOAT_EQ(loader.view_->position_.y_, layout_position.y_);
   EXPECT_EQ(loader.view_->measure_count_, measure_count);
   EXPECT_EQ(loader.view_->align_count_, align_count);
+}
+
+TEST(MarkdownInlineViewRenderTest, ScrollPreservesBlockAndReplacementGeometry) {
+  for (bool replacement : {false, true}) {
+    InlineViewResourceLoader loader;
+    auto context = CreateTestMarkdownSharedContext();
+    context->SetResourceLoader(&loader);
+    MarkdownLayoutTree layout;
+    auto* root = layout.GetRoot();
+    root->scroll_x_ = true;
+    root->box_style_.min_width_ = 200;
+    root->box_style_.padding_.left_ = 10;
+    auto* p = layout.AppendChild<LayoutParagraph>(root);
+    if (replacement) {
+      MarkdownLayoutTreeBuilder::AppendPlaceholder(
+          layout, p, LayoutPlaceholder::Replacement{nullptr, 1, true});
+    } else {
+      MarkdownLayoutTreeBuilder::AppendPlaceholder(
+          layout, p, LayoutPlaceholder::InlineView{"card", true});
+    }
+    layout.Layout({100, 100, -1, context.get()});
+    layout.Align({30, 50});
+    auto tree = layout.BuildRenderTree();
+    const auto& view = *loader.view_;
+    const auto origin = view.position_ - PointF{30, 50};
+    // A narrow replacement centers in its slot. A block view spans the page.
+    EXPECT_EQ(origin.x_, replacement ? 45 : 0);
+    ASSERT_TRUE(tree->GetRoot()->SetScrollXOffset(-15));
+    EXPECT_EQ(view.bounds_, RectF(origin.x_ - 15, origin.y_, 20, 30));
+    EXPECT_EQ(view.align_count_, 1);
+    EXPECT_EQ(view.measure_count_, 1);
+  }
 }
 
 class MarkdownInlineViewTest

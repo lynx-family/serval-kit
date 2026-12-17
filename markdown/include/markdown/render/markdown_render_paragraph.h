@@ -42,6 +42,8 @@ class RenderParagraph final : public RenderNode {
     int32_t char_index_;  // Paragraph-local placeholder position.
     bool is_block_view_;
     std::string alt_text_;
+    RectF bounds_;  // Relative to the paragraph content origin.
+    std::shared_ptr<MarkdownDrawable> drawable_;
   };
 
   RenderParagraph(const RectF& rect,
@@ -83,6 +85,9 @@ class RenderParagraph final : public RenderNode {
  private:
   friend class MarkdownRenderTree;
 
+  void UpdateContentPosition() const override;
+  void UpdateTruncationBounds() const;
+
   // The tree owns the style. Geometry and character positions are local to
   // this paragraph, while widths follow the continuous document-wide span.
   struct AttachmentFragment {
@@ -109,7 +114,7 @@ class RenderParagraph final : public RenderNode {
   void DrawAttachments(tttext::ICanvasHelper* canvas, MarkdownContext* context,
                        AttachmentLayer layer, int32_t end) const;
 
-  Range HitTestContent(PointF local, CharRangeType type) const override;
+  Range HitTestPagePoint(PointF point, CharRangeType type) const override;
   int32_t GetCharIndexByPoint(PointF local) const;
   Range GetSentenceRange(int32_t index) const;
   uint32_t FirstLineForChar(uint32_t index) const;
@@ -135,6 +140,7 @@ class RenderParagraph final : public RenderNode {
   std::vector<BlockViewPlacement> block_views_;
   std::shared_ptr<const TruncationPlacement> truncation_;
   std::vector<Placeholder> placeholders_;
+  bool truncation_visible_{true};
 };
 
 }  // namespace serval::markdown

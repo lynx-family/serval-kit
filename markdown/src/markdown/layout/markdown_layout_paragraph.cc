@@ -18,6 +18,15 @@
 namespace serval::markdown {
 namespace {
 
+// Full-width views use the slot's vertical position and the page's left edge.
+RectF ObjectBounds(const LayoutObject& object, PointF origin, float page_left) {
+  auto& drawable = *object.drawable_;
+  auto* slot = object.block_slot_;
+  return {slot ? page_left : origin.x_ + drawable.GetXOffset(),
+          origin.y_ + (slot ? slot->GetYOffset() : drawable.GetYOffset()),
+          drawable.GetAdvance(), drawable.GetDescent() - drawable.GetAscent()};
+}
+
 void LayoutIntoRegion(tttext::Paragraph& paragraph,
                       tttext::LayoutRegion& region, MarkdownContext& context,
                       tttext::TTTextContext& text_context) {
@@ -184,20 +193,12 @@ void LayoutParagraph::AlignContent(PointF document_origin) {
     if (object.char_index_ >= char_count) {
       break;
     }
-    auto& drawable = *object.drawable_;
-    auto* slot = object.block_slot_;
-    const PointF position =
-        slot ? PointF{document_origin.x_, origin.y_ + slot->GetYOffset()}
-             : PointF{origin.x_ + drawable.GetXOffset(),
-                      origin.y_ + drawable.GetYOffset()};
-    drawable.Align(position.x_, position.y_);
-    if (slot) {
+    const auto bounds = ObjectBounds(object, origin, document_origin.x_);
+    object.drawable_->Align(bounds.GetLeft(), bounds.GetTop());
+    if (object.block_slot_) {
       const auto index =
           range.start_ + static_cast<int32_t>(object.char_index_);
-      block_views_.push_back({index,
-                              {position.x_, position.y_, drawable.GetAdvance(),
-                               drawable.GetDescent() - drawable.GetAscent()},
-                              object.drawable_});
+      block_views_.push_back({index, bounds, object.drawable_});
     }
   }
   if (truncation_) {
@@ -220,6 +221,8 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
     rect.Offset(offset.x_, offset.y_);
     const auto range = GetCharRange();
     const auto count = range.end_ - range.start_;
+    // Full-width views start at page x=0, expressed in paragraph coordinates.
+    const float page_left = -(block->GetPageOrigin().x_ + rect.GetLeft());
     std::vector<RenderParagraph::Placeholder> placeholders;
     for (const auto& object : objects_) {
       const auto index = static_cast<int32_t>(object.char_index_);
@@ -230,7 +233,9 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
         tree.AddImage(
             {*object.image_url_, range.start_ + index, object.image_});
       }
-      placeholders.push_back({index, object.is_block_view_, object.alt_text_});
+      placeholders.push_back({index, object.is_block_view_, object.alt_text_,
+                              ObjectBounds(object, {}, page_left),
+                              object.drawable_});
     }
     auto* paragraph = tree.AppendChild<RenderParagraph>(
         block, rect, paragraph_, region_, range, GetContentOrigin(),

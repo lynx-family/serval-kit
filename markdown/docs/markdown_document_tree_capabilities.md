@@ -1,18 +1,18 @@
 # Markdown DOM Tree、Layout Tree、Render Tree 与 MarkdownDocument 能力对照
 
-基于 `p/ktz/markdown_new_dom_capi` 的 `d35c329` 及本次重排继承横滚偏移改动，2026-12-17。
+基于 `p/ktz/markdown_new_dom_capi` 的 `a021546` 及本次横滚更新节点全局偏移和 drawable 边界的改动，2026-12-17。
 
 **新树可以独立完成 Markdown 和纯文本解析、在给定宽高和行数限制下排版、整页绘制和按字符数绘制前缀。当前 View 仍使用 Document，直接切换会丢失文档查询和交互能力。** 最先要定的是字符编号规则。即使列表画面相同，链接起点、复制结果和动画步数也可能不同。
 
-在 321 项原有行为中，**🟢 214 项具备，🟡 49 项行为有差异，🟡 14 项部分具备，🔴 44 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 32 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
+在 321 项原有行为中，**🟢 215 项具备，🟡 49 项行为有差异，🟡 16 项部分具备，🔴 41 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 32 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
 
 | 范围 | 合计 | 🟢 具备 | 🟡 差异 | 🟡 部分 | 🔴 缺失 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 解析、样式、布局和资源（A–I） | 197 | 150 | 38 | 2 | 7 |
 | 文档查询与内容提取（J–L） | 49 | 35 | 4 | 2 | 8 |
 | 绘制、附件和动画度量（M–N） | 29 | 17 | 7 | 3 | 2 |
-| 滚动、视图和事件接入（O–R） | 46 | 12 | 0 | 7 | 27 |
-| **合计** | 321 | 214 | 49 | 14 | 44 |
+| 滚动、视图和事件接入（O–R） | 46 | 13 | 0 | 9 | 24 |
+| **合计** | 321 | 215 | 49 | 16 | 41 |
 
 ## 比较范围
 
@@ -27,7 +27,7 @@
 | --- | --- | --- |
 | DOM Tree | 纯文本逐行建段、块和行内语法树、源区间、链接标题、图片元数据、含定界符的公式原文 | 按 content-range 裁剪 |
 | Layout Tree | 嵌套布局盒、块节点对齐后的绝对坐标、已排版的字符范围和行数、段内源码映射、链接和块视图矩形 | 全文解析字符范围、逐行文本、按 ID 查询宿主对象 |
-| Render Tree | 整页绘制、按字符显示前缀、默认和自定义打字机光标、当前版本的原文和内容 ID、按全局或段内区间取文并展开替代文本、按全局区间修改文字颜色和背景色、按页面坐标查询字符下标和区间、源码与排版字符区间双向换算、全局链接和已加载图片、全局和段内文字附件、按区间查询字符框、选区行框和可见行框的外接矩形、节点绝对原点和块视图矩形快照、可横滚区域列表、视口裁剪、按点定位、横滚方向判断、偏移限幅、惯性滚动和重排时的偏移继承 | 选区交互与链接点击、逐行动画所需的几何数据、RegionView 分片接入 |
+| Render Tree | 整页绘制、按字符显示前缀、默认和自定义打字机光标、当前版本的原文和内容 ID、按全局或段内区间取文并展开替代文本、按全局区间修改文字颜色和背景色、按页面坐标查询字符下标和区间、源码与排版字符区间双向换算、全局链接和已加载图片、全局和段内文字附件、按区间查询字符框、选区行框和可见行框的外接矩形、节点实时全局偏移、绝对原点和块视图矩形快照、可横滚区域列表、视口裁剪、按点定位、横滚方向判断、偏移限幅、惯性滚动、重排时的偏移继承和横滚时段落内 drawable 的边界更新 | 选区交互与链接点击、逐行动画所需的几何数据、RegionView 分片接入 |
 
 ## 同输入实测
 
@@ -164,23 +164,23 @@
 
 [段落取框](../src/markdown/render/markdown_render_paragraph.cc#L132)时跳过已加载的块视图和块级替换视图。只选中块视图时，字符框和选区行框均返回空数组，外接矩形为空。若同一行的块视图两侧都有文字，则分别返回两侧的文字框。段内和全局文字附件沿用同一规则。列表首行起始和表格内已转成行内视图的对象仍参与取框。
 
-[GetTextCharBoundingRect](../src/markdown/render/markdown_render_tree.cc#L165) 接收全局已排字符区间 `[start, end)`。它按文档顺序逐行返回选中字符的包围框，查询单个字符可传 `[i, i + 1)`。上下沿取自 Textra 给出的字符范围。以[文字和图片混排](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1767)为例，行高为 36 时，单选文字得到高度 11，单选图片得到高度 20，整行选中时得到两者的外接矩形。
+[GetTextCharBoundingRect](../src/markdown/render/markdown_render_tree.cc#L217) 接收全局已排字符区间 `[start, end)`。它按文档顺序逐行返回选中字符的包围框，查询单个字符可传 `[i, i + 1)`。上下沿取自 Textra 给出的字符范围。以[文字和图片混排](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1767)为例，行高为 36 时，单选文字得到高度 11，单选图片得到高度 20，整行选中时得到两者的外接矩形。
 
-字符框使用页面坐标，叠加各层水平滚动偏移，保留[视口外的完整矩形](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1824)。空区间和排版截断后未排入的字符没有矩形。
+字符框使用段落的实时全局偏移转换到页面坐标，保留[视口外的完整矩形](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1837)。空区间和排版截断后未排入的字符没有矩形。
 
-[逐行矩形和外接矩形](../src/markdown/render/markdown_render_tree.cc#L170)共用取文的子节点区间查找逻辑。[滚动容器](../src/markdown/render/markdown_render_block.cc#L193)先按祖先的滚动偏移计算自身视口与已有裁剪区域的交集，再把自身滚动偏移加到子节点的偏移上。[段落](../src/markdown/render/markdown_render_paragraph.cc#L132)二分定位首个相交行，将行框转成页面坐标后逐行裁剪。完全移出视口的行保留在原位置，横向移出时宽度为零，纵向移出时高度为零，坐标落在最近的视口边缘。即使嵌套视口互不相交，结果仍按文档顺序保留这些空框。`GetTextBoundingRect` 只合并可见部分。取文和附件分发保留视口外的已排内容，见[跨子树区间测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2693)。
+[逐行矩形和外接矩形](../src/markdown/render/markdown_render_tree.cc#L222)共用取文的子节点区间查找逻辑。[滚动容器](../src/markdown/render/markdown_render_block.cc#L205)按当前全局偏移计算视口与祖先裁剪区域的交集，向下传递裁剪结果。[段落](../src/markdown/render/markdown_render_paragraph.cc#L205)二分定位首个相交行，使用自己的全局偏移将行框转成页面坐标后逐行裁剪。完全移出视口的行保留在原位置，横向移出时宽度为零，纵向移出时高度为零，坐标落在最近的视口边缘。即使嵌套视口互不相交，结果仍按文档顺序保留这些空框。`GetTextBoundingRect` 只合并可见部分。取文和附件分发保留视口外的已排内容，见[跨子树区间测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2693)。
 
 ### 从页面坐标查字符和区间（K04–K08、O08）
 
-[GetCharIndexByPoint](../src/markdown/render/markdown_render_tree.cc#L155) 和 [GetCharRangeByPoint](../src/markdown/render/markdown_render_tree.cc#L160) 使用与字符行框相同的页面坐标。没有可命中的文字时，分别返回 `-1` 和空区间 `[0, 0)`。[RenderNode](../include/markdown/render/markdown_render_node.h#L60) 逐层把触点转换到局部坐标。普通块优先比较纵向距离，距离相同再比较横向距离。绘制和命中共用[按绘制顺序保存的子节点数组](../include/markdown/render/markdown_render_block.h#L45)，数组扩容后[节点地址和兄弟顺序保持稳定](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L535)。互不重叠的纵向子节点用[二分查找](../src/markdown/render/markdown_render_block.cc#L127)定位，负外边距造成[子节点重叠](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2551)时逐个比较。段内按最近行定位，点在行尾外仍停在本行。
+[GetCharIndexByPoint](../src/markdown/render/markdown_render_tree.cc#L207) 和 [GetCharRangeByPoint](../src/markdown/render/markdown_render_tree.cc#L212) 使用与字符行框相同的页面坐标。没有可命中的文字时，分别返回 `-1` 和空区间 `[0, 0)`。[渲染节点](../src/markdown/render/markdown_render_block.cc#L113)向下传递同一页面触点，各自用当前全局偏移换算局部坐标。普通块优先比较纵向距离，距离相同再比较横向距离。绘制和命中共用[按绘制顺序保存的子节点数组](../include/markdown/render/markdown_render_block.h#L45)，数组扩容后[节点地址和兄弟顺序保持稳定](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L535)。互不重叠的纵向子节点用[二分查找](../src/markdown/render/markdown_render_block.cc#L139)定位，负外边距造成[子节点重叠](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2551)时逐个比较。段内按最近行定位，点在行尾外仍停在本行。
 
-Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_table.h#L43)和[单元格](../include/markdown/layout/markdown_layout_table.h#L62)。行节点按 X 坐标[二分查找单元格右边界](../src/markdown/render/markdown_render_block.cc#L127)，共用边界归左列。[内边距](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2485)归所在单元格，选定单元格后按 Y 坐标定位[格内段落](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2517)。
+Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_table.h#L43)和[单元格](../include/markdown/layout/markdown_layout_table.h#L62)。行节点按 X 坐标[二分查找单元格右边界](../src/markdown/render/markdown_render_block.cc#L139)，共用边界归左列。[内边距](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2485)归所在单元格，选定单元格后按 Y 坐标定位[格内段落](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2517)。
 
 表格行和普通块共用命中逻辑。二分定位后，跳过不含字符的子节点。触点落在空单元格时选横向最近的非空单元格，等距选左侧。整行无字符时跳过该行。选列耗时为 O(log n + k)，n 是列数，k 是查找过程中跳过的[连续空列](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2731)数。
 
 默认返回单字符区间 `[i, i + 1)`。`kWord` 沿用旧版的单字符行为。`kSentence` 按触点前后最近的句末符扩展，句末符属于前一句。`kParagraph` 返回命中段落的已排区间。图片和视图各占一个下标，复制时展开的替代文字不参与定位。见[中英文混排和占位符测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2632)和[纯文本空行测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2670)。
 
-[滚动容器](../src/markdown/render/markdown_render_block.cc#L98)逐层扣除水平滚动偏移，按已排内容定位字符。视口裁剪影响绘制和可见行框查询。比如第二列[只露出左侧内边距](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2575)时，点击该处仍能命中第二列的首字符，并可查询其字符框，此时选区行框贴在视口右边缘，宽度为零。命中范围止于排版截断处。见[嵌套滚动测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2601)和[截断测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2651)。
+[段落](../src/markdown/render/markdown_render_paragraph.cc#L32)从触点减去全局偏移，按已排内容定位字符。视口裁剪影响绘制和可见行框查询。比如第二列[只露出左侧内边距](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2575)时，点击该处仍能命中第二列的首字符，并可查询其字符框，此时选区行框贴在视口右边缘，宽度为零。命中范围止于排版截断处。见[嵌套滚动测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2614)和[截断测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2651)。
 
 ## 切换前优先核对
 
@@ -199,7 +199,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 
 ### 验证范围
 
-执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 432 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 64、LayoutTree 14、LayoutBlock 27、LayoutTable 10、RenderTree 98，共 229 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
+执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 438 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 68、LayoutTree 14、LayoutBlock 27、LayoutTable 10、RenderTree 99，共 234 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
 
 ## 分项统计与索引
 
@@ -219,8 +219,8 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | [L 链接、图片与曝光](#group-l) | 12 | 6 | 1 | 0 | 5 |
 | [M 整页绘制与外部附件](#group-m) | 11 | 7 | 3 | 1 | 0 |
 | [N 前缀绘制与动画度量](#group-n) | 18 | 10 | 4 | 2 | 2 |
-| [O 横向滚动](#group-o) | 10 | 7 | 0 | 1 | 2 |
-| [P 子视图与手势](#group-p) | 16 | 5 | 0 | 2 | 9 |
+| [O 横向滚动](#group-o) | 10 | 8 | 0 | 1 | 1 |
+| [P 子视图与手势](#group-p) | 16 | 5 | 0 | 4 | 7 |
 | [Q RegionView 分片](#group-q) | 10 | 0 | 0 | 2 | 8 |
 | [R View 接入与事件](#group-r) | 10 | 0 | 0 | 2 | 8 |
 
@@ -409,7 +409,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | F28 | 横向分隔线 | 🟢 具备 | 全框可选横线 | 非首行的上边 | [旧](../src/markdown/draw/markdown_drawer.cc#L293) [新](../src/markdown/parser/builder/markdown_layout_table_builder.cc#L82) |
 | F29 | 纵向分隔线 | 🟢 具备 | 全框可选纵线 | 非首列的左边 | [旧](../src/markdown/draw/markdown_drawer.cc#L301) [新](../src/markdown/parser/builder/markdown_layout_table_builder.cc#L103) |
 | F30 | 行底线模式 | 🟢 具备 | 每行下划线 | 行下边框 | [旧](../src/markdown/draw/markdown_drawer.cc#L310) [新](../src/markdown/parser/builder/markdown_layout_table_builder.cc#L67) |
-| F31 | 圆角裁剪 | 🟢 具备 | 扩展画布 ClipPath | 圆角表保留渲染块并裁剪 | [旧](../src/markdown/draw/markdown_drawer.cc#L360) [新](../src/markdown/render/markdown_render_block.cc#L309) |
+| F31 | 圆角裁剪 | 🟢 具备 | 扩展画布 ClipPath | 圆角表保留渲染块并裁剪 | [旧](../src/markdown/draw/markdown_drawer.cc#L360) [新](../src/markdown/render/markdown_render_block.cc#L321) |
 
 <a id="group-g"></a>
 
@@ -484,7 +484,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | I11 | 自定义截断视图测量 | 🟢 具备 | 按段宽 Measure 并设置省略委托 | 按段宽以 AtMost 测量，Textra 用实测宽高和基线为末行留位，截断视图不占正文字符 | [旧](../src/markdown/element/markdown_document.cc#L295) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L256) [限行测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2326) |
 | I12 | 截断末行坐标 | 🟢 具备 | GetTruncationOrigin 加上末段偏移 | 末行对齐后保存视图在段落内容区内的矩形，渲染段落可独立查询。视图放不下时不记录位置 | [旧](../src/markdown/element/markdown_document.cc#L126) [定位](../src/markdown/layout/markdown_layout_paragraph.cc#L272) [查询](../include/markdown/render/markdown_render_paragraph.h#L69) |
 | I13 | 自定义截断 Align | 🟢 具备 | 独立于普通内联视图定位 | 将段落内容区的宿主原点加上截断偏移，单独对齐。被挤出末行的普通视图不参与对齐 | [旧](../src/markdown/view/markdown_view_measurer.cc#L212) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L205) [混排测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2394) |
-| I14 | 自定义截断 SetBounds | 🟢 具备 | 无需先 Align 即可发布 | 渲染树按页面坐标发布边界，支持在绘制前独立调用。前缀未到截断处时清空边界并跳过绘制 | [旧](../src/markdown/view/markdown_view_renderer.cc#L169) [边界](../src/markdown/render/markdown_render_tree.cc#L124) [绘制](../src/markdown/render/markdown_render_paragraph.cc#L295) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2265) |
+| I14 | 自定义截断 SetBounds | 🟢 具备 | 无需先 Align 即可发布 | 渲染树按页面坐标发布边界，支持在绘制前独立调用。前缀未到截断处时清空边界并跳过绘制 | [旧](../src/markdown/view/markdown_view_renderer.cc#L169) [边界](../src/markdown/render/markdown_render_tree.cc#L181) [绘制](../src/markdown/render/markdown_render_paragraph.cc#L315) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2276) |
 
 <a id="group-j"></a>
 
@@ -498,7 +498,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | J04 | 截断后的全局字符计数 | 🟡 差异 | 按元素原始起点加末区域长度 | 逐块累计已排入字符，补省略符后更新末段及祖先的字符终点 | [旧](../src/markdown/layout/markdown_selection.cc#L238) [新](../src/markdown/layout/markdown_layout_block.cc#L263) |
 | J05 | 全量解析字符范围 | 🔴 缺失 | 段落及表格保留排版前全文字符数 | 仅累加已排字符，未排兄弟无完整区间 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L758) [新](../src/markdown/layout/markdown_layout_block.cc#L229) |
 | J06 | 按语法标签取源范围 | 🟡 部分 | GetSyntaxSourceRanges 扫扁平元素，实际返回受限 | 节点有类型和源范围，无按 tag 聚合查询 | [旧](../src/markdown/element/markdown_document.cc#L325) [新](../include/markdown/layout/markdown_layout_node.h#L41) |
-| J07 | 源偏移转字符偏移 | 🟢 具备 | MarkdownOffsetToCharOffset | Render Tree 按源码区间二分查询已排版字符偏移 | [旧](../src/markdown/element/markdown_document.cc#L552) [新](../src/markdown/render/markdown_render_tree.cc#L106) [表格测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2132) |
+| J07 | 源偏移转字符偏移 | 🟢 具备 | MarkdownOffsetToCharOffset | Render Tree 按源码区间二分查询已排版字符偏移 | [旧](../src/markdown/element/markdown_document.cc#L552) [新](../src/markdown/render/markdown_render_tree.cc#L163) [表格测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2132) |
 | J08 | 字符偏移转源偏移 | 🟢 具备 | CharOffsetToMarkdownOffset | 同一份映射支持按字符偏移或区间反查源码 | [旧](../src/markdown/element/markdown_document.cc#L580) [新](../src/markdown/render/markdown_render_tree.cc#L111) |
 | J09 | 语法间隙的首尾归属 | 🟢 具备 | Inclusive 与 Exclusive 区分边界 | 区间起点取后一片段的开头，右开终点取前一片段的末尾 | [旧](../src/markdown/element/markdown_document.cc#L567) [新](../src/markdown/render/markdown_render_tree.cc#L41) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2027) |
 | J10 | 图片和内联视图的源区间折算 | 🟢 具备 | 整段语法映成一个字符 | 图片和视图各占一个字符，角标和行内留白不占字符 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1153) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L195) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2112) |
@@ -524,15 +524,15 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | K01 | 已排逻辑行数 | 🟢 具备 | Page 汇总 | 根 LayoutBox.line_count 可读，表格限行差异见 F | [旧](../src/markdown/layout/markdown_selection.cc#L249) [新](../src/markdown/layout/markdown_layout_block.cc#L228) |
 | K02 | 全文行尾字符序列 | 🟡 部分 | 按段落行和表格行汇总 | 可读段内行及部分表格行界，无统一序列 | [旧](../src/markdown/layout/markdown_selection.cc#L256) [新](../src/markdown/layout/markdown_layout_table.cc#L68) |
 | K03 | 逐行文本 | 🔴 缺失 | 按行尾切片并去两端 CR/LF | 缺少逐行切片和去除首尾换行的输出，影响 Android、iOS 测量 | [旧](../src/markdown/element/markdown_document.cc#L227) [新](../include/markdown/render/markdown_render_paragraph.h#L61) |
-| K04 | 页面点到最近区域 | 🟢 具备 | 按 y 找最近区域 | 逐层选择最近的子节点，普通块先比较纵向距离，再比较横向距离 | [旧](../src/markdown/layout/markdown_selection.cc#L93) [新](../src/markdown/render/markdown_render_block.cc#L127) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2453) |
+| K04 | 页面点到最近区域 | 🟢 具备 | 按 y 找最近区域 | 逐层选择最近的子节点，普通块先比较纵向距离，再比较横向距离 | [旧](../src/markdown/layout/markdown_selection.cc#L93) [新](../src/markdown/render/markdown_render_block.cc#L139) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2453) |
 | K05 | 段内点到字符 | 🟢 具备 | 就近行内定位，越行尾留在本行 | 二分查找最近行，再按行内横坐标取字符，下标不越过本行末尾 | [旧](../src/markdown/layout/markdown_selection.cc#L29) [新](../src/markdown/render/markdown_render_paragraph.cc#L32) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2453) |
-| K06 | 表格点到单元格 | 🟡 差异 | 定位行、列和格内行，空单元格取自身起始下标 | 按 X 二分选列，再按 Y 选格内段落。空单元格取横向最近的非空列，等距向左 | [旧](../src/markdown/layout/markdown_selection.cc#L54) [新](../src/markdown/render/markdown_render_block.cc#L127) [内边距](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2485) [连续空列](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2731) |
+| K06 | 表格点到单元格 | 🟡 差异 | 定位行、列和格内行，空单元格取自身起始下标 | 按 X 二分选列，再按 Y 选格内段落。空单元格取横向最近的非空列，等距向左 | [旧](../src/markdown/layout/markdown_selection.cc#L54) [新](../src/markdown/render/markdown_render_block.cc#L139) [内边距](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2485) [连续空列](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2731) |
 | K07 | 点到句子范围 | 🟢 具备 | 按中英文句末符扩展 | 按触点两侧最近的句末符取已排区间，占位符计一个字符 | [旧](../src/markdown/layout/markdown_selection.cc#L720) [新](../src/markdown/render/markdown_render_paragraph.cc#L52) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2632) |
 | K08 | 点到段落范围 | 🟢 具备 | 返回段落或所在单元格范围 | 返回命中段落的全局已排区间，包括表格单元格内的段落 | [旧](../src/markdown/layout/markdown_selection.cc#L41) [新](../src/markdown/render/markdown_render_paragraph.cc#L18) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2682) |
-| K09 | 字符区间到字形框 | 🟢 具备 | CharBounding 用字符实际上下沿 | GetTextCharBoundingRect 逐行返回选中字符的包围框，计入滚动偏移，保留视口外的部分 | [旧](../src/markdown/layout/markdown_selection.cc#L517) [查询](../src/markdown/render/markdown_render_tree.cc#L165) [段内计算](../src/markdown/render/markdown_render_paragraph.cc#L156) [混排测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1767) |
-| K10 | 字符区间到逐行行框 | 🟢 具备 | LineBounding 支持跨段取矩形 | GetTextLineBoundingRect 按文档顺序返回跨段行框，使用整行高度和页面坐标。附件共用区间查找逻辑 | [旧](../src/markdown/layout/markdown_selection.cc#L510) [区间查找](../src/markdown/render/markdown_render_block.cc#L153) [查询](../src/markdown/render/markdown_render_tree.cc#L170) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1726) |
-| K11 | 字符区间到选区框 | 🟢 具备 | 按滚动视口裁剪，完全移出的行在边缘保留零宽或零高矩形 | 逐层累加滚动偏移，按视口边缘裁剪行框，完全移出的行仍保留空框和原有顺序 | [旧](../include/markdown/layout/markdown_selection.h#L164) [裁剪](../include/markdown/render/markdown_render_node.h#L97) [嵌套视口](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1824) [上下边缘](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2788) |
-| K12 | 多行合并外接矩形 | 🟢 具备 | GetSelectionClosedRectByCharPos | GetTextBoundingRect 遍历时直接合并可见行框，无可见内容时返回空矩形 | [旧](../src/markdown/layout/markdown_selection.cc#L213) [新](../src/markdown/render/markdown_render_tree.cc#L183) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1726) |
+| K09 | 字符区间到字形框 | 🟢 具备 | CharBounding 用字符实际上下沿 | GetTextCharBoundingRect 逐行返回选中字符的包围框，计入滚动偏移，保留视口外的部分 | [旧](../src/markdown/layout/markdown_selection.cc#L517) [查询](../src/markdown/render/markdown_render_tree.cc#L217) [段内计算](../src/markdown/render/markdown_render_paragraph.cc#L156) [混排测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1767) |
+| K10 | 字符区间到逐行行框 | 🟢 具备 | LineBounding 支持跨段取矩形 | GetTextLineBoundingRect 按文档顺序返回跨段行框，使用整行高度和页面坐标。附件共用区间查找逻辑 | [旧](../src/markdown/layout/markdown_selection.cc#L510) [区间查找](../src/markdown/render/markdown_render_block.cc#L153) [查询](../src/markdown/render/markdown_render_tree.cc#L222) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1726) |
+| K11 | 字符区间到选区框 | 🟢 具备 | 按滚动视口裁剪，完全移出的行在边缘保留零宽或零高矩形 | 按段落全局偏移和视口边缘裁剪行框，完全移出的行仍保留空框和原有顺序 | [旧](../include/markdown/layout/markdown_selection.h#L164) [裁剪](../include/markdown/render/markdown_render_node.h#L99) [嵌套视口](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1837) [上下边缘](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2788) |
+| K12 | 多行合并外接矩形 | 🟢 具备 | GetSelectionClosedRectByCharPos | GetTextBoundingRect 遍历时直接合并可见行框，无可见内容时返回空矩形 | [旧](../src/markdown/layout/markdown_selection.cc#L213) [新](../src/markdown/render/markdown_render_tree.cc#L235) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1726) |
 | K13 | 跨单元格区间矩形 | 🟢 具备 | 加入格位置及格内偏移 | 按段落的页面坐标取行框，包含各列位置、内边距与垂直对齐偏移 | [旧](../src/markdown/layout/markdown_selection.cc#L526) [新](../src/markdown/render/markdown_render_paragraph.cc#L185) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1794) |
 | K14 | 区间到布局区域序列 | 🔴 缺失 | 返回区域、字符基址、偏移和行底 | 无此组合结果 | [旧](../src/markdown/layout/markdown_selection.cc#L640) [新](../include/markdown/render/markdown_render_node.h#L42) |
 | K15 | 静态页面原点 | 🟢 具备 | Page 存区域绝对位置 | `GetPageOrigin()` 返回静态页面坐标，`GetOrigin()` 返回对齐时的宿主绝对坐标 | [旧](../include/markdown/element/markdown_page.h#L49) [新](../include/markdown/render/markdown_render_node.h#L45) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L201) |
@@ -549,8 +549,8 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | L02 | 零长度链接登记 | 🟡 差异 | Embed 增加链接时未判断字符数 | 只保存非空区间 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1074) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L257) |
 | L03 | 全局链接列表 | 🟢 具备 | GetLinks 和 GetLinkUrl 按文档遍历，包括表内 | GetLinks 按文档顺序保存 URL、标题和全局已排字符区间，包含表格内链接 | [旧](../src/markdown/view/markdown_view.cc#L639) [新](../include/markdown/render/markdown_render_tree.h#L69) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2913) |
 | L04 | 链接可读文字 | 🟢 具备 | GetContent 展开链接内替代文本 | GetContent 按段内范围展开替代文本，排除列表标记和段尾分隔符 | [旧](../src/markdown/element/markdown_document.cc#L29) [新](../src/markdown/render/markdown_render_tree.cc#L292) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2913) |
-| L05 | 链接外接矩形 | 🟢 具备 | 按全局链接范围查询 | 将链接的全局 range_ 传给 GetTextBoundingRect，按当前滚动和裁剪计算 | [旧](../src/markdown/view/markdown_view.cc#L665) [新](../src/markdown/render/markdown_render_tree.cc#L183) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2913) |
-| L06 | 链接点击 | 🔴 缺失 | 字符命中链接后回调 URL 和内容 | 可按全局字符匹配链接，尚未接入点击回调 | [旧](../src/markdown/view/markdown_view_gesture.cc#L177) [新](../src/markdown/render/markdown_render_tree.cc#L155) |
+| L05 | 链接外接矩形 | 🟢 具备 | 按全局链接范围查询 | 将链接的全局 range_ 传给 GetTextBoundingRect，按当前滚动和裁剪计算 | [旧](../src/markdown/view/markdown_view.cc#L665) [新](../src/markdown/render/markdown_render_tree.cc#L235) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2913) |
+| L06 | 链接点击 | 🔴 缺失 | 字符命中链接后回调 URL 和内容 | 可按全局字符匹配链接，尚未接入点击回调 | [旧](../src/markdown/view/markdown_view_gesture.cc#L177) [新](../src/markdown/render/markdown_render_tree.cc#L207) |
 | L07 | 成功图片登记 | 🟢 具备 | 按 URL、全局字符位置、Drawable 登记 | 仅登记已排入且加载成功的图片，保留原 URL、全局字符位置和图注包装前的 Drawable | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L121) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L230) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2946) |
 | L08 | 图片 URL 枚举 | 🟢 具备 | 枚举登记图片，备用图仍报原 URL | 按 GetImages 顺序读取 url_，重复 URL 分别保留，备用图仍使用原 URL | [旧](../src/markdown/element/markdown_document.cc#L354) [新](../include/markdown/render/markdown_render_tree.h#L70) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L1023) |
 | L09 | 图片点击 | 🔴 缺失 | 按单字符位置匹配并回调 URL | 已保存图片字符位置，尚未接入点击回调 | [旧](../src/markdown/view/markdown_view_gesture.cc#L183) [新](../src/markdown/layout/markdown_layout_inline.cc#L114) |
@@ -627,18 +627,22 @@ tree->Draw(canvas, context, frame);
 
 重排和重新解析都按 `LayoutBlock::GetId()` 匹配。新旧块都可横滚且 `GetType()` 相同时才继承偏移。渲染节点展平、可滚列表的下标变化都不影响匹配。文档 ID 和源码不参与判断，因此在前面插入同类型的块时，偏移会跟随原来的排版节点 ID。
 
+每个渲染节点的 [`GetGlobalOffset()`](../include/markdown/render/markdown_render_node.h#L47) 返回节点左上角在页面中的当前位置，包含祖先滚动。块的 `GetGlobalContentOffset()` 还计入自身滚动。排版时的 `GetPageOrigin()` 和对齐时的 `GetOrigin()` 保持不变，见[嵌套滚动测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3413)。
+
+手动滚动、惯性滚动和重排继承改变偏移后，滚动块直接遍历子节点。每个子节点按父块当前内容原点和自身局部位置重新计算全局偏移。段落在同一次遍历内用这个偏移更新每个 drawable 的 `SetBounds`，无需重新排版或 `Align`。打字机尚未显示自定义截断视图时，滚动会保持其隐藏状态。见[嵌套表格](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2543)、[偏移继承](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2601)、[截断视图](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2630)、[图片与公式](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2663)和[块视图与替换视图](../testing/markdown/single_point_tests/markdown_inline_view_tests.cc#L146)。
+
 | 编号 | 最小能力 | 结论 | Document 链路 | 三树链路 | 依据 |
 | --- | --- | --- | --- | --- | --- |
 | O01 | 滚动视口与内容宽分开 | 🟢 具备 | 区域有视口及实际内容边界 | 保留 viewport_rect 和 content_width | [旧](../src/markdown/layout/markdown_layout.cc#L203) [新](../include/markdown/render/markdown_render_block.h#L71) |
-| O02 | 绘制时应用偏移 | 🟢 具备 | 先裁剪再水平平移 | 同样执行 ClipRect、Translate | [旧](../src/markdown/draw/markdown_drawer.cc#L41) [新](../src/markdown/render/markdown_render_block.cc#L288) |
-| O03 | 激活可滚动状态 | 🟢 具备 | 内容超视口才标记为可滚动 | 开启横滚且内容宽度大于视口宽度时激活，并登记到渲染树 | [旧](../src/markdown/layout/markdown_layout.cc#L203) [新](../src/markdown/layout/markdown_layout_block.cc#L70) [嵌套与重排](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3090) [表格](../testing/markdown/single_point_tests/markdown_layout_block_tests.cc#L576) |
-| O04 | 按点定位横滚目标 | 🟢 具备 | 遍历可滚区域的视口 | 按页面坐标命中最上层的可见横滚视口 | [旧](../src/markdown/view/markdown_view_gesture.cc#L297) [新](../src/markdown/render/markdown_render_tree.cc#L106) [嵌套表格](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3133) |
+| O02 | 绘制时应用偏移 | 🟢 具备 | 先裁剪再水平平移 | 同样执行 ClipRect、Translate | [旧](../src/markdown/draw/markdown_drawer.cc#L41) [新](../src/markdown/render/markdown_render_block.cc#L300) |
+| O03 | 激活可滚动状态 | 🟢 具备 | 内容超视口才标记为可滚动 | 开启横滚且内容宽度大于视口宽度时激活，并登记到渲染树 | [旧](../src/markdown/layout/markdown_layout.cc#L203) [新](../src/markdown/layout/markdown_layout_block.cc#L70) [嵌套与重排](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3094) [表格](../testing/markdown/single_point_tests/markdown_layout_block_tests.cc#L576) |
+| O04 | 按点定位横滚目标 | 🟢 具备 | 遍历可滚区域的视口 | 按页面坐标命中最上层的可见横滚视口 | [旧](../src/markdown/view/markdown_view_gesture.cc#L297) [新](../src/markdown/render/markdown_render_tree.cc#L105) [嵌套表格](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3137) |
 | O05 | 按区域读取偏移 | 🟡 部分 | GetScrollXRegionOffset | 通过块的 GetScrollXOffset 读取偏移，尚无旧区域序号映射 | [旧](../src/markdown/element/markdown_document.cc#L402) [新](../include/markdown/render/markdown_render_block.h#L75) |
-| O06 | 写偏移并限幅 | 🟢 具备 | SetScrollXRegionOffset 按两侧边界夹取 | SetScrollXOffset 按块的视口和内容宽度限幅，并返回偏移是否变化 | [旧](../src/markdown/element/markdown_document.cc#L418) [新](../src/markdown/render/markdown_render_block.cc#L220) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3195) |
-| O07 | 重排继承滚动 | 🟢 具备 | 按区域序号和元素类型恢复 | 按 LayoutBlock 的 ID 和类型匹配滚动块，并按新视口限幅 | [旧](../src/markdown/element/markdown_page.cc#L18) [新](../src/markdown/render/markdown_render_tree.cc#L127) [重排](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3294) [换树](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3343) [重解析](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3371) |
-| O08 | 横滚后点命中补偿 | 🟢 具备 | 反向扣除水平偏移 | 逐层扣除横滚偏移，视口外的已排字符也可命中 | [旧](../include/markdown/layout/markdown_selection.h#L84) [新](../src/markdown/render/markdown_render_block.cc#L104) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2601) |
-| O09 | 横滚后子视图位置 | 🔴 缺失 | 刷新区域内内联视图边界 | 无区域到视图关联 | [旧](../src/markdown/element/markdown_document.cc#L443) [新](../include/markdown/render/markdown_render_block.h#L71) |
-| O10 | 横滚后选区跟随 | 🔴 缺失 | 重算选区和手柄 | 查询会反映最新滚动偏移，尚未接入选区与手柄刷新 | [旧](../src/markdown/view/markdown_view_gesture.cc#L251) [新](../src/markdown/render/markdown_render_tree.cc#L229) |
+| O06 | 写偏移并限幅 | 🟢 具备 | SetScrollXRegionOffset 按两侧边界夹取 | SetScrollXOffset 按块的视口和内容宽度限幅，并返回偏移是否变化 | [旧](../src/markdown/element/markdown_document.cc#L418) [新](../src/markdown/render/markdown_render_block.cc#L234) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3199) |
+| O07 | 重排继承滚动 | 🟢 具备 | 按区域序号和元素类型恢复 | 按 LayoutBlock 的 ID 和类型匹配滚动块，并按新视口限幅 | [旧](../src/markdown/element/markdown_page.cc#L18) [新](../src/markdown/render/markdown_render_tree.cc#L125) [重排](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3298) [换树](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3351) [重解析](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3379) |
+| O08 | 横滚后点命中补偿 | 🟢 具备 | 反向扣除水平偏移 | 按节点当前全局偏移换算触点，视口外的已排字符也可命中 | [旧](../include/markdown/layout/markdown_selection.h#L84) [新](../src/markdown/render/markdown_render_block.cc#L113) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2614) |
+| O09 | 横滚后子视图位置 | 🟢 具备 | 刷新区域内内联视图边界 | 滚动偏移变化后统一更新后代段落中所有已排入的 drawable 和可见的截断视图 | [旧](../src/markdown/element/markdown_document.cc#L443) [偏移更新](../src/markdown/render/markdown_render_block.cc#L234) [递归遍历](../src/markdown/render/markdown_render_block.cc#L244) [边界](../src/markdown/render/markdown_render_paragraph.cc#L18) |
+| O10 | 横滚后选区跟随 | 🔴 缺失 | 重算选区和手柄 | 查询会反映最新滚动偏移，尚未接入选区与手柄刷新 | [旧](../src/markdown/view/markdown_view_gesture.cc#L251) [新](../src/markdown/render/markdown_render_tree.cc#L222) |
 
 <a id="group-p"></a>
 
@@ -653,14 +657,14 @@ tree->Draw(canvas, context, frame);
 | P05 | 块视图原点 | 🟢 具备 | 文档内 x 固定为 0 | 文档内 x 为 0，宿主坐标取 `Align` 传入的 `origin.x_` | [旧](../src/markdown/element/markdown_document.cc#L120) [新](../src/markdown/layout/markdown_layout_tree.cc#L27) [定位](../src/markdown/layout/markdown_layout_paragraph.cc#L190) [位置快照](../include/markdown/render/markdown_render_paragraph.h#L65) |
 | P06 | 内联视图布局对齐 | 🟢 具备 | 遍历已加载视图并 Align | 按最终可见字符范围向对象转发 Align | [旧](../src/markdown/view/markdown_view_measurer.cc#L197) [新](../src/markdown/layout/markdown_layout_tree.cc#L27) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L1792) |
 | P07 | 图片布局对齐 | 🟢 具备 | 按字符原点调用 Align | 普通图片按行内位置对齐，带图注图片另计图注偏移 | [旧](../src/markdown/view/markdown_view_measurer.cc#L205) [新](../src/markdown/element/markdown_run_delegates.cc#L356) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L1910) |
-| P08 | 内联视图渲染边界 | 🔴 缺失 | 渲染线程独立 SetBounds | 已发布块视图矩形，尚未接入宿主 SetBounds | [旧](../src/markdown/view/markdown_view_renderer.cc#L157) [新](../include/markdown/render/markdown_render_paragraph.h#L65) |
-| P09 | 图片渲染边界 | 🔴 缺失 | 渲染线程独立 SetBounds | 未发布图片边界 | [旧](../src/markdown/view/markdown_view_renderer.cc#L163) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L232) |
+| P08 | 内联视图渲染边界 | 🟡 部分 | 渲染线程独立 SetBounds | 横滚时会更新边界，首次挂载时尚未统一发布 | [旧](../src/markdown/view/markdown_view_renderer.cc#L157) [新](../src/markdown/render/markdown_render_paragraph.cc#L18) |
+| P09 | 图片渲染边界 | 🟡 部分 | 渲染线程独立 SetBounds | 横滚时更新图片边界，带图注时只取图片区域。首次挂载时尚未统一发布 | [旧](../src/markdown/view/markdown_view_renderer.cc#L163) [新](../src/markdown/render/markdown_render_paragraph.cc#L18) [图注](../src/markdown/element/markdown_run_delegates.cc#L360) |
 | P10 | 移除失效的宿主子视图 | 🔴 缺失 | 对新旧图片与视图集合做差集 | 已有图片列表，尚缺完整的视图集合和差集处理 | [旧](../src/markdown/view/markdown_view.cc#L496) [新](../include/markdown/render/markdown_render_tree.h#L35) |
-| P11 | 长按选中初始字符 | 🔴 缺失 | 按触点进入选区 | 已能查询触点下的字符，长按手势仍使用 Page | [旧](../src/markdown/view/markdown_view_gesture.cc#L546) [新](../src/markdown/render/markdown_render_tree.cc#L155) |
+| P11 | 长按选中初始字符 | 🔴 缺失 | 按触点进入选区 | 已能查询触点下的字符，长按手势仍使用 Page | [旧](../src/markdown/view/markdown_view_gesture.cc#L546) [新](../src/markdown/render/markdown_render_tree.cc#L207) |
 | P12 | 程序化选区范围 | 🟡 部分 | 按渲染版本和可见步数钳制 | 有根字符终点，未交给 Gesture | [旧](../src/markdown/view/markdown_view.cc#L582) [新](../include/markdown/render/markdown_render_node.h#L42) |
-| P13 | 拖动选区端点 | 🔴 缺失 | 按点重新定位并支持两端交换 | 可按点定位，尚未接入手柄拖动和端点交换 | [旧](../src/markdown/view/markdown_view_gesture.cc#L567) [新](../src/markdown/render/markdown_render_tree.cc#L155) |
-| P14 | 显示选区高亮 | 🔴 缺失 | 根据选择矩形更新子视图 | 已有可见行框，尚未接入高亮子视图 | [旧](../src/markdown/view/markdown_view_gesture.cc#L652) [新](../src/markdown/render/markdown_render_tree.cc#L170) |
-| P15 | 定位选区手柄 | 🔴 缺失 | 按首尾选区矩形更新 | 已有逐行矩形，尚未接入手柄定位 | [旧](../src/markdown/view/markdown_view_gesture.cc#L604) [新](../src/markdown/render/markdown_render_tree.cc#L170) |
+| P13 | 拖动选区端点 | 🔴 缺失 | 按点重新定位并支持两端交换 | 可按点定位，尚未接入手柄拖动和端点交换 | [旧](../src/markdown/view/markdown_view_gesture.cc#L567) [新](../src/markdown/render/markdown_render_tree.cc#L207) |
+| P14 | 显示选区高亮 | 🔴 缺失 | 根据选择矩形更新子视图 | 已有可见行框，尚未接入高亮子视图 | [旧](../src/markdown/view/markdown_view_gesture.cc#L652) [新](../src/markdown/render/markdown_render_tree.cc#L222) |
+| P15 | 定位选区手柄 | 🔴 缺失 | 按首尾选区矩形更新 | 已有逐行矩形，尚未接入手柄定位 | [旧](../src/markdown/view/markdown_view_gesture.cc#L604) [新](../src/markdown/render/markdown_render_tree.cc#L222) |
 | P16 | 读取选中文字 | 🔴 缺失 | 按选区返回替代文本展开后的内容 | 选区尚未接入跨段取文 | [旧](../src/markdown/view/markdown_view_gesture.cc#L138) [新](../include/markdown/render/markdown_render_paragraph.h#L61) |
 
 <a id="group-q"></a>
@@ -752,5 +756,5 @@ tree->Draw(canvas, context, frame);
 | T28 | 双花括号的段落样式 | 🟢 新增 | 行内文字使用 doubleBraces 样式 | 独占段落时同时应用行高、对齐和段后距 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1414) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L562) |
 | T29 | 双花括号的整段盒样式 | 🟢 新增 | 左右留白和背景按行内附件处理 | 独占段落时应用四边间距和宽度约束，跨行共用背景和边框 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1415) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L433) |
 | T30 | 文本矩形排除块视图 | 🟢 新增 | 按行内占位范围计算 | 字符框、行框、外接矩形和文字附件跳过块视图，仍保留字符下标和替代文本 | [旧](../src/markdown/layout/markdown_selection.cc#L508) [新](../src/markdown/render/markdown_render_paragraph.cc#L165) [通栏视图](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2808) [替换视图](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2883) |
-| T31 | 按触点和位移判断能否横滚 | 🟢 新增 | 开始横滚手势前检查命中和手势方向 | 额外检查目标在拖动方向上是否还有滚动余量 | [旧](../src/markdown/view/markdown_view_gesture.cc#L213) [新](../src/markdown/render/markdown_render_tree.cc#L119) [边界测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3167) |
-| T32 | 横向惯性滚动 | 🟢 新增 | 松手后结束拖动 | 块按松手速度和帧间隔更新偏移，支持触边停止和手动中断 | [旧](../src/markdown/view/markdown_view_gesture.cc#L493) [新](../src/markdown/render/markdown_render_block.cc#L237) [触边](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3228) [帧率](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3246) [中断](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3276) |
+| T31 | 按触点和位移判断能否横滚 | 🟢 新增 | 开始横滚手势前检查命中和手势方向 | 额外检查目标在拖动方向上是否还有滚动余量 | [旧](../src/markdown/view/markdown_view_gesture.cc#L213) [新](../src/markdown/render/markdown_render_tree.cc#L117) [边界测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3171) |
+| T32 | 横向惯性滚动 | 🟢 新增 | 松手后结束拖动 | 块按松手速度和帧间隔更新偏移，支持触边停止和手动中断 | [旧](../src/markdown/view/markdown_view_gesture.cc#L493) [新](../src/markdown/render/markdown_render_block.cc#L252) [触边](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3232) [帧率](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3250) [中断](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3280) |

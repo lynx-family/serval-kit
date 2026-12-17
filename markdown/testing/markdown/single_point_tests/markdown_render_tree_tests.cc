@@ -103,6 +103,9 @@ TEST(MarkdownRenderTreeTest, ClipsViewportBeforeScrollingRoundedContent) {
   EXPECT_EQ(ops[5]["rect"]["left"].GetFloat(), 2);
   EXPECT_EQ(ops[5]["rect"]["top"].GetFloat(), 42);
   EXPECT_EQ(child->GetPageOrigin(), (PointF{38, 9}));
+  // The child was appended after the block had already scrolled.
+  EXPECT_EQ(child->GetGlobalOffset(), (PointF{18, 9}));
+  EXPECT_EQ(sibling->GetGlobalOffset(), (PointF{2, 42}));
 }
 
 TEST(MarkdownRenderTreeTest,
@@ -3060,6 +3063,7 @@ TEST(MarkdownRenderTreeTest, CursorFollowsScrollAndSkipsBlockViews) {
   ASSERT_TRUE(frame.cursor_);
   EXPECT_EQ(frame.cursor_rect_.GetLeft(), 0);
   EXPECT_EQ(frame.clip_, root->viewport_rect_);
+  root->SetScrollXOffset(0);
   root->scroll_x_ = false;
   EXPECT_FALSE(tree->PrepareTypewriterFrame(context.get(), 4, true).cursor_);
   EXPECT_TRUE(tree->PrepareTypewriterFrame(context.get(), 5, true).cursor_);
@@ -3328,6 +3332,10 @@ TEST(MarkdownRenderTreeTest, RelayoutMatchesBlocksWhenScrollRegionsChange) {
   wider->InheritScrollState(*old);
   EXPECT_EQ(regions[0]->GetScrollXOffset(), -40);
   EXPECT_EQ(regions[1]->GetScrollXOffset(), -31);
+  const auto* text = regions[1]->GetFirstChild();
+  EXPECT_EQ(regions[1]->GetGlobalOffset(),
+            (regions[1]->GetPageOrigin() - PointF{40, 0}));
+  EXPECT_EQ(text->GetGlobalOffset(), (text->GetPageOrigin() - PointF{71, 0}));
   EXPECT_FALSE(regions[1]->HasScrollInertia());
   EXPECT_EQ(old->GetRoot()->GetScrollXOffset(), -60);
   EXPECT_TRUE(second->HasScrollInertia());
@@ -3400,6 +3408,53 @@ TEST(MarkdownRenderTreeTest, InheritsByLayoutBlockIdAndTypeAcrossReparses) {
   table->InheritScrollState(*old);
   ASSERT_EQ(table->GetScrollableRegions().size(), 1u);
   EXPECT_EQ(table->GetScrollableRegions()[0]->GetScrollXOffset(), 0);
+}
+
+TEST(MarkdownRenderTreeTest, GlobalOffsetsFollowNestedScrollWithoutDrift) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 80;
+  root->box_style_.margin_ = {2, 0, 0, 3};
+  auto* p = layout.AppendChild<LayoutParagraph>(root);
+  p->scroll_x_ = true;
+  p->box_style_.margin_.left_ = 4;
+  p->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "甲乙丙丁戊")
+      ->style_.SetTextSize(10);
+  layout.Layout({37, 100, -1, context.get()});
+  layout.Align({100, 200});
+  auto tree = layout.BuildRenderTree();
+  auto* outer = tree->GetRoot();
+  auto* inner = tree->GetScrollableRegionByPoint({8, 9});
+  ASSERT_NE(inner, nullptr);
+  ASSERT_NE(inner, outer);
+  const auto* text = inner->GetFirstChild();
+  EXPECT_EQ(text->GetGlobalOffset(), (PointF{7, 2}));
+  ASSERT_TRUE(inner->SetScrollXOffset(-10));
+  ASSERT_TRUE(outer->SetScrollXOffset(-4));
+  EXPECT_EQ(outer->GetGlobalOffset(), (PointF{3, 2}));
+  EXPECT_EQ(inner->GetGlobalOffset(), (PointF{3, 2}));
+  EXPECT_EQ(text->GetGlobalOffset(), (PointF{-7, 2}));
+  EXPECT_EQ(text->GetPageOrigin(), (PointF{7, 2}));
+  EXPECT_EQ(text->GetOrigin(), (PointF{107, 202}));
+  EXPECT_EQ(tree->GetTextBoundingRect({1, 2}), RectF(3, 2, 10, 14));
+  EXPECT_EQ(tree->GetCharIndexByPoint({8, 9}), 1);
+  EXPECT_EQ(inner->HitTest({9, 7}, CharRangeType::kChar).start_, 1);
+  const auto frame = tree->PrepareTypewriterFrame(context.get(), 1, true);
+  ASSERT_TRUE(frame.cursor_);
+  EXPECT_EQ(frame.cursor_rect_.GetLeft(), 3);
+
+  ASSERT_TRUE(inner->SetScrollXOffset(-5.25f));
+  EXPECT_EQ(text->GetGlobalOffset(), (PointF{-2.25f, 2}));
+  ASSERT_TRUE(outer->SetScrollXOffset(0));
+  EXPECT_EQ(text->GetGlobalOffset(), (PointF{1.75f, 2}));
+  ASSERT_TRUE(inner->SetScrollXOffset(0));
+  for (size_t i = 0; i < tree->GetNodeCount(); ++i) {
+    const auto* node = tree->GetNode(i);
+    EXPECT_EQ(node->GetGlobalOffset(), node->GetPageOrigin());
+  }
 }
 
 }  // namespace

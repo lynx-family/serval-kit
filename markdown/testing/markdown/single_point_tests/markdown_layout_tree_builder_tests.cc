@@ -1664,7 +1664,10 @@ class AlignedObject final : public MockImage {
       : MockImage(id, 12, 20, width, 100, 0), load_width_(width) {}
 
   void Align(float x, float y) override { origins_.push_back({x, y}); }
-  void SetBounds(RectF bounds) override { bounds_ = bounds; }
+  void SetBounds(RectF bounds) override {
+    ++bounds_count_;
+    bounds_ = bounds;
+  }
   MeasureResult OnMeasure(MeasureSpec spec) override {
     ++measure_count_;
     spec_ = spec;
@@ -1676,6 +1679,7 @@ class AlignedObject final : public MockImage {
 
   float load_width_;
   int measure_count_{0};
+  int bounds_count_{0};
   MeasureSpec spec_;
   std::vector<PointF> origins_;
   RectF bounds_;
@@ -1692,6 +1696,11 @@ class AligningLoader final : public MockMarkdownResourceLoader {
                                               float width, float height,
                                               float) override {
     return LoadInlineView(src, width, height);
+  }
+  std::shared_ptr<MarkdownDrawable> LoadFormula(const char* text, float,
+                                                uint32_t, float width,
+                                                bool) override {
+    return LoadInlineView(text, width, -1);
   }
   std::vector<std::shared_ptr<AlignedObject>> objects_;
 };
@@ -2529,6 +2538,160 @@ TEST(MarkdownLayoutTreeBuilderTest, AlignsCursorInNextParagraphAndTableCell) {
   const auto cell = tree->PrepareTypewriterFrame(context.get(), 3, true);
   const auto next = tree->GetTextBoundingRect({3, 4});
   EXPECT_EQ(cell.cursor_rect_, RectF(next.GetLeft(), next.GetTop(), 12, 20));
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ScrollUpdatesOnlyDescendantViewBounds) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = MakeStyle();
+  style.table_.scroll_.scroll_x_ = true;
+  style.table_.block_.min_width_ = 300;
+  MarkdownParserDiscount parser;
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("| a | b |\n|---|---|\n| ![](inlineview://cell) | x |\n\n"
+                   "![](inlineview://after)"),
+      style, context.get());
+  layout->GetRoot()->scroll_x_ = true;
+  layout->GetRoot()->box_style_.min_width_ = 400;
+  layout->Layout({160, 500, -1, context.get()});
+  layout->Align({50, 30});
+  auto tree = layout->BuildRenderTree();
+  ASSERT_EQ(tree->GetScrollableRegions().size(), 2u);
+  const auto origin = tree->GetScrollableRegions()[1]->GetPageOrigin();
+  auto* table = tree->GetScrollableRegionByPoint(origin);
+  ASSERT_EQ(table, tree->GetScrollableRegions()[1]);
+  // Column measurement may load a provisional view before final layout.
+  std::shared_ptr<AlignedObject> cell;
+  for (const auto& object : loader.objects_) {
+    if (object->src_ == "cell" && !object->origins_.empty()) {
+      cell = object;
+    }
+  }
+  ASSERT_NE(cell, nullptr);
+  const auto after = loader.objects_.back();
+  ASSERT_EQ(after->src_, "after");
+  ASSERT_EQ(cell->origins_.size(), 1u);
+  const auto pos = cell->origins_.front() - PointF{50, 30};
+  const int measures = cell->measure_count_;
+  ASSERT_TRUE(table->SetScrollXOffset(-30));
+  EXPECT_EQ(cell->bounds_, RectF(pos.x_ - 30, pos.y_, 12, 20));
+  EXPECT_FALSE(table->SetScrollXOffset(-30));
+  EXPECT_EQ(cell->bounds_count_, 1);
+  EXPECT_EQ(after->bounds_count_, 0);
+
+  ASSERT_TRUE(tree->GetRoot()->SetScrollXOffset(-10));
+  EXPECT_EQ(cell->bounds_, RectF(pos.x_ - 40, pos.y_, 12, 20));
+  EXPECT_EQ(after->bounds_count_, 1);
+  ASSERT_TRUE(table->StartScrollInertia(-500));
+  ASSERT_TRUE(table->AdvanceScrollInertia(16));
+  EXPECT_FLOAT_EQ(cell->bounds_.GetLeft(),
+                  pos.x_ - 10 + table->GetScrollXOffset());
+  EXPECT_EQ(cell->bounds_count_, 3);
+  EXPECT_EQ(after->bounds_count_, 1);
+  EXPECT_EQ(cell->measure_count_, measures);
+  EXPECT_EQ(cell->origins_.size(), 1u);
+  for (const auto& object : loader.objects_) {
+    if (object->origins_.empty()) {
+      EXPECT_EQ(object->bounds_count_, 0);
+    }
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, InheritedScrollPositionsViewsWithoutAlign) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 160;
+  root->box_style_.padding_.left_ = 5;
+  auto* p = layout.AppendChild<LayoutParagraph>(root);
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, p, LayoutPlaceholder::InlineView{"view"});
+  layout.Layout({80, 100, -1, context.get()});
+  auto old = layout.BuildRenderTree();
+  ASSERT_TRUE(old->GetRoot()->SetScrollXOffset(-60));
+  const auto previous = loader.objects_.back();
+  EXPECT_EQ(previous->bounds_.GetLeft(), -55);
+
+  layout.Layout({120, 100, -1, context.get()});
+  auto next = layout.BuildRenderTree();
+  const auto current = loader.objects_.back();
+  ASSERT_NE(current, previous);
+  next->InheritScrollState(*old);
+  EXPECT_EQ(next->GetRoot()->GetScrollXOffset(), -45);
+  EXPECT_EQ(current->bounds_, RectF(-40, previous->bounds_.GetTop(), 12, 20));
+  EXPECT_TRUE(current->origins_.empty());
+  EXPECT_EQ(previous->bounds_count_, 1);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ScrollKeepsTruncationBoundsInSyncWithDraw) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownParserDiscount parser;
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("甲乙\n\n丙"), TruncationViewStyle(), context.get());
+  layout->GetRoot()->scroll_x_ = true;
+  layout->GetRoot()->box_style_.min_width_ = 180;
+  layout->Layout({100, 200, 1, context.get()});
+  auto tree = layout->BuildRenderTree();
+  ASSERT_EQ(loader.objects_.size(), 1u);
+  const auto view = loader.objects_.front();
+  tree->UpdateTruncationBounds();
+  auto bounds = view->bounds_;
+  ASSERT_FALSE(bounds.IsEmpty());
+  ASSERT_TRUE(tree->GetRoot()->SetScrollXOffset(-10));
+  bounds.Offset(-10, 0);
+  EXPECT_EQ(view->bounds_, bounds);
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  EXPECT_EQ(view->bounds_, bounds);
+  tree->UpdateTruncationBounds(1);
+  EXPECT_TRUE(view->bounds_.IsEmpty());
+  ASSERT_TRUE(tree->GetRoot()->SetScrollXOffset(-20));
+  EXPECT_TRUE(view->bounds_.IsEmpty());
+  tree->UpdateTruncationBounds();
+  bounds.Offset(-10, 0);
+  EXPECT_EQ(view->bounds_, bounds);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ScrollUpdatesImageAndFormulaBounds) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 400;
+  auto* p = layout.AppendChild<LayoutParagraph>(root);
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, p, LayoutPlaceholder::Image{"plain"});
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, p,
+      LayoutPlaceholder::Image{
+          "pic", -1, -1,
+          LayoutPlaceholder::ImageCaption{
+              "caption", {}, MarkdownCaptionPosition::kTop}});
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, p, LayoutPlaceholder::Formula{"x+1"});
+  layout.Layout({300, 200, -1, context.get()});
+  const PointF origin{12, 13};
+  layout.Align(origin);
+  auto tree = layout.BuildRenderTree();
+  ASSERT_EQ(loader.objects_.size(), 3u);
+  for (float offset : {-30.f, -10.f, 0.f}) {
+    ASSERT_TRUE(tree->GetRoot()->SetScrollXOffset(offset));
+    for (const auto& object : loader.objects_) {
+      ASSERT_EQ(object->origins_.size(), 1u);
+      const auto pos = object->origins_.front() - origin;
+      EXPECT_EQ(object->bounds_, RectF(pos.x_ + offset, pos.y_, 12, 20));
+    }
+  }
 }
 
 }  // namespace

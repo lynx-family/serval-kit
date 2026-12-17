@@ -15,12 +15,27 @@
 
 namespace serval::markdown {
 
-Range RenderParagraph::HitTestContent(PointF local, CharRangeType type) const {
+void RenderParagraph::UpdateContentPosition() const {
+  for (const auto& placeholder : placeholders_) {
+    placeholder.drawable_->SetBounds(ToPageRect(placeholder.bounds_));
+  }
+  if (truncation_ && truncation_visible_) {
+    UpdateTruncationBounds();
+  }
+}
+
+void RenderParagraph::UpdateTruncationBounds() const {
+  truncation_->drawable_->SetBounds(
+      truncation_visible_ ? ToPageRect(truncation_->rect_) : RectF{});
+}
+
+Range RenderParagraph::HitTestPagePoint(PointF point,
+                                        CharRangeType type) const {
   const auto chars = GetCharRange();
   if (type == CharRangeType::kParagraph) {
     return chars;
   }
-  const auto index = GetCharIndexByPoint(local);
+  const auto index = GetCharIndexByPoint(point - GetGlobalOffset());
   if (type == CharRangeType::kSentence) {
     return GetSentenceRange(index);
   }
@@ -190,12 +205,10 @@ std::vector<RectF> RenderParagraph::GetLineRects(uint32_t start,
 void RenderParagraph::VisitTextBounds(Range range, TextViewport viewport,
                                       const LineVisitor& visit) const {
   const auto start = GetCharRange().start_;
-  const auto origin = GetPageOrigin();
   VisitLineRects(range.start_ - start, range.end_ - start, viewport.type,
                  [&](RectF rect) {
-                   rect.Offset(origin.x_ + viewport.scroll_x, origin.y_);
                    if (!rect.IsEmpty()) {
-                     visit(viewport.Clip(rect));
+                     visit(viewport.Clip(ToPageRect(rect)));
                    }
                  });
 }
