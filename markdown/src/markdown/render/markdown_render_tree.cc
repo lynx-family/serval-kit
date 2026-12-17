@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <unordered_map>
 #include <utility>
 
 #include "markdown/element/markdown_attachments.h"
@@ -121,6 +122,26 @@ bool MarkdownRenderTree::CanScroll(PointF point, PointF motion) const {
   }
   const auto* region = GetScrollableRegionByPoint(point);
   return region && region->CanScrollX(motion.x_);
+}
+
+void MarkdownRenderTree::InheritScrollState(
+    const MarkdownRenderTree& previous) {
+  if (scrollable_regions_.empty() || previous.scrollable_regions_.empty()) {
+    return;
+  }
+  // A width change can add or remove entries anywhere in the scroll list.
+  std::unordered_map<size_t, const RenderBlock*> old;
+  old.reserve(previous.scrollable_regions_.size());
+  for (const auto* block : previous.scrollable_regions_) {
+    old.emplace(block->layout_block_id_, block);
+  }
+  for (const auto* block : scrollable_regions_) {
+    const auto it = old.find(block->layout_block_id_);
+    if (it != old.end() &&
+        it->second->layout_block_type_ == block->layout_block_type_) {
+      MutableBlock(*block)->SetScrollXOffset(it->second->GetScrollXOffset());
+    }
+  }
 }
 
 void MarkdownRenderTree::AppendSourceMappings(

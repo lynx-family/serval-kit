@@ -13,6 +13,7 @@
 #include "markdown/element/markdown_attachments.h"
 #include "markdown/element/markdown_drawable.h"
 #include "markdown/layout/markdown_layout_box_style.h"
+#include "markdown/layout/markdown_layout_node.h"
 #include "markdown/render/markdown_render_node.h"
 #include "markdown/style/markdown_style.h"
 
@@ -90,6 +91,10 @@ class RenderBlock final : public RenderNode {
 
  private:
   friend class MarkdownRenderTree;
+
+  // The root is layout block zero. Flattening can change render node IDs.
+  size_t layout_block_id_{0};
+  LayoutNodeType layout_block_type_{LayoutNodeType::kBlock};
 
   float MinScrollXOffset() const;
   bool ApplyScrollXOffset(float offset);

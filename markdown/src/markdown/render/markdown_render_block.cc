@@ -58,7 +58,9 @@ const RenderNode* RenderNode::GetNext() const {
 
 RenderBlock::RenderBlock(const RectF& rect, const LayoutBlock& source)
     : RenderBlock(rect, source.GetCharRange(), source.GetOrigin()) {
-  if (source.GetType() == LayoutNodeType::kTableRow) {
+  layout_block_id_ = source.GetId();
+  layout_block_type_ = source.GetType();
+  if (layout_block_type_ == LayoutNodeType::kTableRow) {
     child_order_ = ChildOrder::kTableRow;
     children_.reserve(source.GetChildCount());
   }

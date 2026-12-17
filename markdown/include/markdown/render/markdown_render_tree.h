@@ -49,12 +49,14 @@ class L_EXPORT MarkdownRenderTree {
   const RenderBlock* GetScrollableRegionByPoint(PointF point) const;
   RenderBlock* GetScrollableRegionByPoint(PointF point) {
     const auto* block = std::as_const(*this).GetScrollableRegionByPoint(point);
-    return block ? static_cast<RenderBlock*>(nodes_[block->GetId()].get())
-                 : nullptr;
+    return block ? MutableBlock(*block) : nullptr;
   }
   // Whether that region can move at least part of the drag. Negative x
   // moves the content left. The query leaves all scroll offsets unchanged.
   bool CanScroll(PointF point, PointF motion) const;
+  // Call before swapping trees to copy offsets from the displayed result.
+  // Scrollable blocks match by layout ID and type.
+  void InheritScrollState(const MarkdownRenderTree& previous);
   void ApplyRootStyle(const LayoutBlock& root);
 
   // The full input is independent of truncation and the current draw prefix.
@@ -168,6 +170,9 @@ class L_EXPORT MarkdownRenderTree {
 
  private:
   // Traversal exposes read-only children. The tree owns the mutable nodes.
+  RenderBlock* MutableBlock(const RenderBlock& block) {
+    return static_cast<RenderBlock*>(nodes_[block.GetId()].get());
+  }
   RenderParagraph* MutableParagraph(const RenderParagraph& paragraph) const {
     return static_cast<RenderParagraph*>(nodes_[paragraph.GetId()].get());
   }

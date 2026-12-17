@@ -3291,5 +3291,116 @@ TEST(MarkdownRenderTreeTest, InterruptsInertiaExplicitlyOrOnManualScroll) {
   EXPECT_EQ(block.GetScrollXOffset(), -50);
 }
 
+TEST(MarkdownRenderTreeTest, RelayoutMatchesBlocksWhenScrollRegionsChange) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 100;
+  auto* group = layout.AppendChild<LayoutBlock>(root);
+  group->background_color_ = 0xff123456;
+  for (const char* text : {"甲乙丙丁", "甲乙丙丁戊己庚辛壬癸"}) {
+    auto* p = layout.AppendChild<LayoutParagraph>(group);
+    p->scroll_x_ = true;
+    p->paragraph_style_.SetLineHeightInPxExact(14);
+    MarkdownLayoutTreeBuilder::AppendText(layout, p, text)
+        ->style_.SetTextSize(10);
+  }
+  layout.Layout({30, 100, -1, context.get()});
+  auto old = layout.BuildRenderTree();
+  ASSERT_EQ(old->GetScrollableRegions().size(), 3u);
+  old->GetScrollableRegionByPoint({5, 7})->SetScrollXOffset(-8);
+  auto* second = old->GetScrollableRegionByPoint({5, 21});
+  second->SetScrollXOffset(-31);
+  ASSERT_TRUE(second->StartScrollInertia(-100));
+  old->GetRoot()->SetScrollXOffset(-60);
+
+  // Flattening the group changes render IDs. The first paragraph now fits,
+  // so the second changes its index in the scroll list as well.
+  group->background_color_ = 0;
+  layout.Layout({60, 100, -1, context.get()});
+  auto wider = layout.BuildRenderTree();
+  const auto& regions = wider->GetScrollableRegions();
+  ASSERT_EQ(regions.size(), 2u);
+  EXPECT_NE(regions[1]->GetId(), second->GetId());
+  EXPECT_EQ(regions[0]->GetScrollXOffset(), 0);
+  EXPECT_EQ(regions[1]->GetScrollXOffset(), 0);
+  wider->InheritScrollState(*old);
+  EXPECT_EQ(regions[0]->GetScrollXOffset(), -40);
+  EXPECT_EQ(regions[1]->GetScrollXOffset(), -31);
+  EXPECT_FALSE(regions[1]->HasScrollInertia());
+  EXPECT_EQ(old->GetRoot()->GetScrollXOffset(), -60);
+  EXPECT_TRUE(second->HasScrollInertia());
+
+  layout.Layout({30, 100, -1, context.get()});
+  auto narrow = layout.BuildRenderTree();
+  narrow->InheritScrollState(*wider);
+  ASSERT_EQ(narrow->GetScrollableRegions().size(), 3u);
+  EXPECT_EQ(narrow->GetScrollableRegions()[1]->GetScrollXOffset(), 0);
+  EXPECT_EQ(narrow->GetScrollableRegions()[2]->GetScrollXOffset(), -31);
+}
+
+TEST(MarkdownRenderTreeTest, InheritsLatestDisplayedOffsetAtTreeSwap) {
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 160;
+  layout.AppendChild<LayoutSplit>(root)->line_style_.width_ = 2;
+  layout.Layout({80, 60});
+  auto displayed = layout.BuildRenderTree();
+  displayed->GetRoot()->SetScrollXOffset(-10);
+  layout.Layout({90, 60});
+  auto pending = layout.BuildRenderTree();
+  displayed->GetRoot()->SetScrollXOffset(-50);
+  EXPECT_EQ(pending->GetRoot()->GetScrollXOffset(), 0);
+  pending->InheritScrollState(*displayed);
+  EXPECT_EQ(pending->GetRoot()->GetScrollXOffset(), -50);
+  pending->GetRoot()->SetScrollXOffset(-20);
+  EXPECT_EQ(displayed->GetRoot()->GetScrollXOffset(), -50);
+
+  MarkdownLayoutTree rebuilt;
+  rebuilt.GetRoot()->scroll_x_ = true;
+  rebuilt.GetRoot()->box_style_.min_width_ = 160;
+  rebuilt.AppendChild<LayoutSplit>(rebuilt.GetRoot())->line_style_.width_ = 2;
+  rebuilt.Layout({80, 60});
+  auto fresh = rebuilt.BuildRenderTree();
+  fresh->InheritScrollState(*displayed);
+  EXPECT_EQ(fresh->GetRoot()->GetScrollXOffset(), -50);
+}
+
+TEST(MarkdownRenderTreeTest, InheritsByLayoutBlockIdAndTypeAcrossReparses) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  style.code_block_.scroll_.scroll_x_ = true;
+  style.table_.scroll_.scroll_x_ = true;
+  style.table_.block_.min_width_ = 160;
+  const auto render = [&](const std::string& source, std::string_view id) {
+    MarkdownParserDiscount parser;
+    auto layout = MarkdownLayoutTreeBuilder::Build(parser.Parse(source), style,
+                                                   context.get());
+    layout->Layout({80, 500, -1, context.get()});
+    return layout->BuildRenderTree(source, id);
+  };
+  const std::string code = "```\n甲乙丙丁戊己庚辛壬癸\n```";
+  const std::string other = "```\nabcdefghijklmnopqrstuvwxyz\n```";
+  auto old = render(code, "doc");
+  ASSERT_EQ(old->GetScrollableRegions().size(), 1u);
+  const auto origin = old->GetScrollableRegions()[0]->GetPageOrigin();
+  ASSERT_TRUE(old->GetScrollableRegionByPoint(origin)->SetScrollXOffset(-20));
+  // The new first code block takes the original ID, even though the source
+  // and document ID changed. The original text moved to a different ID.
+  auto inserted = render(other + "\n\n" + code, "new");
+  inserted->InheritScrollState(*old);
+  ASSERT_EQ(inserted->GetScrollableRegions().size(), 2u);
+  EXPECT_EQ(inserted->GetScrollableRegions()[0]->GetScrollXOffset(), -20);
+  EXPECT_EQ(inserted->GetScrollableRegions()[1]->GetScrollXOffset(), 0);
+
+  // A table occupying the same layout ID must not inherit a paragraph offset.
+  auto table = render("|a|b|\n|-|-|\n|c|d|", "doc");
+  table->InheritScrollState(*old);
+  ASSERT_EQ(table->GetScrollableRegions().size(), 1u);
+  EXPECT_EQ(table->GetScrollableRegions()[0]->GetScrollXOffset(), 0);
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing
