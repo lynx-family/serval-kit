@@ -192,15 +192,13 @@ void RenderBlock::VisitParagraphs(Range range,
 
 void RenderBlock::VisitTextBounds(Range range, TextViewport viewport,
                                   const LineVisitor& visit) const {
-  if (clip_to_viewport_ || scroll_x_) {
+  if (viewport.type == RectType::kSelection &&
+      (clip_to_viewport_ || scroll_x_)) {
     // This viewport moves with its ancestors, but not with its own content.
     const auto origin = GetPageOrigin();
     auto clip = viewport_rect_;
     clip.Offset(origin.x_ + viewport.scroll_x, origin.y_);
-    viewport.clip = viewport.clip ? viewport.clip->Intersection(clip) : clip;
-    if (viewport.clip->IsEmpty()) {
-      return;
-    }
+    viewport.clip = viewport.Clip(clip);
   }
   if (scroll_x_) {
     viewport.scroll_x += scroll_x_offset_;

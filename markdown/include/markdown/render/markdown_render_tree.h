@@ -80,10 +80,13 @@ class L_EXPORT MarkdownRenderTree {
   Range GetCharRangeByPoint(PointF point,
                             CharRangeType type = CharRangeType::kChar) const;
 
-  // Document [start, end) in laid-out characters. Line boxes are in page
-  // coordinates after scrolling and clipping, in document order.
+  // Document [start, end) in laid-out characters, in page coordinates after
+  // scrolling. Each intersecting line contributes one box in document order.
+  // Character boxes keep the selected runs' vertical bounds without clipping.
+  std::vector<RectF> GetTextCharBoundingRect(Range range) const;
+  // Fully clipped lines keep a zero-width or zero-height box at the edge.
   std::vector<RectF> GetTextLineBoundingRect(Range range) const;
-  // Union of the line boxes, or an empty rect if no text is visible.
+  // Union of visible line boxes, or an empty rect if no text is visible.
   RectF GetTextBoundingRect(Range range) const;
 
   // Publish the native view even when a prefix skips its paragraph.
@@ -109,6 +112,8 @@ class L_EXPORT MarkdownRenderTree {
     return static_cast<RenderParagraph*>(nodes_[paragraph.GetId()].get());
   }
   void AppendNode(RenderBlock& parent, std::unique_ptr<RenderNode> node);
+  std::vector<RectF> GetTextRects(Range range,
+                                  MarkdownSelection::RectType type) const;
   void DistributeAttachment(size_t index, Range range, bool relative,
                             std::vector<RenderParagraph*>& touched) const;
 

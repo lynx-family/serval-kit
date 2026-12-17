@@ -125,7 +125,7 @@ void RenderParagraph::AppendText(Range range, std::string& text,
 
 template <typename Visitor>
 void RenderParagraph::VisitLineRects(uint32_t start, uint32_t end,
-                                     Visitor visit) const {
+                                     RectType type, Visitor visit) const {
   uint32_t first = 0, last = region_->GetLineCount();
   while (first < last) {
     const auto mid = first + (last - first) / 2;
@@ -147,10 +147,12 @@ void RenderParagraph::VisitLineRects(uint32_t start, uint32_t end,
     }
     float bounds[4];
     line->GetBoundingRectByCharRange(bounds, from, to);
-    // Use the full line height even when the range mixes fonts and shapes.
-    const float width = bounds[2];
+    const auto [left, top, width, height] = bounds;
     if (width > 0) {
-      visit(RectF{bounds[0], line->GetLineTop(), width, line->GetLineHeight()});
+      visit(
+          type == RectType::kCharBounding
+              ? RectF{left, top, width, height}
+              : RectF{left, line->GetLineTop(), width, line->GetLineHeight()});
     }
   }
 }
@@ -158,7 +160,8 @@ void RenderParagraph::VisitLineRects(uint32_t start, uint32_t end,
 std::vector<RectF> RenderParagraph::GetLineRects(uint32_t start,
                                                  uint32_t end) const {
   std::vector<RectF> rects;
-  VisitLineRects(start, end, [&](RectF rect) { rects.push_back(rect); });
+  VisitLineRects(start, end, RectType::kLineBounding,
+                 [&](RectF rect) { rects.push_back(rect); });
   return rects;
 }
 
@@ -166,15 +169,13 @@ void RenderParagraph::VisitTextBounds(Range range, TextViewport viewport,
                                       const LineVisitor& visit) const {
   const auto start = GetCharRange().start_;
   const auto origin = GetPageOrigin();
-  VisitLineRects(range.start_ - start, range.end_ - start, [&](RectF rect) {
-    rect.Offset(origin.x_ + viewport.scroll_x, origin.y_);
-    if (viewport.clip) {
-      rect = rect.Intersection(*viewport.clip);
-    }
-    if (!rect.IsEmpty()) {
-      visit(rect);
-    }
-  });
+  VisitLineRects(range.start_ - start, range.end_ - start, viewport.type,
+                 [&](RectF rect) {
+                   rect.Offset(origin.x_ + viewport.scroll_x, origin.y_);
+                   if (!rect.IsEmpty()) {
+                     visit(viewport.Clip(rect));
+                   }
+                 });
 }
 
 void RenderParagraph::AddInlineAttachment(

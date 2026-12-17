@@ -1745,6 +1745,12 @@ TEST(MarkdownRenderTreeTest, TextBoundsSpanWrappedLinesAndParagraphs) {
   EXPECT_EQ(
       tree->GetTextLineBoundingRect({1, 6}),
       (std::vector<RectF>{{18, 3, 20, 14}, {8, 17, 20, 14}, {14, 35, 10, 14}}));
+  const float inset = first->GetFirstLine()->GetContentTop();
+  EXPECT_EQ(tree->GetTextCharBoundingRect({1, 6}),
+            (std::vector<RectF>{{18, 3 + inset, 20, 11},
+                                {8, 17 + inset, 20, 11},
+                                {14, 35 + inset, 10, 11}}));
+  EXPECT_TRUE(tree->GetTextCharBoundingRect({5, 5}).empty());
   EXPECT_EQ(tree->GetTextBoundingRect({1, 6}), RectF(8, 3, 30, 46));
   EXPECT_EQ(tree->GetTextBoundingRect({3, 5}), RectF(8, 17, 20, 14));
   EXPECT_EQ(tree->GetTextBoundingRect({5, 7}), RectF(14, 35, 20, 14));
@@ -1755,6 +1761,34 @@ TEST(MarkdownRenderTreeTest, TextBoundsSpanWrappedLinesAndParagraphs) {
   auto truncated = layout.BuildRenderTree();
   EXPECT_EQ(truncated->GetTextBoundingRect({1, 6}), RectF(18, 3, 20, 14));
   EXPECT_TRUE(truncated->GetTextLineBoundingRect({3, 6}).empty());
+  EXPECT_TRUE(truncated->GetTextCharBoundingRect({3, 6}).empty());
+}
+
+TEST(MarkdownRenderTreeTest, CharBoundsUseOnlySelectedTextAndPlaceholders) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  auto* paragraph = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  paragraph->paragraph_style_.SetLineHeightInPxExact(36);
+  MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, "字")
+      ->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, paragraph, LayoutPlaceholder::Image{"pic", 24, 20}, "图片");
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+
+  const auto* line = paragraph->GetFirstLine();
+  const RectF text{0, line->GetLineBaseLine() - 10, 10, 11};
+  float bounds[4];
+  line->GetCharBoundingRect(bounds, 1);
+  const RectF image{10, bounds[1], 24, 20};
+  EXPECT_EQ(tree->GetTextCharBoundingRect({0, 1}), std::vector<RectF>{text});
+  EXPECT_EQ(tree->GetTextCharBoundingRect({1, 2}), std::vector<RectF>{image});
+  auto both = text;
+  both.Union(image);
+  EXPECT_EQ(tree->GetTextCharBoundingRect({0, 2}), std::vector<RectF>{both});
+  EXPECT_EQ(tree->GetTextBoundingRect({0, 2}), RectF(0, 0, 34, 36));
 }
 
 TEST(MarkdownRenderTreeTest, TextBoundsRespectTableCellOffsets) {
@@ -1780,6 +1814,10 @@ TEST(MarkdownRenderTreeTest, TextBoundsRespectTableCellOffsets) {
   auto tree = layout.BuildRenderTree();
   EXPECT_EQ(tree->GetTextLineBoundingRect({2, 4}),
             (std::vector<RectF>{{26, 3, 10, 18}, {39, 7, 10, 14}}));
+  EXPECT_EQ(tree->GetTextCharBoundingRect({2, 4}),
+            (std::vector<RectF>{
+                {26, 3 + first->GetFirstLine()->GetContentTop(), 10, 11},
+                {39, 7 + second->GetFirstLine()->GetContentTop(), 10, 11}}));
   EXPECT_EQ(tree->GetTextBoundingRect({2, 4}), RectF(26, 3, 23, 18));
 }
 
@@ -1805,7 +1843,8 @@ TEST(MarkdownRenderTreeTest, TextBoundsFollowNestedViewports) {
   tree->GetRoot()->scroll_x_offset_ = -12;
   EXPECT_EQ(tree->GetTextBoundingRect({0, 1}), RectF(3, 0, 2, 11));
   EXPECT_EQ(tree->GetTextBoundingRect({0, 5}), RectF(3, 0, 22, 11));
-  EXPECT_TRUE(tree->GetTextLineBoundingRect({3, 5}).empty());
+  EXPECT_EQ(tree->GetTextLineBoundingRect({3, 5}),
+            (std::vector<RectF>{{25, 0, 0, 11}}));
 
   // The outer scroll moves the inner viewport with the paragraph. The
   // first and last lines are also clipped vertically by the outer viewport.
@@ -1818,7 +1857,14 @@ TEST(MarkdownRenderTreeTest, TextBoundsFollowNestedViewports) {
       tree->GetTextLineBoundingRect({1, 16}),
       (std::vector<RectF>{{15, 5, 12, 9}, {5, 14, 22, 14}, {5, 28, 22, 4}}));
   tree->GetRoot()->scroll_x_offset_ = -40;
-  EXPECT_TRUE(tree->GetTextLineBoundingRect({1, 16}).empty());
+  // The inner viewport has moved entirely to the left of the outer one.
+  EXPECT_EQ(tree->GetTextLineBoundingRect({1, 16}),
+            (std::vector<RectF>{{3, 5, 0, 9}, {3, 14, 0, 14}, {3, 28, 0, 4}}));
+  EXPECT_EQ(tree->GetTextBoundingRect({1, 16}), RectF::MakeEmpty());
+  // Character bounds retain the whole run even outside both viewports.
+  EXPECT_EQ(tree->GetTextCharBoundingRect({1, 5}),
+            (std::vector<RectF>{
+                {-23, paragraph->GetFirstLine()->GetContentTop(), 40, 11}}));
 }
 
 TEST(MarkdownRenderTreeTest, RedistributesNegativeRangesAcrossParagraphs) {
@@ -2672,7 +2718,8 @@ TEST(MarkdownRenderTreeTest, RangeQueriesKeepClippingLocalToEachSubtree) {
   EXPECT_TRUE(tree->GetTextBoundingRect({0, 3}).IsEmpty());
   EXPECT_EQ(tree->GetTextBoundingRect({3, 5}), RectF(3, 16, 20, 14));
   EXPECT_EQ(tree->GetTextLineBoundingRect({1, 4}),
-            (std::vector<RectF>{{3, 16, 10, 14}}));
+            (std::vector<RectF>{{23, 0, 0, 14}, {3, 16, 10, 14}}));
+  EXPECT_EQ(tree->GetTextBoundingRect({1, 4}), RectF(3, 16, 10, 14));
 
   tree->GetRoot()->scroll_x_offset_ = -10;
   EXPECT_EQ(tree->GetText({0, 5}), "甲乙丙\n丁戊\n");
@@ -2736,6 +2783,26 @@ TEST(MarkdownRenderTreeTest, CopiesListMarkerBeforeMultiParagraphCell) {
   EXPECT_EQ(tree->GetText({0, 2}), "- 甲\n乙");
   EXPECT_EQ(tree->GetText({2, 3}), "丙 ");
   EXPECT_EQ(tree->GetText({3, 4}), "丁\n");
+}
+
+TEST(MarkdownRenderTreeTest, KeepsClippedLinesAtTopAndBottomInDocumentOrder) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* paragraph = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  paragraph->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, "甲乙丙丁戊")
+      ->style_.SetTextSize(10);
+  layout.Layout({20, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  tree->GetRoot()->clip_to_viewport_ = true;
+  tree->GetRoot()->viewport_rect_ = {0, 16, 20, 10};
+
+  EXPECT_EQ(
+      tree->GetTextLineBoundingRect({1, 5}),
+      (std::vector<RectF>{{10, 16, 10, 0}, {0, 16, 20, 10}, {0, 26, 10, 0}}));
+  EXPECT_EQ(tree->GetTextBoundingRect({1, 5}), RectF(0, 16, 20, 10));
+  // The hidden last line must not extend the visible bounds to the left.
+  EXPECT_EQ(tree->GetTextBoundingRect({3, 5}), RectF(10, 16, 10, 10));
 }
 
 }  // namespace

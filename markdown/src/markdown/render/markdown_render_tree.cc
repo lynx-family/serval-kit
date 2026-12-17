@@ -162,10 +162,20 @@ Range MarkdownRenderTree::GetCharRangeByPoint(PointF point,
   return GetRoot()->HitTest(point, type);
 }
 
+std::vector<RectF> MarkdownRenderTree::GetTextCharBoundingRect(
+    Range range) const {
+  return GetTextRects(range, MarkdownSelection::RectType::kCharBounding);
+}
+
 std::vector<RectF> MarkdownRenderTree::GetTextLineBoundingRect(
     Range range) const {
+  return GetTextRects(range, MarkdownSelection::RectType::kSelection);
+}
+
+std::vector<RectF> MarkdownRenderTree::GetTextRects(
+    Range range, MarkdownSelection::RectType type) const {
   std::vector<RectF> rects;
-  GetRoot()->VisitTextBounds(range, {},
+  GetRoot()->VisitTextBounds(range, {type},
                              [&](const RectF& rect) { rects.push_back(rect); });
   return rects;
 }
@@ -173,6 +183,9 @@ std::vector<RectF> MarkdownRenderTree::GetTextLineBoundingRect(
 RectF MarkdownRenderTree::GetTextBoundingRect(Range range) const {
   RectF bounds;
   GetRoot()->VisitTextBounds(range, {}, [&](const RectF& rect) {
+    if (rect.IsEmpty()) {
+      return;
+    }
     if (bounds.IsEmpty()) {
       bounds = rect;
     } else {

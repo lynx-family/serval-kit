@@ -7,6 +7,7 @@
 
 #include <textra/i_canvas_helper.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -84,11 +85,25 @@ class RenderNode {
   }
 
  protected:
+  using RectType = MarkdownSelection::RectType;
   // Range queries descend in document order. Only geometry queries carry
   // the accumulated scroll translation and the fixed clip in page coordinates.
   struct TextViewport {
+    RectType type{RectType::kSelection};
     float scroll_x{0};
-    std::optional<RectF> clip;
+    std::optional<RectF> clip{};
+
+    // Keep fully clipped lines and nested viewports on the nearest edge.
+    RectF Clip(const RectF& rect) const {
+      if (!clip) {
+        return rect;
+      }
+      return RectF::MakeLTRB(
+          std::clamp(rect.GetLeft(), clip->GetLeft(), clip->GetRight()),
+          std::clamp(rect.GetTop(), clip->GetTop(), clip->GetBottom()),
+          std::clamp(rect.GetRight(), clip->GetLeft(), clip->GetRight()),
+          std::clamp(rect.GetBottom(), clip->GetTop(), clip->GetBottom()));
+    }
   };
   using ParagraphVisitor = std::function<void(const RenderParagraph&, Range)>;
   using LineVisitor = std::function<void(const RectF&)>;

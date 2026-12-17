@@ -118,7 +118,8 @@ class RenderParagraph final : public RenderNode {
   void AppendText(Range range, std::string& text,
                   char separator) const override;
   template <typename Visitor>
-  void VisitLineRects(uint32_t start, uint32_t end, Visitor visit) const;
+  void VisitLineRects(uint32_t start, uint32_t end, RectType type,
+                      Visitor visit) const;
 
   // Region lines refer to the paragraph. Destroy the region first.
   std::shared_ptr<tttext::Paragraph> paragraph_;
