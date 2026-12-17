@@ -66,6 +66,7 @@ class LayoutParagraph : public LayoutBlock {
 
  private:
   friend class LayoutBlock;
+  friend class MarkdownLayoutTree;
   LayoutContent AppendTruncation(const LayoutConstraints& limits);
   void BuildParagraph(const LayoutConstraints& limits);
   // Only placeholders depend on the width used to prepare the runs.

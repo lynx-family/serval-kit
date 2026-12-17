@@ -9,8 +9,50 @@
 #include "gtest/gtest.h"
 #include "markdown/parser/builder/markdown_layout_table_builder.h"
 #include "markdown/parser/builder/markdown_layout_tree_builder.h"
+#include "testing/markdown/mock_platform/markdown_tests_platform.h"
 
 namespace serval::markdown {
+
+TEST(MarkdownLayoutTreeTest, PrefixHeightUsesPageLineBottomsAfterLayout) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree tree;
+  auto* root = tree.GetRoot();
+  root->box_style_.margin_.top_ = 3;
+  root->box_style_.padding_ = {4, 0, 8, 0};
+  auto* group = tree.AppendChild<LayoutBlock>(root);
+  group->box_style_.margin_.top_ = 5;
+  group->box_style_.padding_.top_ = 2;
+  auto* first = tree.AppendChild<LayoutParagraph>(group);
+  first->box_style_.border_width_.top_ = 1;
+  first->box_style_.padding_.top_ = 2;
+  first->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(tree, first, "甲乙丙丁")
+      ->style_.SetTextSize(10);
+  tree.AppendChild<LayoutSplit>(root)->line_style_.width_ = 3;
+  auto* last = tree.AppendChild<LayoutParagraph>(root);
+  last->box_style_.margin_.top_ = 6;
+  last->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(tree, last, "戊己")
+      ->style_.SetTextSize(10);
+
+  const auto& box = tree.Layout({20, 200, -1, context.get()});
+  ASSERT_EQ(box.char_range_.end_, 6);
+  EXPECT_EQ(tree.GetHeightByCharCount(0), 0);
+  EXPECT_EQ(tree.GetHeightByCharCount(1), 31);
+  EXPECT_EQ(tree.GetHeightByCharCount(2), 31);
+  EXPECT_EQ(tree.GetHeightByCharCount(3), 45);
+  EXPECT_EQ(tree.GetHeightByCharCount(4), 45);
+  EXPECT_EQ(tree.GetHeightByCharCount(5), 68);
+  EXPECT_EQ(tree.GetHeightByCharCount(6), 76);
+  EXPECT_EQ(tree.GetHeightByCharCount(99), box.border_rect_.GetBottom());
+  tree.Align({30, 40});
+  EXPECT_EQ(tree.GetHeightByCharCount(2), 31);
+
+  tree.Layout({40, 200, -1, context.get()});
+  EXPECT_EQ(tree.GetHeightByCharCount(3), 31);
+  EXPECT_EQ(tree.GetHeightByCharCount(5), 54);
+  EXPECT_EQ(tree.GetHeightByCharCount(6), 62);
+}
 
 TEST(MarkdownLayoutTreeTest, BoxStyleStoresNumericEdgesAndWidthLimits) {
   MarkdownLayoutTree tree;

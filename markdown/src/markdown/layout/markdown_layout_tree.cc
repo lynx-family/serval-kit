@@ -18,6 +18,7 @@ MarkdownLayoutTree::MarkdownLayoutTree() {
 
 const LayoutBox& MarkdownLayoutTree::Layout(
     const LayoutConstraints& constraints) {
+  line_bottoms_.clear();
   page_limit_ = {constraints.width_, constraints.height_};
   auto limits = constraints;
   limits.block_view_width_ = constraints.width_;
@@ -37,6 +38,65 @@ const LayoutBox& MarkdownLayoutTree::Layout(
     }
   }
   return box;
+}
+
+void MarkdownLayoutTree::CollectLineBottoms(const LayoutBlock& block,
+                                            float parent_top) {
+  const auto& box = block.GetLayoutBox();
+  const auto range = box.char_range_;
+  if (range.start_ == range.end_) {
+    return;
+  }
+  // A table reveals the entire row as soon as its first character is drawn.
+  if (block.GetType() == LayoutNodeType::kTableRow) {
+    line_bottoms_.push_back(
+        {range.end_, parent_top + box.border_rect_.GetBottom()});
+    return;
+  }
+  const float top = parent_top + box.border_rect_.GetTop();
+  if (block.GetType() == LayoutNodeType::kParagraph) {
+    const auto& paragraph = static_cast<const LayoutParagraph&>(block);
+    const float content_top = top + box.content_rect_.GetTop();
+    for (int32_t i = 0; i < box.line_count_; ++i) {
+      const auto* line = paragraph.region_->GetLine(i);
+      const auto end =
+          range.start_ + static_cast<int32_t>(line->GetEndCharPos());
+      line_bottoms_.push_back({end, content_top + line->GetLineBottom()});
+    }
+    return;
+  }
+  for (auto* child = block.GetFirstChild(); child; child = child->GetNext()) {
+    CollectLineBottoms(*static_cast<const LayoutBlock*>(child), top);
+  }
+}
+
+float MarkdownLayoutTree::GetHeightByCharCount(int32_t char_count,
+                                               bool has_cursor) {
+  const auto& box = GetRoot()->GetLayoutBox();
+  if (char_count >= box.char_range_.end_) {
+    return box.border_rect_.GetBottom();
+  }
+  if (char_count <= 0) {
+    return 0;
+  }
+  // Looking ahead to the last character must not include trailing padding.
+  if (has_cursor) {
+    ++char_count;
+  }
+  // Skip indexing for static documents. Current and prefetched steps share
+  // the same final line ends, including any change made by truncation.
+  if (line_bottoms_.empty()) {
+    line_bottoms_.reserve(box.line_count_);
+    CollectLineBottoms(*GetRoot(), 0);
+  }
+  const auto line =
+      std::lower_bound(line_bottoms_.begin(), line_bottoms_.end(), char_count,
+                       [](const LineBottom& line, int32_t count) {
+                         return line.char_end_ < count;
+                       });
+  // A clipped last line can extend beyond the measured page.
+  return box.overflow_ ? std::min(line->bottom_, box.border_rect_.GetBottom())
+                       : line->bottom_;
 }
 
 void MarkdownLayoutTree::Align(PointF origin) {

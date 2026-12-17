@@ -6,6 +6,7 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_LAYOUT_TREE_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -47,6 +48,13 @@ class L_EXPORT MarkdownLayoutTree {
     cursor_style_ = style;
   }
   const LayoutBox& Layout(const LayoutConstraints& constraints);
+  // Page height for a drawn or predicted prefix, before or after Align.
+  // A visible cursor follows the next character's line or table row.
+  float GetHeightByCharCount(int32_t char_count, bool has_cursor = false);
+  float GetTypewriterHeight(const MarkdownRenderTree::TypewriterFrame& frame) {
+    return GetHeightByCharCount(frame.max_char_count_,
+                                frame.cursor_ != nullptr);
+  }
   // Block views start at the document origin, before the root's margins.
   void Align(PointF origin = {});
   // Supply the full parser input and its ID for this render result.
@@ -65,8 +73,15 @@ class L_EXPORT MarkdownLayoutTree {
 
  private:
   void AppendNode(LayoutNode& parent, std::unique_ptr<LayoutNode> node);
+  void CollectLineBottoms(const LayoutBlock& block, float parent_top);
+
+  struct LineBottom {
+    int32_t char_end_;
+    float bottom_;
+  };
 
   std::vector<std::unique_ptr<LayoutNode>> nodes_;
+  std::vector<LineBottom> line_bottoms_;
   SizeF page_limit_;
   std::string truncation_view_id_;
   MarkdownTypewriterCursorStylePart cursor_style_{};

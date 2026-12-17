@@ -98,6 +98,11 @@ TEST_F(MarkdownLayoutTableTest, SharesColumnWidthsAndAlignsToTallestCell) {
   EXPECT_EQ(empty->GetCharRange().end_, 40);
   EXPECT_EQ(empty_node->GetCharRange().start_, 40);
   EXPECT_EQ(second->GetCharRange().start_, 40);
+  // Wrapped cells, a short label and the last character share the row bottom.
+  EXPECT_EQ(tree_.GetHeightByCharCount(1), 33);
+  EXPECT_EQ(tree_.GetHeightByCharCount(15), 33);
+  EXPECT_EQ(tree_.GetHeightByCharCount(40), 33);
+  EXPECT_EQ(tree_.GetHeightByCharCount(41), 52);
 
   a->vertical_align_ = MarkdownVerticalAlign::kBottom;
   tree_.Layout({320, 200, -1, context_.get()});
@@ -107,6 +112,7 @@ TEST_F(MarkdownLayoutTableTest, SharesColumnWidthsAndAlignsToTallestCell) {
   EXPECT_EQ(label->GetLayoutBox().border_rect_.GetTop(), 2);
   tree_.Layout({500, 200, -1, context_.get()});
   EXPECT_EQ(table->GetLayoutBox().border_rect_, RectF(0, 0, 430, 38));
+  EXPECT_EQ(tree_.GetHeightByCharCount(40), 19);
   EXPECT_EQ(middle->GetLayoutBox().line_count_, 1);
   EXPECT_EQ(label_node->GetRect(), RectF(5, 9, 40, 14));
 }

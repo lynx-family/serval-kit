@@ -2159,8 +2159,15 @@ TEST(MarkdownLayoutTreeBuilderTest, ClipsPartiallyVisibleLastLineAtPageBounds) {
   EXPECT_EQ(box.line_count_, 2);
   EXPECT_EQ(box.char_range_.end_, 4);
   EXPECT_EQ(box.border_rect_, RectF::MakeWH(20, 18));
+  EXPECT_EQ(tree->GetHeightByCharCount(2), 14);
+  EXPECT_EQ(tree->GetHeightByCharCount(3), 18);
+  EXPECT_EQ(tree->GetHeightByCharCount(4), 18);
   tree->Align({50, 60});
   auto render = tree->BuildRenderTree();
+  const auto cursor = render->PrepareTypewriterFrame(context.get(), 2, true);
+  ASSERT_TRUE(cursor.cursor_);
+  EXPECT_GT(cursor.cursor_rect_.GetBottom(), 18);
+  EXPECT_EQ(tree->GetTypewriterHeight(cursor), 18);
   const auto* paragraph =
       static_cast<const RenderParagraph*>(render->GetNode(1));
   EXPECT_EQ(paragraph->GetRegion()->GetLayoutedHeight(), 28);
@@ -2445,6 +2452,48 @@ TEST(MarkdownLayoutTreeBuilderTest, FormulaFallbackDrawsOriginalDelimiters) {
   }
 }
 
+TEST(MarkdownLayoutTreeBuilderTest, PrefetchesHeightWithoutMovingTheCursor) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = MakeStyle();
+  style.normal_text_.base_.font_size_ = 10;
+  style.normal_text_.base_.line_height_ = 14;
+  style.root_.block_.padding_bottom_ = 5;
+  style.typewriter_cursor_.typewriter_cursor_ = {"cursor",
+                                                 MarkdownVerticalAlign::kTop};
+  MarkdownParserDiscount parser;
+  auto layout = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲乙丙丁"),
+                                                 style, context.get());
+  layout->Layout({20, 200, -1, context.get()});
+  auto render = layout->BuildRenderTree();
+  const auto frame = [&](int count) {
+    return render->PrepareTypewriterFrame(context.get(), count, false);
+  };
+  ASSERT_EQ(loader.objects_.size(), 1u);
+  const auto& cursor = loader.objects_.front();
+  const auto current = frame(1);
+  EXPECT_EQ(layout->GetTypewriterHeight(frame(0)), 0);
+  // The 20px cursor extends below the 14px line.
+  EXPECT_EQ(current.cursor_rect_.GetBottom(), 20);
+  EXPECT_EQ(layout->GetTypewriterHeight(current), 14);
+  // The last visible character is on line one, the cursor is on line two.
+  EXPECT_EQ(layout->GetHeightByCharCount(2), 14);
+  EXPECT_EQ(layout->GetTypewriterHeight(MarkdownRenderTree::TypewriterFrame{2}),
+            14);
+  EXPECT_EQ(layout->GetHeightByCharCount(2, /*has_cursor=*/true), 28);
+  const auto wrapped = frame(2);
+  EXPECT_EQ(wrapped.cursor_rect_.GetBottom(), 34);
+  EXPECT_EQ(layout->GetTypewriterHeight(wrapped), 28);
+  // Only a completed prefix includes the root's bottom padding.
+  EXPECT_EQ(layout->GetTypewriterHeight(frame(3)), 28);
+  EXPECT_EQ(layout->GetTypewriterHeight(frame(4)), 33);
+  EXPECT_EQ(layout->GetTypewriterHeight(current), 14);
+  EXPECT_TRUE(cursor->origins_.empty());
+  EXPECT_TRUE(cursor->bounds_.IsEmpty());
+  EXPECT_EQ(cursor->measure_count_, 1);
+}
+
 TEST(MarkdownLayoutTreeBuilderTest, TypewriterUsesNextCharacterThenFinalRight) {
   AligningLoader loader;
   auto context = CreateTestMarkdownSharedContext();
@@ -2527,6 +2576,7 @@ TEST(MarkdownLayoutTreeBuilderTest, AlignsCursorInNextParagraphAndTableCell) {
     tree->SetTypewriterCursor(cursor_style, loader.objects_.front());
     auto frame = tree->PrepareTypewriterFrame(context.get(), 1, true);
     EXPECT_EQ(frame.cursor_rect_.GetLeft(), rect.GetLeft());
+    EXPECT_EQ(layout->GetTypewriterHeight(frame), rect.GetBottom());
     return frame.cursor_rect_.GetTop();
   };
   EXPECT_EQ(cursor_top(MarkdownVerticalAlign::kBaseline),
@@ -2538,6 +2588,18 @@ TEST(MarkdownLayoutTreeBuilderTest, AlignsCursorInNextParagraphAndTableCell) {
   const auto cell = tree->PrepareTypewriterFrame(context.get(), 3, true);
   const auto next = tree->GetTextBoundingRect({3, 4});
   EXPECT_EQ(cell.cursor_rect_, RectF(next.GetLeft(), next.GetTop(), 12, 20));
+
+  const auto* table = static_cast<const LayoutTable*>(second->GetNext());
+  const auto* header =
+      static_cast<const LayoutTableRow*>(table->GetFirstChild());
+  const float header_bottom = table->GetLayoutBox().border_rect_.GetTop() +
+                              header->GetLayoutBox().border_rect_.GetBottom();
+  EXPECT_EQ(layout->GetHeightByCharCount(2), rect.GetBottom());
+  EXPECT_EQ(layout->GetHeightByCharCount(3), header_bottom);
+  EXPECT_EQ(layout->GetHeightByCharCount(4), header_bottom);
+  const auto body = tree->PrepareTypewriterFrame(context.get(), 4, true);
+  ASSERT_GT(body.cursor_rect_.GetBottom(), header_bottom);
+  EXPECT_EQ(layout->GetTypewriterHeight(body), layout->GetHeightByCharCount(5));
 }
 
 TEST(MarkdownLayoutTreeBuilderTest, ScrollUpdatesOnlyDescendantViewBounds) {
