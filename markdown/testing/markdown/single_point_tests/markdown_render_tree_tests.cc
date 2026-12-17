@@ -1074,6 +1074,9 @@ TEST(MarkdownRenderTreeTest, LoadsStyledImageUsingTheLayoutContext) {
   EXPECT_EQ(result->GetImageByViewRect({0, top + 16, 40, 14}), expected);
   EXPECT_TRUE(result->GetImageByViewRect({40, top, 1, 30}).empty());
   EXPECT_TRUE(result->GetImageByViewRect({0, top + 30, 40, 1}).empty());
+  EXPECT_EQ(result->GetClickTargetByPoint({1, top + 1}).image_, &loaded);
+  EXPECT_EQ(result->GetClickTargetByPoint({1, top + 20}).image_, &loaded);
+  EXPECT_EQ(result->GetClickTargetByPoint({40, top + 1}).image_, nullptr);
 }
 
 TEST(MarkdownRenderTreeTest, BuildsStyledRunsFromParagraphChildren) {
@@ -2550,6 +2553,7 @@ TEST(MarkdownRenderTreeTest, RowSkipsEmptyCellsAndHitsParagraphWithinCell) {
     p->paragraph_style_.SetLineHeightInPxExact(14);
     MarkdownLayoutTreeBuilder::AppendText(layout, p, text)
         ->style_.SetTextSize(10);
+    p->links_.push_back({{0, 1}, "url", {}});
   };
   append(left, "甲");
   append(left, "乙");
@@ -2563,6 +2567,11 @@ TEST(MarkdownRenderTreeTest, RowSkipsEmptyCellsAndHitsParagraphWithinCell) {
   EXPECT_EQ(tree->GetCharIndexByPoint({5, 22}), 1);
   EXPECT_EQ(tree->GetCharIndexByPoint({11, 22}), 1);
   EXPECT_EQ(tree->GetCharIndexByPoint({29, 5}), 2);
+  // Selection snaps across empty cells, but clicks must land on the link.
+  EXPECT_EQ(tree->GetClickTargetByPoint({11, 22}).link_, nullptr);
+  EXPECT_EQ(tree->GetClickTargetByPoint({29, 14}).link_, nullptr);
+  EXPECT_EQ(tree->GetClickTargetByPoint({35, 5}).link_, nullptr);
+  EXPECT_EQ(tree->GetClickTargetByPoint({35, 14}).link_, &tree->GetLinks()[2]);
   // An exact tie chooses the left cell, then Y selects its second paragraph.
   EXPECT_EQ(tree->GetCharIndexByPoint({20, 25}), 1);
   EXPECT_EQ(tree->GetText({0, 3}), "甲\n乙 丙\n");
@@ -3510,6 +3519,9 @@ TEST(MarkdownRenderTreeTest, ViewRectChecksEachWrappedLinkFragment) {
   ASSERT_EQ(tree->GetTextLineBoundingRect({2, 4}),
             (std::vector<RectF>{{20, 0, 10, 14}, {0, 14, 10, 14}}));
   EXPECT_TRUE(tree->GetLinksByViewRect({10, 0, 10, 28}).empty());
+  EXPECT_EQ(tree->GetClickTargetByPoint({25, 7}).link_, &tree->GetLinks()[0]);
+  EXPECT_EQ(tree->GetClickTargetByPoint({5, 21}).link_, &tree->GetLinks()[0]);
+  EXPECT_EQ(tree->GetClickTargetByPoint({15, 7}).link_, nullptr);
   for (const auto& rect :
        {RectF{19, 0, 2, 14}, RectF{0, 14, 1, 1}, RectF{0, 0, 30, 28}}) {
     auto links = tree->GetLinksByViewRect(rect);
@@ -3564,9 +3576,81 @@ TEST(MarkdownRenderTreeTest, ViewRectFollowsNestedScrollAndClips) {
   EXPECT_TRUE(tree->GetImageByViewRect({0, 0, 3, 100}).empty());
   EXPECT_EQ(tree->GetImageByViewRect({3, 0, 1, 100}),
             (std::vector<const MarkdownImage*>{&images[1]}));
+  EXPECT_EQ(tree->GetCharIndexByPoint({1, 8}), 1);
+  EXPECT_EQ(tree->GetClickTargetByPoint({1, 8}).link_, nullptr);
+  EXPECT_EQ(tree->GetClickTargetByPoint({5, 8}).link_, &links[1]);
   ASSERT_TRUE(outer->SetScrollXOffset(-40));
   EXPECT_TRUE(tree->GetLinksByViewRect(page).empty());
   EXPECT_TRUE(tree->GetImageByViewRect(page).empty());
+}
+
+TEST(MarkdownRenderTreeTest, ClickPrefersLinkThenImageThenAttachment) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto tree = RenderSource("[甲![图](a)](url)![乙](b)丙", context.get());
+  ASSERT_EQ(tree->GetLinks().size(), 1u);
+  ASSERT_EQ(tree->GetImages().size(), 2u);
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> marks;
+  auto& mark = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  mark->end_index_ = 4;
+  mark->id_ = "all";
+  tree->AddTextAttachments(std::move(marks));
+
+  for (int index : {0, 1}) {
+    const auto hit = tree->GetClickTargetByPoint(CharCenter(*tree, index));
+    EXPECT_EQ(hit.link_, &tree->GetLinks().front());
+    EXPECT_EQ(hit.image_, nullptr);
+    EXPECT_EQ(hit.attachment_, nullptr);
+  }
+  const auto image = CharCenter(*tree, 2);
+  const auto hit = tree->GetClickTargetByPoint(image);
+  EXPECT_EQ(hit.link_, nullptr);
+  EXPECT_EQ(hit.image_, &tree->GetImages()[1]);
+  EXPECT_EQ(hit.attachment_, nullptr);
+  EXPECT_EQ(tree->GetClickTargetByPoint(image, 2).image_, nullptr);
+  EXPECT_EQ(tree->GetClickTargetByPoint(CharCenter(*tree, 0), 0).link_,
+            nullptr);
+
+  const auto last = CharCenter(*tree, 3);
+  EXPECT_EQ(tree->GetClickTargetByPoint(last).attachment_,
+            tree->GetTextAttachments().front().get());
+  const PointF trailing{450, last.y_};
+  EXPECT_EQ(tree->GetCharIndexByPoint(trailing), 3);
+  EXPECT_EQ(tree->GetClickTargetByPoint(trailing).attachment_, nullptr);
+}
+
+TEST(MarkdownRenderTreeTest, ClickResolvesAttachmentsInRegistrationOrder) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("甲**乙**丙丁", context.get());
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> marks;
+  auto& decoration =
+      marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  decoration->end_index_ = 4;
+  auto& source = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  source->index_type_ = CharIndexType::kSource;
+  source->start_index_ = 3;
+  source->end_index_ = 4;
+  source->id_ = "bold";
+  auto& tail = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  tail->start_index_ = -2;
+  tail->end_index_ = -1;
+  tail->id_ = "last";
+  tree->AddTextAttachments(std::move(marks));
+  const auto& attachments = tree->GetTextAttachments();
+  const auto second = CharCenter(*tree, 1);
+  const auto third = CharCenter(*tree, 2);
+  const auto last = CharCenter(*tree, 3);
+  EXPECT_EQ(tree->GetClickTargetByPoint(second, 2).attachment_,
+            attachments[1].get());
+  EXPECT_EQ(tree->GetClickTargetByPoint(third, 3).attachment_,
+            attachments[2].get());
+  EXPECT_EQ(tree->GetClickTargetByPoint(last, 3).attachment_, nullptr);
+  EXPECT_EQ(tree->GetClickTargetByPoint(third).attachment_, nullptr);
+  EXPECT_EQ(tree->GetClickTargetByPoint(last).attachment_,
+            attachments[2].get());
+  tree->ClearAttachments();
+  EXPECT_EQ(tree->GetClickTargetByPoint(last).attachment_, nullptr);
 }
 
 }  // namespace

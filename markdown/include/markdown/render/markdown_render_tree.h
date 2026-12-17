@@ -106,6 +106,18 @@ class L_EXPORT MarkdownRenderTree {
   }
   void ClearAttachments();
 
+  struct ClickTarget {
+    const Link* link_{nullptr};
+    const MarkdownImage* image_{nullptr};
+    const MarkdownTextAttachment* attachment_{nullptr};
+  };
+
+  // Hit visible content at a page point, using the same prefix as Draw.
+  // Only the first match (link, image, then attachment with an ID) is set.
+  // The tree owns the result's targets. ClearAttachments invalidates attachments.
+  ClickTarget GetClickTargetByPoint(
+      PointF point, int32_t max_char_count = RenderNode::kAllChars) const;
+
   // Document [start, end) in laid-out characters. Include list markers at
   // item starts and paragraph or cell separators at complete paragraph ends.
   std::string GetText(Range range) const;
@@ -183,6 +195,7 @@ class L_EXPORT MarkdownRenderTree {
   }
   void AppendNode(RenderBlock& parent, std::unique_ptr<RenderNode> node);
   void PrepareDefaultCursor(MarkdownContext* context, float text_size);
+  RectF GetImageBounds(const MarkdownImage& image) const;
   std::vector<RectF> GetTextRects(Range range,
                                   MarkdownSelection::RectType type) const;
   void DistributeAttachment(size_t index, Range range, bool relative,

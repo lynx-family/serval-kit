@@ -61,6 +61,14 @@ Range MapRange(const std::vector<SourceMapping>& mappings, Range range,
   return {start, end};
 }
 
+Range ResolveAttachmentRange(const MarkdownTextAttachment& attachment,
+                             int32_t visible_end) {
+  const auto resolve = [visible_end](int32_t index) {
+    return index < 0 ? std::max(0, visible_end + index + 1) : index;
+  };
+  return {resolve(attachment.start_index_), resolve(attachment.end_index_)};
+}
+
 }  // namespace
 
 MarkdownRenderTree::MarkdownRenderTree(SizeF size)
@@ -332,14 +340,10 @@ void MarkdownRenderTree::Draw(tttext::ICanvasHelper* canvas,
   }
   const auto visible_end =
       std::min(max_char_count, GetRoot()->GetCharRange().end_);
-  const auto resolve = [visible_end](int32_t index) {
-    return index < 0 ? std::max(0, visible_end + index + 1) : index;
-  };
   std::vector<RenderParagraph*> touched;
   for (const auto index : relative_attachment_indices_) {
-    const auto& attachment = *attachments_[index];
-    const Range range{resolve(attachment.start_index_),
-                      resolve(attachment.end_index_)};
+    const auto range =
+        ResolveAttachmentRange(*attachments_[index], visible_end);
     if (range.start_ < visible_end) {
       DistributeAttachment(index, range, /*relative=*/true, touched);
     }
@@ -397,6 +401,14 @@ MarkdownRenderTree::GetLinksByViewRect(RectF view_rect) const {
   return result;
 }
 
+RectF MarkdownRenderTree::GetImageBounds(const MarkdownImage& image) const {
+  RenderNode::TextViewport viewport;
+  const auto* paragraph = GetRoot()->FindParagraph(image.char_index_, viewport);
+  const auto object = paragraph->FirstPlaceholder(
+      image.char_index_ - paragraph->GetCharRange().start_);
+  return viewport.Clip(paragraph->ToPageRect(object->bounds_));
+}
+
 std::vector<const MarkdownImage*> MarkdownRenderTree::GetImageByViewRect(
     RectF view_rect) const {
   if (view_rect.IsEmpty()) {
@@ -404,16 +416,54 @@ std::vector<const MarkdownImage*> MarkdownRenderTree::GetImageByViewRect(
   }
   std::vector<const MarkdownImage*> result;
   for (const auto& image : images_) {
-    RenderNode::TextViewport viewport{.clip = view_rect};
-    const auto* paragraph =
-        GetRoot()->FindParagraph(image.char_index_, viewport);
-    const auto object = paragraph->FirstPlaceholder(
-        image.char_index_ - paragraph->GetCharRange().start_);
-    if (!viewport.Clip(paragraph->ToPageRect(object->bounds_)).IsEmpty()) {
+    if (!view_rect.Intersection(GetImageBounds(image)).IsEmpty()) {
       result.push_back(&image);
     }
   }
   return result;
+}
+
+MarkdownRenderTree::ClickTarget MarkdownRenderTree::GetClickTargetByPoint(
+    PointF point, int32_t max_char_count) const {
+  if (links_.empty() && images_.empty() && attachments_.empty()) {
+    return {};
+  }
+  const auto visible_end =
+      std::min(max_char_count, GetRoot()->GetCharRange().end_);
+  const auto index = GetCharIndexByPoint(point);
+  if (index < 0 || index >= visible_end) {
+    return {};
+  }
+
+  // Selection snaps to the nearest character even in whitespace or offscreen.
+  const auto image =
+      std::lower_bound(images_.begin(), images_.end(), index,
+                       [](const MarkdownImage& item, int32_t pos) {
+                         return item.char_index_ < pos;
+                       });
+  const bool is_image = image != images_.end() && image->char_index_ == index;
+  const auto bounds = is_image ? GetImageBounds(*image)
+                               : GetTextBoundingRect({index, index + 1});
+  if (!bounds.Contains(point.x_, point.y_)) {
+    return {};
+  }
+
+  for (const auto& link : links_) {
+    if (index >= link.range_.start_ && index < link.range_.end_) {
+      return {.link_ = &link};
+    }
+  }
+  if (is_image && !image->url_.empty()) {
+    return {.image_ = &*image};
+  }
+  for (const auto& attachment : attachments_) {
+    const auto range = ResolveAttachmentRange(*attachment, visible_end);
+    if (!attachment->id_.empty() && index >= range.start_ &&
+        index < range.end_) {
+      return {.attachment_ = attachment.get()};
+    }
+  }
+  return {};
 }
 
 void MarkdownRenderTree::SetTypewriterCursor(
