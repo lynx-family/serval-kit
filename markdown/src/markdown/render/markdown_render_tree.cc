@@ -5,6 +5,7 @@
 #include "markdown/render/markdown_render_tree.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -99,6 +100,34 @@ void MarkdownRenderTree::AppendNode(RenderBlock& parent,
   }
   parent.AppendChild(node.get());
   nodes_.push_back(std::move(node));
+}
+
+const RenderBlock* MarkdownRenderTree::GetScrollableRegionByPoint(
+    PointF point) const {
+  // Reverse paint order puts nested viewports ahead of their ancestors.
+  for (auto it = scrollable_regions_.rbegin(); it != scrollable_regions_.rend();
+       ++it) {
+    const auto viewport = (*it)->GetPageViewport();
+    if (viewport.clip->Contains(point.x_, point.y_)) {
+      return *it;
+    }
+  }
+  return nullptr;
+}
+
+bool MarkdownRenderTree::CanScroll(PointF point, PointF motion) const {
+  if (motion.x_ == 0 || std::abs(motion.x_) < std::abs(motion.y_)) {
+    return false;
+  }
+  const auto* region = GetScrollableRegionByPoint(point);
+  if (!region) {
+    return false;
+  }
+  if (motion.x_ > 0) {
+    return region->scroll_x_offset_ < 0;
+  }
+  return region->scroll_x_offset_ >
+         region->viewport_rect_.GetRight() - region->content_width_;
 }
 
 void MarkdownRenderTree::AppendSourceMappings(

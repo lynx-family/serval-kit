@@ -3124,8 +3124,72 @@ TEST(MarkdownRenderTreeTest, IndexesOnlyOverflowingScrollRegionsInTreeOrder) {
   EXPECT_TRUE(wide->GetRoot()->clip_to_viewport_);
   EXPECT_FALSE(wide->GetRoot()->scroll_x_);
   EXPECT_TRUE(wide->GetScrollableRegions().empty());
+  EXPECT_EQ(wide->GetScrollableRegionByPoint({1, 1}), nullptr);
+  EXPECT_FALSE(wide->CanScroll({1, 1}, {-1, 0}));
   EXPECT_EQ(regions.size(), 3u);
   EXPECT_EQ(regions[2]->content_width_, 50);
+}
+
+TEST(MarkdownRenderTreeTest, HitsVisibleScrollViewportsInPageCoordinates) {
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 80;
+  root->box_style_.margin_ = {2, 0, 0, 3};
+  auto* table = layout.AppendChild<LayoutTable>(root);
+  table->scroll_x_ = true;
+  table->box_style_.margin_.left_ = 4;
+  table->box_style_.min_width_ = 90;
+  auto* row = layout.AppendChild<LayoutTableRow>(table);
+  layout.AppendChild<LayoutTableCell>(row)->box_style_.padding_.top_ = 8;
+  layout.Layout({37, 100});
+  layout.Align({100, 200});
+  auto tree = layout.BuildRenderTree();
+  auto* page = tree->GetRoot();
+  ASSERT_EQ(tree->GetScrollableRegions().size(), 2u);
+  const auto* inner = tree->GetScrollableRegions().back();
+  EXPECT_EQ(tree->GetScrollableRegionByPoint({3, 2}), page);
+  EXPECT_EQ(tree->GetScrollableRegionByPoint({7, 2}), inner);
+  EXPECT_EQ(tree->GetScrollableRegionByPoint({37, 2}), nullptr);
+  EXPECT_EQ(tree->GetScrollableRegionByPoint({7, 10}), nullptr);
+
+  // The table moves to [-7, 23), clipped by the page at x=3.
+  page->scroll_x_offset_ = -14;
+  EXPECT_EQ(tree->GetScrollableRegionByPoint({2, 5}), nullptr);
+  EXPECT_EQ(tree->GetScrollableRegionByPoint({3, 5}), inner);
+  EXPECT_EQ(tree->GetScrollableRegionByPoint({23, 5}), page);
+  EXPECT_FALSE(tree->CanScroll({3, 5}, {1, 0}));
+  EXPECT_TRUE(tree->CanScroll({23, 5}, {1, 0}));
+  page->scroll_x_offset_ = -40;
+  EXPECT_EQ(tree->GetScrollableRegionByPoint({3, 5}), page);
+}
+
+TEST(MarkdownRenderTreeTest, ChecksScrollDirectionWithoutMovingContent) {
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 160;
+  layout.AppendChild<LayoutSplit>(root)->line_style_.width_ = 2;
+  layout.Layout({80, 60});
+  auto tree = layout.BuildRenderTree();
+  auto* page = tree->GetRoot();
+  const PointF point{40, 1};
+  EXPECT_FALSE(tree->CanScroll({81, 1}, {-1, 0}));
+  EXPECT_FALSE(tree->CanScroll(point, {}));
+  EXPECT_FALSE(tree->CanScroll(point, {0, 5}));
+  EXPECT_FALSE(tree->CanScroll(point, {-1, 2}));
+  EXPECT_TRUE(tree->CanScroll(point, {-1, 1}));
+  EXPECT_FALSE(tree->CanScroll(point, {1, 0}));
+  EXPECT_EQ(page->scroll_x_offset_, 0);
+
+  page->scroll_x_offset_ = -79;
+  EXPECT_TRUE(tree->CanScroll(point, {-10, 0}));
+  EXPECT_TRUE(tree->CanScroll(point, {10, 0}));
+  EXPECT_EQ(page->scroll_x_offset_, -79);
+  page->scroll_x_offset_ = -80;
+  EXPECT_FALSE(tree->CanScroll(point, {-1, 0}));
+  EXPECT_TRUE(tree->CanScroll(point, {1, 0}));
+  EXPECT_EQ(page->scroll_x_offset_, -80);
 }
 
 }  // namespace

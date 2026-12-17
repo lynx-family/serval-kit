@@ -205,6 +205,13 @@ void RenderBlock::ApplyViewport(TextViewport& viewport) const {
   }
 }
 
+RenderNode::TextViewport RenderBlock::GetPageViewport() const {
+  const auto* parent = GetParent();
+  auto viewport = parent ? parent->GetPageViewport() : TextViewport{};
+  ApplyViewport(viewport);
+  return viewport;
+}
+
 const RenderParagraph* RenderBlock::FindParagraph(
     int32_t index, TextViewport& viewport) const {
   ApplyViewport(viewport);

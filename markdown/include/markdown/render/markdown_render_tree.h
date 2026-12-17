@@ -45,6 +45,11 @@ class L_EXPORT MarkdownRenderTree {
   const std::vector<const RenderBlock*>& GetScrollableRegions() const {
     return scrollable_regions_;
   }
+  // Topmost visible scroll viewport at a page point, or nullptr.
+  const RenderBlock* GetScrollableRegionByPoint(PointF point) const;
+  // Whether that region can move at least part of the drag. Negative x
+  // moves the content left. The query leaves all scroll offsets unchanged.
+  bool CanScroll(PointF point, PointF motion) const;
   void ApplyRootStyle(const LayoutBlock& root);
 
   // The full input is independent of truncation and the current draw prefix.
