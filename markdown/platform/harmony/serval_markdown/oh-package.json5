@@ -12,6 +12,6 @@
   "license": "Apache-2.0",
   "dependencies": {
     "libserval_markdown.so": "file:./src/main/cpp/types/libserval_markdown",
-    "@lynx/lynxtextra": "0.3.3-SNAPSHOT",
+    "@lynx/lynxtextra": "0.3.4-SNAPSHOT",
   }
 }

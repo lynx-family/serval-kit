@@ -23,7 +23,7 @@ Pod::Spec.new do |s|
   s.public_header_files = "markdown/include/markdown/platform/ios/*.h"
   s.private_header_files = "markdown/include/markdown/platform/ios/internal/**/*.h"
 
-  s.dependency 'LynxTextra', '0.3.3-SNAPSHOT'
+  s.dependency 'LynxTextra', '>= 0.3.4-SNAPSHOT', '< 0.4.0'
 
   s.source_files =  "markdown/include/markdown/*.h",
                     "markdown/include/markdown/draw/**/*.h",

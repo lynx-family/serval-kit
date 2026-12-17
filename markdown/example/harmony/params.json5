@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
   "deps": {
-    "@lynx/lynxtextra": "0.3.3-SNAPSHOT"
+    "@lynx/lynxtextra": "0.3.4-SNAPSHOT"
   }
 }
