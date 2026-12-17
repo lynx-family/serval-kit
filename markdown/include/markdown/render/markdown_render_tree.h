@@ -90,6 +90,11 @@ class L_EXPORT MarkdownRenderTree {
   void AddLink(Link link) { links_.push_back(std::move(link)); }
   void AddImage(MarkdownImage image) { images_.push_back(std::move(image)); }
 
+  // Page coordinates after scrolling and clipping. Results point into the
+  // corresponding document-order list and share this render tree's lifetime.
+  std::vector<const Link*> GetLinksByViewRect(RectF view_rect) const;
+  std::vector<const MarkdownImage*> GetImageByViewRect(RectF view_rect) const;
+
   // Attach after building the tree. Fixed ranges are distributed immediately.
   // Negative endpoints count back from the visible prefix at Draw time,
   // with -1 denoting its exclusive end.

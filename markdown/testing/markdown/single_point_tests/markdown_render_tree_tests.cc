@@ -1066,6 +1066,14 @@ TEST(MarkdownRenderTreeTest, LoadsStyledImageUsingTheLayoutContext) {
   canvas.EndPaint();
   EXPECT_NE(canvas.GetResult().find("backup.png"), std::string::npos);
   EXPECT_NE(canvas.GetResult().find("note"), std::string::npos);
+  const auto slot = result->GetTextCharBoundingRect({0, 1}).front();
+  const float top = slot.GetTop();
+  // The drawable includes the caption and the space beside the centered image.
+  const std::vector<const MarkdownImage*> expected{&loaded};
+  EXPECT_EQ(result->GetImageByViewRect({0, top, 8, 16}), expected);
+  EXPECT_EQ(result->GetImageByViewRect({0, top + 16, 40, 14}), expected);
+  EXPECT_TRUE(result->GetImageByViewRect({40, top, 1, 30}).empty());
+  EXPECT_TRUE(result->GetImageByViewRect({0, top + 30, 40, 1}).empty());
 }
 
 TEST(MarkdownRenderTreeTest, BuildsStyledRunsFromParagraphChildren) {
@@ -3455,6 +3463,110 @@ TEST(MarkdownRenderTreeTest, GlobalOffsetsFollowNestedScrollWithoutDrift) {
     const auto* node = tree->GetNode(i);
     EXPECT_EQ(node->GetGlobalOffset(), node->GetPageOrigin());
   }
+}
+
+TEST(MarkdownRenderTreeTest, ViewRectKeepsDocumentOrderAndRepeatedUrls) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto tree = RenderSource(
+      "[甲![图](pic)](url)\n\n|a|[乙](cell)|\n|-|-|\n|![图](pic)|b|\n\n"
+      "[丙](url)",
+      context.get());
+  const auto& links = tree->GetLinks();
+  const auto& images = tree->GetImages();
+  ASSERT_EQ(links.size(), 3u);
+  ASSERT_EQ(images.size(), 2u);
+  const RectF page{0, 0, 500, 1000};
+  EXPECT_EQ(tree->GetLinksByViewRect(page),
+            (std::vector<const MarkdownRenderTree::Link*>{&links[0], &links[1],
+                                                          &links[2]}));
+  EXPECT_EQ(tree->GetImageByViewRect(page),
+            (std::vector<const MarkdownImage*>{&images[0], &images[1]}));
+  const auto cell = tree->GetTextBoundingRect(links[1].range_);
+  EXPECT_EQ(tree->GetLinksByViewRect(cell),
+            (std::vector<const MarkdownRenderTree::Link*>{&links[1]}));
+  EXPECT_TRUE(tree->GetImageByViewRect(cell).empty());
+  const auto pos = CharCenter(*tree, images[1].char_index_);
+  EXPECT_EQ(tree->GetImageByViewRect({pos.x_, pos.y_, 1, 1}),
+            (std::vector<const MarkdownImage*>{&images[1]}));
+  for (const auto& rect : {RectF{}, RectF{510, 0, 10, 1000}}) {
+    EXPECT_TRUE(tree->GetLinksByViewRect(rect).empty());
+    EXPECT_TRUE(tree->GetImageByViewRect(rect).empty());
+  }
+}
+
+TEST(MarkdownRenderTreeTest, ViewRectChecksEachWrappedLinkFragment) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* p = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  p->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "甲乙丙丁戊")
+      ->style_.SetTextSize(10);
+  p->links_.push_back({{2, 4}, "url", {}});
+  layout.Layout({30, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  // The link runs from the right end of line one to the left of line two.
+  ASSERT_EQ(tree->GetTextLineBoundingRect({2, 4}),
+            (std::vector<RectF>{{20, 0, 10, 14}, {0, 14, 10, 14}}));
+  EXPECT_TRUE(tree->GetLinksByViewRect({10, 0, 10, 28}).empty());
+  for (const auto& rect :
+       {RectF{19, 0, 2, 14}, RectF{0, 14, 1, 1}, RectF{0, 0, 30, 28}}) {
+    auto links = tree->GetLinksByViewRect(rect);
+    ASSERT_EQ(links.size(), 1u);
+    EXPECT_EQ(links.front()->GetContent(), "丙丁");
+  }
+}
+
+TEST(MarkdownRenderTreeTest, ViewRectFollowsNestedScrollAndClips) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 80;
+  root->box_style_.margin_ = {2, 0, 0, 3};
+  auto* p = layout.AppendChild<LayoutParagraph>(root);
+  p->scroll_x_ = true;
+  p->box_style_.margin_.left_ = 4;
+  for (int i = 0; i < 3; ++i) {
+    MarkdownLayoutTreeBuilder::AppendPlaceholder(
+        layout, p, LayoutPlaceholder::Image{"pic", 20, 12});
+    p->links_.push_back({{i, i + 1}, "url", {}});
+  }
+  layout.Layout({37, 100, -1, context.get()});
+  layout.Align({100, 200});
+  auto tree = layout.BuildRenderTree();
+  auto* outer = tree->GetRoot();
+  auto* inner = tree->GetScrollableRegionByPoint({8, 5});
+  ASSERT_NE(inner, nullptr);
+  ASSERT_NE(inner, outer);
+  const auto& links = tree->GetLinks();
+  const auto& images = tree->GetImages();
+  ASSERT_EQ(links.size(), 3u);
+  ASSERT_EQ(images.size(), 3u);
+  const RectF page{0, 0, 100, 100};
+  EXPECT_EQ(
+      tree->GetLinksByViewRect(page),
+      (std::vector<const MarkdownRenderTree::Link*>{&links[0], &links[1]}));
+  EXPECT_EQ(tree->GetImageByViewRect(page),
+            (std::vector<const MarkdownImage*>{&images[0], &images[1]}));
+  ASSERT_TRUE(inner->SetScrollXOffset(-20));
+  EXPECT_EQ(
+      tree->GetLinksByViewRect(page),
+      (std::vector<const MarkdownRenderTree::Link*>{&links[1], &links[2]}));
+  EXPECT_EQ(tree->GetImageByViewRect(page),
+            (std::vector<const MarkdownImage*>{&images[1], &images[2]}));
+  ASSERT_TRUE(outer->SetScrollXOffset(-10));
+  // The second image now spans [-3, 17), clipped by the outer viewport at 3.
+  EXPECT_TRUE(tree->GetLinksByViewRect({0, 0, 3, 100}).empty());
+  EXPECT_TRUE(tree->GetImageByViewRect({0, 0, 3, 100}).empty());
+  EXPECT_EQ(tree->GetImageByViewRect({3, 0, 1, 100}),
+            (std::vector<const MarkdownImage*>{&images[1]}));
+  ASSERT_TRUE(outer->SetScrollXOffset(-40));
+  EXPECT_TRUE(tree->GetLinksByViewRect(page).empty());
+  EXPECT_TRUE(tree->GetImageByViewRect(page).empty());
 }
 
 }  // namespace

@@ -367,6 +367,55 @@ std::string MarkdownRenderTree::Link::GetContent() const {
   return paragraph_->GetText({range_.start_ - start, range_.end_ - start});
 }
 
+std::vector<const MarkdownRenderTree::Link*>
+MarkdownRenderTree::GetLinksByViewRect(RectF view_rect) const {
+  if (view_rect.IsEmpty()) {
+    return {};
+  }
+  std::vector<const Link*> result;
+  for (const auto& link : links_) {
+    const auto* paragraph = link.paragraph_;
+    const auto top = paragraph->GetGlobalOffset().y_;
+    if (top >= view_rect.GetBottom() ||
+        top + paragraph->GetRect().GetHeight() <= view_rect.GetTop()) {
+      continue;
+    }
+    RenderNode::TextViewport viewport{.clip = view_rect};
+    for (auto* block = paragraph->GetParent(); block;
+         block = block->GetParent()) {
+      block->ApplyViewport(viewport);
+    }
+    // A wrapped link's bounding box can contain gaps between its fragments.
+    bool visible = false;
+    paragraph->VisitTextBounds(link.range_, viewport, [&](const RectF& rect) {
+      visible = visible || !rect.IsEmpty();
+    });
+    if (visible) {
+      result.push_back(&link);
+    }
+  }
+  return result;
+}
+
+std::vector<const MarkdownImage*> MarkdownRenderTree::GetImageByViewRect(
+    RectF view_rect) const {
+  if (view_rect.IsEmpty()) {
+    return {};
+  }
+  std::vector<const MarkdownImage*> result;
+  for (const auto& image : images_) {
+    RenderNode::TextViewport viewport{.clip = view_rect};
+    const auto* paragraph =
+        GetRoot()->FindParagraph(image.char_index_, viewport);
+    const auto object = paragraph->FirstPlaceholder(
+        image.char_index_ - paragraph->GetCharRange().start_);
+    if (!viewport.Clip(paragraph->ToPageRect(object->bounds_)).IsEmpty()) {
+      result.push_back(&image);
+    }
+  }
+  return result;
+}
+
 void MarkdownRenderTree::SetTypewriterCursor(
     const MarkdownTypewriterCursorStylePart& style,
     std::shared_ptr<MarkdownDrawable> custom_cursor) {
