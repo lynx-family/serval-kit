@@ -70,10 +70,31 @@ class RenderBlock final : public RenderNode {
   bool scroll_x_{false};
   RectF viewport_rect_;  // In block-local coordinates.
   float content_width_;
-  float scroll_x_offset_{0};  // Signed translation inside the viewport.
+
+  // Signed content translation in pixels. Negative values move content left.
+  float GetScrollXOffset() const { return scroll_x_offset_; }
+  bool CanScrollX(float delta_x) const;
+  // Always interrupts inertia. Returns whether the clamped offset changed.
+  bool SetScrollXOffset(float offset) {
+    StopScrollInertia();
+    return ApplyScrollXOffset(offset);
+  }
+
+  // Release velocity in pixels per second, with the same sign as the drag.
+  bool StartScrollInertia(float velocity_x);
+  void StopScrollInertia() { scroll_x_velocity_ = 0; }
+  bool HasScrollInertia() const { return scroll_x_velocity_ != 0; }
+  // Pass the time since the previous frame. Returns whether to redraw,
+  // including the final frame. HasScrollInertia() indicates another frame.
+  bool AdvanceScrollInertia(float elapsed_ms);
 
  private:
   friend class MarkdownRenderTree;
+
+  float MinScrollXOffset() const;
+  bool ApplyScrollXOffset(float offset);
+  float scroll_x_offset_{0};
+  float scroll_x_velocity_{0};
 
   void AppendChild(RenderNode* child);
   Range HitTestContent(PointF local, CharRangeType type) const override;

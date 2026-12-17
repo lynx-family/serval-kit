@@ -19,6 +19,9 @@
 namespace serval::markdown {
 namespace {
 
+constexpr float kScrollDecayPerSecond = 5.f;
+constexpr float kScrollStopSpeed = 5.f;  // Pixels per second.
+
 float DistanceToInterval(float value, float start, float end) {
   return std::abs(value - std::clamp(value, start, end));
 }
@@ -210,6 +213,48 @@ RenderNode::TextViewport RenderBlock::GetPageViewport() const {
   auto viewport = parent ? parent->GetPageViewport() : TextViewport{};
   ApplyViewport(viewport);
   return viewport;
+}
+
+float RenderBlock::MinScrollXOffset() const {
+  // A clipped root's viewport can start before its border box.
+  return scroll_x_ ? std::min(0.f, viewport_rect_.GetRight() - content_width_)
+                   : 0.f;
+}
+
+bool RenderBlock::CanScrollX(float delta_x) const {
+  return delta_x < 0 ? scroll_x_offset_ > MinScrollXOffset()
+                     : delta_x > 0 && scroll_x_offset_ < 0;
+}
+
+bool RenderBlock::ApplyScrollXOffset(float offset) {
+  const auto previous = scroll_x_offset_;
+  scroll_x_offset_ = std::clamp(offset, MinScrollXOffset(), 0.f);
+  return scroll_x_offset_ != previous;
+}
+
+bool RenderBlock::StartScrollInertia(float velocity_x) {
+  scroll_x_velocity_ =
+      std::abs(velocity_x) > kScrollStopSpeed && CanScrollX(velocity_x)
+          ? velocity_x
+          : 0.f;
+  return HasScrollInertia();
+}
+
+bool RenderBlock::AdvanceScrollInertia(float elapsed_ms) {
+  if (!HasScrollInertia()) {
+    return false;
+  }
+  // Integrate exponential decay only up to the stop speed, so the last
+  // frame covers the same distance regardless of the frame interval.
+  const float decay = std::exp(-kScrollDecayPerSecond * elapsed_ms / 1000.f);
+  const float speed =
+      std::max(kScrollStopSpeed, std::abs(scroll_x_velocity_) * decay);
+  const float velocity = std::copysign(speed, scroll_x_velocity_);
+  const float delta = (scroll_x_velocity_ - velocity) / kScrollDecayPerSecond;
+  const bool changed = ApplyScrollXOffset(scroll_x_offset_ + delta);
+  scroll_x_velocity_ =
+      speed > kScrollStopSpeed && CanScrollX(velocity) ? velocity : 0.f;
+  return changed;
 }
 
 const RenderParagraph* RenderBlock::FindParagraph(

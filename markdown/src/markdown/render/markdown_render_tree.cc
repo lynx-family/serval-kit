@@ -120,14 +120,7 @@ bool MarkdownRenderTree::CanScroll(PointF point, PointF motion) const {
     return false;
   }
   const auto* region = GetScrollableRegionByPoint(point);
-  if (!region) {
-    return false;
-  }
-  if (motion.x_ > 0) {
-    return region->scroll_x_offset_ < 0;
-  }
-  return region->scroll_x_offset_ >
-         region->viewport_rect_.GetRight() - region->content_width_;
+  return region && region->CanScrollX(motion.x_);
 }
 
 void MarkdownRenderTree::AppendSourceMappings(

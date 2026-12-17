@@ -69,7 +69,7 @@ TEST(MarkdownRenderTreeTest, ClipsViewportBeforeScrollingRoundedContent) {
   auto* block = tree.AppendChild<RenderBlock>(tree.GetRoot(), {8, 5, 60, 30});
   block->scroll_x_ = true;
   block->content_width_ = 120;
-  block->scroll_x_offset_ = -20;
+  block->SetScrollXOffset(-20);
   block->border_radius_ = 6;
   block->border_width_ = {4, 4, 4, 4};
   block->border_color_ = 0xff112233;
@@ -1721,7 +1721,7 @@ TEST(MarkdownRenderTreeTest, GlobalAttachmentFollowsVisibleEndAndScroll) {
   EXPECT_EQ(prefix[1]["rect"]["left"].GetFloat(), 13);
   EXPECT_EQ(prefix[1]["rect"]["right"].GetFloat(), 23);
 
-  tree->GetRoot()->scroll_x_offset_ = -15;
+  tree->GetRoot()->SetScrollXOffset(-15);
   canvas.StartPaint();
   tree->Draw(&canvas, context.get());
   canvas.EndPaint();
@@ -1850,7 +1850,7 @@ TEST(MarkdownRenderTreeTest, TextBoundsFollowNestedViewports) {
   EXPECT_EQ(tree->GetTextBoundingRect({0, 5}), RectF(7, 0, 30, 14));
 
   tree->GetRoot()->viewport_rect_ = RectF::MakeWH(24, 11);
-  tree->GetRoot()->scroll_x_offset_ = -12;
+  tree->GetRoot()->SetScrollXOffset(-12);
   EXPECT_EQ(tree->GetTextBoundingRect({0, 1}), RectF(3, 0, 2, 11));
   EXPECT_EQ(tree->GetTextBoundingRect({0, 5}), RectF(3, 0, 22, 11));
   EXPECT_EQ(tree->GetTextLineBoundingRect({3, 5}),
@@ -1862,11 +1862,11 @@ TEST(MarkdownRenderTreeTest, TextBoundsFollowNestedViewports) {
   EXPECT_EQ(
       tree->GetTextLineBoundingRect({1, 16}),
       (std::vector<RectF>{{5, 5, 20, 9}, {3, 14, 22, 14}, {3, 28, 22, 4}}));
-  tree->GetRoot()->scroll_x_offset_ = -2;
+  tree->GetRoot()->SetScrollXOffset(-2);
   EXPECT_EQ(
       tree->GetTextLineBoundingRect({1, 16}),
       (std::vector<RectF>{{15, 5, 12, 9}, {5, 14, 22, 14}, {5, 28, 22, 4}}));
-  tree->GetRoot()->scroll_x_offset_ = -40;
+  tree->GetRoot()->SetScrollXOffset(-40);
   // The inner viewport has moved entirely to the left of the outer one.
   EXPECT_EQ(tree->GetTextLineBoundingRect({1, 16}),
             (std::vector<RectF>{{3, 5, 0, 9}, {3, 14, 0, 14}, {3, 28, 0, 4}}));
@@ -2627,14 +2627,14 @@ TEST(MarkdownRenderTreeTest, HitTestAppliesScrollWithoutClippingToViewports) {
   auto* outer = tree->GetRoot();
   EXPECT_EQ(tree->GetCharIndexByPoint({12, 7}), 0);
   // The inner viewport ends at x=23 and the outer one ends at y=14.
-  outer->scroll_x_offset_ = -14;
+  outer->SetScrollXOffset(-14);
   outer->viewport_rect_ = RectF::MakeWH(30, 14);
   EXPECT_EQ(tree->GetCharIndexByPoint({12, 7}), 1);
   EXPECT_EQ(tree->GetCharIndexByPoint({18, 7}), 2);
   EXPECT_EQ(tree->GetCharIndexByPoint({-100, 7}), 0);
   EXPECT_EQ(tree->GetCharIndexByPoint({38, 7}), 4);
   EXPECT_EQ(tree->GetCharIndexByPoint({18, 100}), 8);
-  outer->scroll_x_offset_ = -40;
+  outer->SetScrollXOffset(-40);
   EXPECT_TRUE(tree->GetTextBoundingRect({0, 11}).IsEmpty());
   EXPECT_EQ(tree->GetCharIndexByPoint({12, 7}), 4);
   ExpectHitRange(*tree, {12, 7}, CharRangeType::kChar, {4, 5});
@@ -2733,7 +2733,7 @@ TEST(MarkdownRenderTreeTest, RangeQueriesKeepClippingLocalToEachSubtree) {
             (std::vector<RectF>{{23, 0, 0, 14}, {3, 16, 10, 14}}));
   EXPECT_EQ(tree->GetTextBoundingRect({1, 4}), RectF(3, 16, 10, 14));
 
-  tree->GetRoot()->scroll_x_offset_ = -10;
+  tree->GetRoot()->SetScrollXOffset(-10);
   EXPECT_EQ(tree->GetText({0, 5}), "甲乙丙\n丁戊\n");
   EXPECT_EQ(tree->GetTextLineBoundingRect({0, 5}),
             (std::vector<RectF>{{13, 0, 10, 14}, {3, 16, 10, 14}}));
@@ -3055,7 +3055,7 @@ TEST(MarkdownRenderTreeTest, CursorFollowsScrollAndSkipsBlockViews) {
   root->scroll_x_ = true;
   root->viewport_rect_ = {0, 0, target.GetLeft(), 100};
   EXPECT_FALSE(tree->PrepareTypewriterFrame(context.get(), 2, true).cursor_);
-  root->scroll_x_offset_ = -target.GetLeft();
+  root->SetScrollXOffset(-target.GetLeft());
   const auto frame = tree->PrepareTypewriterFrame(context.get(), 2, true);
   ASSERT_TRUE(frame.cursor_);
   EXPECT_EQ(frame.cursor_rect_.GetLeft(), 0);
@@ -3154,13 +3154,13 @@ TEST(MarkdownRenderTreeTest, HitsVisibleScrollViewportsInPageCoordinates) {
   EXPECT_EQ(tree->GetScrollableRegionByPoint({7, 10}), nullptr);
 
   // The table moves to [-7, 23), clipped by the page at x=3.
-  page->scroll_x_offset_ = -14;
+  page->SetScrollXOffset(-14);
   EXPECT_EQ(tree->GetScrollableRegionByPoint({2, 5}), nullptr);
   EXPECT_EQ(tree->GetScrollableRegionByPoint({3, 5}), inner);
   EXPECT_EQ(tree->GetScrollableRegionByPoint({23, 5}), page);
   EXPECT_FALSE(tree->CanScroll({3, 5}, {1, 0}));
   EXPECT_TRUE(tree->CanScroll({23, 5}, {1, 0}));
-  page->scroll_x_offset_ = -40;
+  page->SetScrollXOffset(-40);
   EXPECT_EQ(tree->GetScrollableRegionByPoint({3, 5}), page);
 }
 
@@ -3180,16 +3180,115 @@ TEST(MarkdownRenderTreeTest, ChecksScrollDirectionWithoutMovingContent) {
   EXPECT_FALSE(tree->CanScroll(point, {-1, 2}));
   EXPECT_TRUE(tree->CanScroll(point, {-1, 1}));
   EXPECT_FALSE(tree->CanScroll(point, {1, 0}));
-  EXPECT_EQ(page->scroll_x_offset_, 0);
+  EXPECT_EQ(page->GetScrollXOffset(), 0);
 
-  page->scroll_x_offset_ = -79;
+  page->SetScrollXOffset(-79);
   EXPECT_TRUE(tree->CanScroll(point, {-10, 0}));
   EXPECT_TRUE(tree->CanScroll(point, {10, 0}));
-  EXPECT_EQ(page->scroll_x_offset_, -79);
-  page->scroll_x_offset_ = -80;
+  EXPECT_EQ(page->GetScrollXOffset(), -79);
+  page->SetScrollXOffset(-80);
   EXPECT_FALSE(tree->CanScroll(point, {-1, 0}));
   EXPECT_TRUE(tree->CanScroll(point, {1, 0}));
-  EXPECT_EQ(page->scroll_x_offset_, -80);
+  EXPECT_EQ(page->GetScrollXOffset(), -80);
+}
+
+TEST(MarkdownRenderTreeTest, UpdatesHitScrollBlockAndClampsBothEdges) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* p = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  p->scroll_x_ = true;
+  p->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "甲乙丙丁戊")
+      ->style_.SetTextSize(10);
+  layout.Layout({30, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  const PointF point{5, 7};
+  auto* block = tree->GetScrollableRegionByPoint(point);
+  ASSERT_NE(block, nullptr);
+  EXPECT_FALSE(tree->GetRoot()->SetScrollXOffset(-10));
+  EXPECT_FALSE(tree->GetRoot()->StartScrollInertia(-100));
+  EXPECT_FALSE(block->SetScrollXOffset(10));
+  EXPECT_TRUE(block->SetScrollXOffset(-10));
+  EXPECT_EQ(tree->GetCharIndexByPoint(point), 1);
+  EXPECT_EQ(tree->GetTextBoundingRect({1, 2}), RectF(0, 0, 10, 14));
+  EXPECT_TRUE(block->SetScrollXOffset(-100));
+  EXPECT_EQ(block->GetScrollXOffset(), -20);
+  EXPECT_FALSE(block->SetScrollXOffset(-25));
+  EXPECT_FALSE(tree->CanScroll(point, {-1, 0}));
+  EXPECT_TRUE(block->SetScrollXOffset(50));
+  EXPECT_EQ(block->GetScrollXOffset(), 0);
+  EXPECT_FALSE(tree->CanScroll(point, {1, 0}));
+  ASSERT_TRUE(block->StartScrollInertia(-500));
+  EXPECT_TRUE(block->AdvanceScrollInertia(100));
+  EXPECT_EQ(tree->GetCharIndexByPoint(point), 2);
+  EXPECT_FALSE(tree->CanScroll(point, {-1, 0}));
+  EXPECT_EQ(tree->GetRoot()->GetScrollXOffset(), 0);
+}
+
+TEST(MarkdownRenderTreeTest, ScrollInertiaStopsOnTheFrameThatHitsAnEdge) {
+  RenderBlock block(RectF(3, 0, 34, 10));
+  block.scroll_x_ = true;
+  block.content_width_ = 80;
+  block.viewport_rect_ = {-3, 0, 37, 10};
+  EXPECT_FALSE(block.StartScrollInertia(1000));
+  ASSERT_TRUE(block.StartScrollInertia(-1000));
+  EXPECT_TRUE(block.AdvanceScrollInertia(100));
+  EXPECT_EQ(block.GetScrollXOffset(), -46);
+  EXPECT_FALSE(block.HasScrollInertia());
+  EXPECT_FALSE(block.AdvanceScrollInertia(16));
+  EXPECT_FALSE(block.StartScrollInertia(-1000));
+  ASSERT_TRUE(block.StartScrollInertia(1000));
+  EXPECT_TRUE(block.AdvanceScrollInertia(100));
+  EXPECT_EQ(block.GetScrollXOffset(), 0);
+  EXPECT_FALSE(block.HasScrollInertia());
+}
+
+TEST(MarkdownRenderTreeTest, ScrollInertiaDecaysIndependentlyOfFrameRate) {
+  RenderBlock block(RectF::MakeWH(100, 10));
+  block.scroll_x_ = true;
+  block.content_width_ = 1000;
+  ASSERT_TRUE(block.StartScrollInertia(-1000));
+  EXPECT_FALSE(block.AdvanceScrollInertia(0));
+  EXPECT_TRUE(block.AdvanceScrollInertia(100));
+  const float first = block.GetScrollXOffset();
+  EXPECT_LT(first, 0);
+  EXPECT_TRUE(block.AdvanceScrollInertia(100));
+  const float second = block.GetScrollXOffset();
+  EXPECT_LT(second, first);
+  EXPECT_GT(second - first, first);
+  EXPECT_TRUE(block.AdvanceScrollInertia(2000));
+  const float end = block.GetScrollXOffset();
+  EXPECT_LT(end, second);
+  EXPECT_GT(end, -900);
+  EXPECT_FALSE(block.HasScrollInertia());
+
+  block.SetScrollXOffset(0);
+  ASSERT_TRUE(block.StartScrollInertia(-1000));
+  EXPECT_TRUE(block.AdvanceScrollInertia(200));
+  EXPECT_NEAR(block.GetScrollXOffset(), second, 0.001f);
+  for (int i = 0; i < 125; ++i) {
+    block.AdvanceScrollInertia(16);
+  }
+  EXPECT_NEAR(block.GetScrollXOffset(), end, 0.001f);
+  EXPECT_FALSE(block.HasScrollInertia());
+}
+
+TEST(MarkdownRenderTreeTest, InterruptsInertiaExplicitlyOrOnManualScroll) {
+  RenderBlock block(RectF::MakeWH(100, 10));
+  block.scroll_x_ = true;
+  block.content_width_ = 300;
+  EXPECT_FALSE(block.StartScrollInertia(-1));
+  ASSERT_TRUE(block.StartScrollInertia(-500));
+  EXPECT_TRUE(block.AdvanceScrollInertia(16));
+  block.StopScrollInertia();
+  EXPECT_FALSE(block.AdvanceScrollInertia(16));
+  ASSERT_TRUE(block.StartScrollInertia(500));
+  EXPECT_TRUE(block.SetScrollXOffset(-50));
+  EXPECT_FALSE(block.HasScrollInertia());
+  ASSERT_TRUE(block.StartScrollInertia(-500));
+  EXPECT_FALSE(block.SetScrollXOffset(-50));
+  EXPECT_FALSE(block.AdvanceScrollInertia(16));
+  EXPECT_EQ(block.GetScrollXOffset(), -50);
 }
 
 }  // namespace
