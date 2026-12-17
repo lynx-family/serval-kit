@@ -33,10 +33,13 @@ void LayoutPlaceholder::AppendToParagraph(
     size.width_ = limits.width_;
     auto slot = std::make_shared<LayoutViewSlot>(size);
     objects.push_back(
-        {index, std::move(drawable), slot.get(), std::move(alt_text)});
+        {index, true, std::move(drawable), slot.get(), std::move(alt_text)});
     paragraph.AddShapeRun(&style_, std::move(slot), false);
     return;
   }
+  const auto* replacement = std::get_if<Replacement>(&payload_);
+  const bool block_replacement =
+      drawable && replacement && replacement->is_block_;
   if (!drawable) {
     const auto* image = std::get_if<Image>(&payload_);
     if (!alt_text.empty() && (!image || image->image_style_.enable_alt_text_)) {
@@ -54,7 +57,8 @@ void LayoutPlaceholder::AppendToParagraph(
   if (IsGhost()) {
     paragraph.AddGhostShapeRun(&style_, std::move(drawable));
   } else {
-    objects.push_back({index, drawable, nullptr, std::move(alt_text)});
+    objects.push_back(
+        {index, block_replacement, drawable, nullptr, std::move(alt_text)});
     paragraph.AddShapeRun(&style_, std::move(drawable), false);
   }
 }

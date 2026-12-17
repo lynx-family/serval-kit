@@ -1747,6 +1747,11 @@ TEST(MarkdownLayoutTreeBuilderTest, AlignsBlockViewAcrossNestedListColumns) {
   EXPECT_EQ(view->origins_[0], (PointF{100, 50 + y}));
   ASSERT_EQ(para->GetBlockViews().size(), 1u);
   EXPECT_EQ(para->GetText({0, 1}), "card text");
+  EXPECT_TRUE(para->GetLineRects(0, 1).empty());
+  EXPECT_TRUE(render->GetTextCharBoundingRect({1, 2}).empty());
+  EXPECT_TRUE(render->GetTextLineBoundingRect({1, 2}).empty());
+  EXPECT_EQ(render->GetTextBoundingRect({0, 2}),
+            render->GetTextBoundingRect({0, 1}));
   const auto& placement = para->GetBlockViews().front();
   EXPECT_EQ(placement.char_index_, 1);
   EXPECT_EQ(placement.rect_, RectF(100, 50 + y, 370, 20));
@@ -1820,6 +1825,10 @@ TEST(MarkdownLayoutTreeBuilderTest, ListMarkerSharesFirstLineWithInlineView) {
     EXPECT_EQ(second.char_index_, 1);
     EXPECT_EQ(second.rect_.GetLeft(), 5);
     EXPECT_EQ(second.rect_.GetWidth(), 140);
+    const auto render = tree.BuildRenderTree();
+    EXPECT_FALSE(render->GetTextBoundingRect({0, 1}).IsEmpty());
+    EXPECT_EQ(render->GetTextLineBoundingRect({0, 2}),
+              render->GetTextLineBoundingRect({0, 1}));
   }
 
   loader.objects_.clear();
@@ -1859,6 +1868,7 @@ TEST(MarkdownLayoutTreeBuilderTest, TableBlockViewUsesInlineCellConstraints) {
   EXPECT_EQ(cell->GetContentOrigin(), (PointF{13, 20}));
   EXPECT_EQ(p->GetOrigin(), cell->GetContentOrigin());
   EXPECT_TRUE(p->GetBlockViews().empty());
+  EXPECT_FALSE(tree.BuildRenderTree()->GetTextCharBoundingRect({0, 1}).empty());
 }
 
 TEST(MarkdownLayoutTreeBuilderTest,

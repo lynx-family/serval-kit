@@ -36,8 +36,9 @@ class LayoutViewSlot final : public tttext::RunDelegate {
 
 struct LayoutObject {
   uint32_t char_index_;
+  bool is_block_view_;
   std::shared_ptr<MarkdownDrawable> drawable_;
-  // Only block views have a separate, column-sized run owned by the paragraph.
+  // Full-width views use a separate slot. Block replacements draw in the run.
   tttext::RunDelegate* block_slot_{nullptr};
   std::string alt_text_;
 };

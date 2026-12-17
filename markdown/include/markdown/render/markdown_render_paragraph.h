@@ -38,9 +38,10 @@ struct TruncationPlacement {
 
 class RenderParagraph final : public RenderNode {
  public:
-  struct AltText {
+  struct Placeholder {
     int32_t char_index_;  // Paragraph-local placeholder position.
-    std::string text_;
+    bool is_block_view_;
+    std::string alt_text_;
   };
 
   RenderParagraph(const RectF& rect,
@@ -49,13 +50,13 @@ class RenderParagraph final : public RenderNode {
                   Range char_range = {}, PointF origin = {},
                   std::vector<BlockViewPlacement> block_views = {},
                   std::shared_ptr<const TruncationPlacement> truncation = {},
-                  std::vector<AltText> alt_texts = {})
+                  std::vector<Placeholder> placeholders = {})
       : RenderNode(RenderNodeType::kParagraph, rect, char_range, origin),
         paragraph_(std::move(paragraph)),
         region_(std::move(region)),
         block_views_(std::move(block_views)),
         truncation_(std::move(truncation)),
-        alt_texts_(std::move(alt_texts)) {}
+        placeholders_(std::move(placeholders)) {}
 
   const tttext::Paragraph* GetParagraph() const { return paragraph_.get(); }
   // Textra's LayoutDrawer takes a mutable region pointer.
@@ -76,7 +77,7 @@ class RenderParagraph final : public RenderNode {
   // expands to its alt text after slicing, without changing character offsets.
   std::string GetText(Range range) const;
 
-  // Paragraph-local character range, with one bounding box per line.
+  // Paragraph-local text fragments, excluding block views.
   std::vector<RectF> GetLineRects(uint32_t start, uint32_t end) const;
 
  private:
@@ -111,6 +112,8 @@ class RenderParagraph final : public RenderNode {
   Range HitTestContent(PointF local, CharRangeType type) const override;
   int32_t GetCharIndexByPoint(PointF local) const;
   Range GetSentenceRange(int32_t index) const;
+  std::vector<Placeholder>::const_iterator FirstPlaceholder(
+      int32_t start) const;
   void VisitParagraphs(Range range,
                        const ParagraphVisitor& visit) const override;
   void VisitTextBounds(Range range, TextViewport viewport,
@@ -130,7 +133,7 @@ class RenderParagraph final : public RenderNode {
   std::vector<AttachmentFragment> relative_attachments_;
   std::vector<BlockViewPlacement> block_views_;
   std::shared_ptr<const TruncationPlacement> truncation_;
-  std::vector<AltText> alt_texts_;
+  std::vector<Placeholder> placeholders_;
 };
 
 }  // namespace serval::markdown

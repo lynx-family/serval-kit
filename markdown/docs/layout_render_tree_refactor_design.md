@@ -414,7 +414,7 @@ class RenderNode {
   - `std::unique_ptr<TextLayoutRegion> layout_region_`（依赖同节点的 `paragraph_`，析构顺序保证先释放 `layout_region_` 再释放 `paragraph_`！）
 - **段内渲染/查询快照数据**：
   - `std::vector<RenderInlineAttachment> inline_borders_`（本段内联代码/span 边框背景，已转换为段内相对字符区间）
-  - `std::vector<RenderShapeAltText> shape_alt_texts_`（`{offset_in_para, alt_text}`，供选区复制/文本提取）
+  - `std::vector<Placeholder> placeholders_` 按字符顺序记录占位符的段内位置、块视图标记和替代文本，供矩形查询和复制使用。
   - `std::vector<std::shared_ptr<MarkdownDrawable>> drawables_`（强引用本段所有内联图片、公式、InlineView、ReplacementView，保证绘制与 `SetBounds` 期间存活）
   - `MarkdownTextOverflow overflow_`
   - `bool is_block_placeholder_{false}`（标识由块级替换视图包装成的单字符段落，用于排除文本选区或对齐计算）
@@ -472,7 +472,7 @@ class RenderNode {
 3. **`RenderSelection`（统一选区与命中查询）**：
    - 替换原 `MarkdownSelection` 中针对 `ParagraphRegion` 与 `TableRegion` 的两套分支逻辑：
      - **坐标命中 (`GetCharRangeByPoint`)**：沿 `RenderNode` 树向下查找包含点 `p`（或纵轴最近）的节点；遇到 `scroll_x` 的 `RenderBlock` 自动扣除 `scroll_x_offset_`；递归直至叶子 `RenderParagraph`，调用 `TextLayoutRegion` / `TextLine::GetCharPosByCoordinateX`。
-     - **字符区间求矩形**。块节点逐层累加滚动偏移，段落按行计算选中字符的包围框。`GetTextCharBoundingRect` 保留字符的实际上下沿和视口外的部分。`GetTextLineBoundingRect` 使用整行高度，按祖先视口裁剪。完全移出的行在视口边缘保留零宽或零高矩形，保持行框顺序。`GetTextBoundingRect` 合并可见行框。
+     - **字符区间求矩形**。块节点逐层累加滚动偏移，段落按行计算选中字符的包围框。遇到块视图时跳过它的占位符，分别测量两侧文字。文字附件复用这些文字片段。`GetTextCharBoundingRect` 保留字符的实际上下沿和视口外的部分。`GetTextLineBoundingRect` 使用整行高度，按祖先视口裁剪。完全移出的行在视口边缘保留零宽或零高矩形，保持行框顺序。`GetTextBoundingRect` 合并可见行框。
      - **字符区间提取文本**。`GetText` 从根节点递归调用 `AppendText`。列表项按选区起点插入标记，父块向最后一个非空子节点传递自己的分隔符，其余子节点在表格行内用空格分隔，在普通块内用换行分隔。段落展开占位符替代文本，只有选到实际段尾时才补分隔符。取文、样式和附件分发共用子节点区间查找逻辑，覆盖视口外的已排文字。
 4. **`enable_region_view`（区域子视图虚拟化）**：
    - 以 `top_level_regions_`（即 `root_` 的直接子节点）为虚拟化复用单位；若某顶层节点是 `scroll_x` 的 `RenderBlock`，使用 `CreateScrollXRegionView()`，否则使用 `CreateRegionSubView()`。

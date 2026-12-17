@@ -220,17 +220,17 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
     rect.Offset(offset.x_, offset.y_);
     const auto range = GetCharRange();
     const auto count = range.end_ - range.start_;
-    std::vector<RenderParagraph::AltText> alt_texts;
+    std::vector<RenderParagraph::Placeholder> placeholders;
     for (const auto& object : objects_) {
       const auto index = static_cast<int32_t>(object.char_index_);
       if (index >= count) {
         break;
       }
-      alt_texts.push_back({index, object.alt_text_});
+      placeholders.push_back({index, object.is_block_view_, object.alt_text_});
     }
     auto* paragraph = tree.AppendChild<RenderParagraph>(
         block, rect, paragraph_, region_, range, GetContentOrigin(),
-        block_views_, truncation_, std::move(alt_texts));
+        block_views_, truncation_, std::move(placeholders));
     tree.AppendSourceMappings(paragraph->GetCharRange(), source_mappings_);
     for (const auto& attachment : inline_attachments_) {
       paragraph->AddInlineAttachment(attachment);

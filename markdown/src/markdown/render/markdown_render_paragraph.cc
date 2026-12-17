@@ -75,6 +75,14 @@ Range RenderParagraph::GetSentenceRange(int32_t index) const {
   return {global_index(start), global_index(end)};
 }
 
+std::vector<RenderParagraph::Placeholder>::const_iterator
+RenderParagraph::FirstPlaceholder(int32_t start) const {
+  return std::lower_bound(placeholders_.begin(), placeholders_.end(), start,
+                          [](const Placeholder& item, int32_t index) {
+                            return item.char_index_ < index;
+                          });
+}
+
 std::string RenderParagraph::GetText(Range range) const {
   const auto chars = GetCharRange();
   const auto end = std::min(range.end_, chars.end_ - chars.start_);
@@ -82,20 +90,17 @@ std::string RenderParagraph::GetText(Range range) const {
   if (next >= end) {
     return {};
   }
-  auto alt = std::lower_bound(alt_texts_.begin(), alt_texts_.end(), next,
-                              [](const AltText& item, int32_t index) {
-                                return item.char_index_ < index;
-                              });
-  if (alt == alt_texts_.end() || alt->char_index_ >= end) {
+  auto it = FirstPlaceholder(next);
+  if (it == placeholders_.end() || it->char_index_ >= end) {
     return paragraph_->GetContentString(next, end - next);
   }
   std::string text;
-  for (; alt != alt_texts_.end() && alt->char_index_ < end; ++alt) {
-    if (next < alt->char_index_) {
-      text += paragraph_->GetContentString(next, alt->char_index_ - next);
+  for (; it != placeholders_.end() && it->char_index_ < end; ++it) {
+    if (next < it->char_index_) {
+      text += paragraph_->GetContentString(next, it->char_index_ - next);
     }
-    text += alt->text_;
-    next = alt->char_index_ + 1;
+    text += it->alt_text_;
+    next = it->char_index_ + 1;
   }
   if (next < end) {
     text += paragraph_->GetContentString(next, end - next);
@@ -135,25 +140,37 @@ void RenderParagraph::VisitLineRects(uint32_t start, uint32_t end,
       last = mid;
     }
   }
+  auto object = FirstPlaceholder(start);
   for (uint32_t i = first; i < region_->GetLineCount(); ++i) {
     const auto* line = region_->GetLine(i);
     if (line->GetStartCharPos() >= end) {
       break;
     }
-    const auto from = std::max(start, line->GetStartCharPos());
-    const auto to = std::min(end, line->GetEndCharPos());
-    if (from >= to) {
-      continue;
+    int32_t from = std::max(start, line->GetStartCharPos());
+    const int32_t to = std::min(end, line->GetEndCharPos());
+    const auto visit_span = [&](int32_t limit) {
+      if (from >= limit) {
+        return;
+      }
+      float bounds[4];
+      line->GetBoundingRectByCharRange(bounds, from, limit);
+      const auto [left, top, width, height] = bounds;
+      if (width > 0) {
+        visit(type == RectType::kCharBounding
+                  ? RectF{left, top, width, height}
+                  : RectF{left, line->GetLineTop(), width,
+                          line->GetLineHeight()});
+      }
+    };
+    // A scrolling line can contain text on both sides of a block view.
+    for (; object != placeholders_.end() && object->char_index_ < to;
+         ++object) {
+      if (object->is_block_view_) {
+        visit_span(object->char_index_);
+        from = object->char_index_ + 1;
+      }
     }
-    float bounds[4];
-    line->GetBoundingRectByCharRange(bounds, from, to);
-    const auto [left, top, width, height] = bounds;
-    if (width > 0) {
-      visit(
-          type == RectType::kCharBounding
-              ? RectF{left, top, width, height}
-              : RectF{left, line->GetLineTop(), width, line->GetLineHeight()});
-    }
+    visit_span(to);
   }
 }
 

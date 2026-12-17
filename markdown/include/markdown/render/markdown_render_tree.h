@@ -81,7 +81,7 @@ class L_EXPORT MarkdownRenderTree {
                             CharRangeType type = CharRangeType::kChar) const;
 
   // Document [start, end) in laid-out characters, in page coordinates after
-  // scrolling. Each intersecting line contributes one box in document order.
+  // scrolling. All text bounds skip block views and follow document order.
   // Character boxes keep the selected runs' vertical bounds without clipping.
   std::vector<RectF> GetTextCharBoundingRect(Range range) const;
   // Fully clipped lines keep a zero-width or zero-height box at the edge.

@@ -2805,5 +2805,105 @@ TEST(MarkdownRenderTreeTest, KeepsClippedLinesAtTopAndBottomInDocumentOrder) {
   EXPECT_EQ(tree->GetTextBoundingRect({3, 5}), RectF(10, 16, 10, 10));
 }
 
+TEST(MarkdownRenderTreeTest, ExcludesBlockViewFromTextAndAttachmentBounds) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id,
+                                                     float width,
+                                                     float height) override {
+      return LoadImage(id, width, 16, width, height, 0);
+    }
+  } loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  auto* p = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  p->paragraph_style_.SetLineHeightInPxExact(20);
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "甲")
+      ->style_.SetTextSize(10);
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, p, LayoutPlaceholder::InlineView{"card", true}, "卡片");
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "乙")
+      ->style_.SetTextSize(10);
+  auto local = std::make_shared<MarkdownTextAttachment>();
+  local->start_index_ = 1;
+  local->end_index_ = 2;
+  local->rect_.color_ = 0xff112233;
+  p->inline_attachments_.push_back(local);
+  layout.Layout({100, 100, -1, context.get()});
+  layout.Align({30, 40});
+  auto tree = layout.BuildRenderTree();
+  EXPECT_EQ(tree->GetText({0, 3}), "甲卡片乙\n");
+  EXPECT_EQ(tree->GetTextLineBoundingRect({0, 3}),
+            (std::vector<RectF>{{0, 0, 10, 20}, {0, 40, 10, 20}}));
+  EXPECT_EQ(tree->GetTextBoundingRect({0, 3}), RectF(0, 0, 10, 60));
+  EXPECT_TRUE(tree->GetTextBoundingRect({1, 2}).IsEmpty());
+  EXPECT_EQ(tree->GetTextCharBoundingRect({1, 3}),
+            tree->GetTextCharBoundingRect({2, 3}));
+
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> marks;
+  auto& span = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  span->end_index_ = 3;
+  span->rect_.color_ = 0xff445566;
+  auto& relative =
+      marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  relative->start_index_ = -3;
+  relative->end_index_ = -2;
+  relative->rect_.color_ = 0xff778899;
+  tree->AddTextAttachments(std::move(marks));
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get());
+  canvas.EndPaint();
+  std::vector<float> tops;
+  for (const auto& op : canvas.GetJson()[0].GetArray()) {
+    if (std::string_view(op["op"].GetString()) == "rect") {
+      EXPECT_EQ(op["painter"]["fill_color"].GetUint(), 0xff445566u);
+      const auto& rect = op["rect"];
+      EXPECT_EQ(rect["right"].GetFloat() - rect["left"].GetFloat(), 20);
+      tops.push_back(rect["top"].GetFloat());
+    }
+  }
+  EXPECT_EQ(tops, (std::vector<float>{0, 40}));
+
+  // An unwrapped paragraph can have text on both sides of a block slot.
+  // Query before Align, while there are no block view placements.
+  p->scroll_x_ = true;
+  layout.Layout({100, 100, -1, context.get()});
+  auto unwrapped = layout.BuildRenderTree();
+  EXPECT_TRUE(unwrapped->GetTextCharBoundingRect({1, 2}).empty());
+  const auto chars = unwrapped->GetTextCharBoundingRect({0, 3});
+  ASSERT_EQ(chars.size(), 2u);
+  EXPECT_EQ(chars.front().GetRight(), 10);
+  EXPECT_EQ(chars.back().GetLeft(), 110);
+  EXPECT_EQ(unwrapped->GetTextLineBoundingRect({0, 3}),
+            (std::vector<RectF>{{0, 0, 10, 20}, {100, 0, 0, 20}}));
+}
+
+TEST(MarkdownRenderTreeTest, SkipsOnlyBlockReplacementsInTextBounds) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    MarkdownReplacementView LoadReplacementView(void*, int32_t, float width,
+                                                float height) override {
+      return {LoadImage("replacement", 20, 14, width, height, 0), "替换"};
+    }
+  } loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  for (bool block : {true, false}) {
+    auto* p = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+    MarkdownLayoutTreeBuilder::AppendPlaceholder(
+        layout, p, LayoutPlaceholder::Replacement{nullptr, 1, block});
+  }
+  layout.Layout({100, 100, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  EXPECT_EQ(tree->GetText({0, 2}), "替换\n替换\n");
+  EXPECT_TRUE(tree->GetTextCharBoundingRect({0, 1}).empty());
+  EXPECT_FALSE(tree->GetTextBoundingRect({1, 2}).IsEmpty());
+  EXPECT_EQ(tree->GetTextLineBoundingRect({0, 2}),
+            tree->GetTextLineBoundingRect({1, 2}));
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing
