@@ -1,18 +1,18 @@
 # Markdown DOM Tree、Layout Tree、Render Tree 与 MarkdownDocument 能力对照
 
-基于 `p/ktz/markdown_new_dom_capi` 的 `69ab153` 及本次打字机光标改动，2026-12-17。
+基于 `p/ktz/markdown_new_dom_capi` 的 `aa523d0` 及本次横向滚动区域登记改动，2026-12-17。
 
 **新树可以独立完成 Markdown 和纯文本解析、在给定宽高和行数限制下排版、整页绘制和按字符数绘制前缀。当前 View 仍使用 Document，直接切换会丢失文档查询和交互能力。** 最先要定的是字符编号规则。即使列表画面相同，链接起点、复制结果和动画步数也可能不同。
 
-在 321 项原有行为中，**🟢 210 项具备，🟡 50 项行为有差异，🟡 14 项部分具备，🔴 47 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 30 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
+在 321 项原有行为中，**🟢 211 项具备，🟡 49 项行为有差异，🟡 14 项部分具备，🔴 47 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 30 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
 
 | 范围 | 合计 | 🟢 具备 | 🟡 差异 | 🟡 部分 | 🔴 缺失 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 解析、样式、布局和资源（A–I） | 197 | 150 | 38 | 2 | 7 |
 | 文档查询与内容提取（J–L） | 49 | 35 | 4 | 2 | 8 |
 | 绘制、附件和动画度量（M–N） | 29 | 17 | 7 | 3 | 2 |
-| 滚动、视图和事件接入（O–R） | 46 | 8 | 1 | 7 | 30 |
-| **合计** | 321 | 210 | 50 | 14 | 47 |
+| 滚动、视图和事件接入（O–R） | 46 | 9 | 0 | 7 | 30 |
+| **合计** | 321 | 211 | 49 | 14 | 47 |
 
 ## 比较范围
 
@@ -27,7 +27,7 @@
 | --- | --- | --- |
 | DOM Tree | 纯文本逐行建段、块和行内语法树、源区间、链接标题、图片元数据、含定界符的公式原文 | 按 content-range 裁剪 |
 | Layout Tree | 嵌套布局盒、块节点对齐后的绝对坐标、已排版的字符范围和行数、段内源码映射、链接和块视图矩形 | 全文解析字符范围、逐行文本、按 ID 查询宿主对象 |
-| Render Tree | 整页绘制、按字符显示前缀、默认和自定义打字机光标、当前版本的原文和内容 ID、按全局或段内区间取文并展开替代文本、按全局区间修改文字颜色和背景色、按页面坐标查询字符下标和区间、源码与排版字符区间双向换算、全局链接和已加载图片、全局和段内文字附件、按区间查询字符框、选区行框和可见行框的外接矩形、节点绝对原点和块视图矩形快照、滚动容器裁剪 | 选区交互与链接点击、逐行动画所需的几何数据、RegionView 分片接入 |
+| Render Tree | 整页绘制、按字符显示前缀、默认和自定义打字机光标、当前版本的原文和内容 ID、按全局或段内区间取文并展开替代文本、按全局区间修改文字颜色和背景色、按页面坐标查询字符下标和区间、源码与排版字符区间双向换算、全局链接和已加载图片、全局和段内文字附件、按区间查询字符框、选区行框和可见行框的外接矩形、节点绝对原点和块视图矩形快照、可横滚区域列表和滚动容器裁剪 | 选区交互与链接点击、逐行动画所需的几何数据、RegionView 分片接入 |
 
 ## 同输入实测
 
@@ -199,7 +199,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 
 ### 验证范围
 
-执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 422 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 64、LayoutTree 14、LayoutBlock 27、LayoutTable 10、RenderTree 88，共 219 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
+执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 423 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 64、LayoutTree 14、LayoutBlock 27、LayoutTable 10、RenderTree 89，共 220 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
 
 ## 分项统计与索引
 
@@ -219,7 +219,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | [L 链接、图片与曝光](#group-l) | 12 | 6 | 1 | 0 | 5 |
 | [M 整页绘制与外部附件](#group-m) | 11 | 7 | 3 | 1 | 0 |
 | [N 前缀绘制与动画度量](#group-n) | 18 | 10 | 4 | 2 | 2 |
-| [O 横向滚动](#group-o) | 10 | 3 | 1 | 1 | 5 |
+| [O 横向滚动](#group-o) | 10 | 4 | 0 | 1 | 5 |
 | [P 子视图与手势](#group-p) | 16 | 5 | 0 | 2 | 9 |
 | [Q RegionView 分片](#group-q) | 10 | 0 | 0 | 2 | 8 |
 | [R View 接入与事件](#group-r) | 10 | 0 | 0 | 2 | 8 |
@@ -613,13 +613,15 @@ tree->Draw(canvas, context, frame);
 
 ## O 横向滚动
 
+[GetScrollableRegions()](../include/markdown/render/markdown_render_tree.h#L45) 返回当前渲染树中可横滚的块，按树的先序排列，父块在子块之前。列表直接引用树内节点，可以读取各自的局部视口、内容宽度和横向偏移。未排入的块、仅裁剪的块和内容恰好放下的块均不登记。每次建树独立收集，列表下标只在该渲染结果内有效。
+
 | 编号 | 最小能力 | 结论 | Document 链路 | 三树链路 | 依据 |
 | --- | --- | --- | --- | --- | --- |
 | O01 | 滚动视口与内容宽分开 | 🟢 具备 | 区域有视口及实际内容边界 | 保留 viewport_rect 和 content_width | [旧](../src/markdown/layout/markdown_layout.cc#L203) [新](../include/markdown/render/markdown_render_block.h#L71) |
 | O02 | 绘制时应用偏移 | 🟢 具备 | 先裁剪再水平平移 | 同样执行 ClipRect、Translate | [旧](../src/markdown/draw/markdown_drawer.cc#L41) [新](../src/markdown/render/markdown_render_block.cc#L216) |
-| O03 | 激活可滚动状态 | 🟡 差异 | 内容超视口才标记为可滚动 | 直接复制样式标志，不代表有可滚距离 | [旧](../src/markdown/layout/markdown_layout.cc#L203) [新](../src/markdown/layout/markdown_layout_block.cc#L69) |
-| O04 | 按点定位横滚目标 | 🔴 缺失 | 遍历可滚区域的视口 | 无树侧目标查询 | [旧](../src/markdown/view/markdown_view_gesture.cc#L297) [新](../include/markdown/render/markdown_render_block.h#L71) |
-| O05 | 按区域读取偏移 | 🟡 部分 | GetScrollXRegionOffset | 有局部偏移字段，无旧区域映射 | [旧](../src/markdown/element/markdown_document.cc#L402) [新](../include/markdown/render/markdown_render_block.h#L73) |
+| O03 | 激活可滚动状态 | 🟢 具备 | 内容超视口才标记为可滚动 | 开启横滚且内容宽度大于视口宽度时激活，并登记到渲染树 | [旧](../src/markdown/layout/markdown_layout.cc#L203) [新](../src/markdown/layout/markdown_layout_block.cc#L70) [嵌套与重排](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3090) [表格](../testing/markdown/single_point_tests/markdown_layout_block_tests.cc#L576) |
+| O04 | 按点定位横滚目标 | 🔴 缺失 | 遍历可滚区域的视口 | 已有可横滚块列表，尚未提供按点查找接口 | [旧](../src/markdown/view/markdown_view_gesture.cc#L297) [新](../include/markdown/render/markdown_render_block.h#L71) |
+| O05 | 按区域读取偏移 | 🟡 部分 | GetScrollXRegionOffset | 可通过列表读取块偏移，尚无旧区域序号映射 | [旧](../src/markdown/element/markdown_document.cc#L402) [新](../include/markdown/render/markdown_render_block.h#L73) |
 | O06 | 写偏移并限幅 | 🔴 缺失 | SetScrollXRegionOffset 按两侧边界夹取 | 未定义滚动更新接口 | [旧](../src/markdown/element/markdown_document.cc#L418) [新](../include/markdown/render/markdown_render_block.h#L73) |
 | O07 | 重排继承滚动 | 🔴 缺失 | 按区域序号和元素类型恢复 | 新块偏移初始为零，未恢复 | [旧](../src/markdown/element/markdown_page.cc#L18) [新](../include/markdown/render/markdown_render_block.h#L73) |
 | O08 | 横滚后点命中补偿 | 🟢 具备 | 反向扣除水平偏移 | 逐层扣除横滚偏移，视口外的已排字符也可命中 | [旧](../include/markdown/layout/markdown_selection.h#L84) [新](../src/markdown/render/markdown_render_block.cc#L98) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L2601) |

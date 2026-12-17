@@ -66,7 +66,9 @@ void LayoutBlock::ApplyRenderStyle(RenderBlock& block) const {
   block.border_radius_ = box_style_.border_radius_;
   block.background_color_ = background_color_;
   block.background_drawable_ = background_drawable_;
-  block.scroll_x_ = scroll_x_;
+  block.content_width_ = box_.scroll_width_;
+  block.scroll_x_ =
+      scroll_x_ && block.content_width_ > block.viewport_rect_.GetWidth();
 }
 
 bool LayoutBlock::HasBoxDecoration() const {
@@ -90,9 +92,7 @@ RenderBlock* LayoutBlock::AppendRenderNode(MarkdownRenderTree& tree,
   }
   rect.Offset(offset.x_, offset.y_);
   offset = {};
-  auto* block = tree.AppendChild<RenderBlock>(&parent, rect, *this);
-  block->content_width_ = box_.scroll_width_;
-  return block;
+  return tree.AppendChild<RenderBlock>(&parent, rect, *this);
 }
 
 LayoutEdges LayoutBlock::ContentInsets() const {

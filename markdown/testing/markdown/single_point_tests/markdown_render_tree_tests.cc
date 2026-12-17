@@ -563,7 +563,7 @@ TEST(MarkdownRenderTreeTest, KeepsDirectChildOrderAcrossVectorGrowth) {
 }
 
 TEST(MarkdownRenderTreeTest, KeepsPaintValuesAfterLayoutTreeIsReleased) {
-  MarkdownRenderTree tree;
+  std::unique_ptr<MarkdownRenderTree> tree;
   {
     MarkdownLayoutTree layout;
     auto* quote = layout.AppendChild<LayoutQuote>(layout.GetRoot());
@@ -574,12 +574,16 @@ TEST(MarkdownRenderTreeTest, KeepsPaintValuesAfterLayoutTreeIsReleased) {
     quote->line_style_.line_.width_ = 5;
     quote->line_style_.line_.line_type_ = MarkdownLineType::kDashed;
     quote->scroll_x_ = true;
-    auto* block =
-        tree.AppendChild<RenderBlock>(tree.GetRoot(), {4, 8, 120, 50}, *quote);
-    block->content_width_ = 250;
+    quote->box_style_.margin_ = {8, 0, 0, 4};
+    quote->box_style_.min_width_ = 244;
+    layout.AppendChild<LayoutSplit>(quote)->line_style_.width_ = 46;
+    layout.Layout({124, 100});
+    tree = layout.BuildRenderTree();
   }
   const auto* block =
-      static_cast<const RenderBlock*>(tree.GetRoot()->GetFirstChild());
+      static_cast<const RenderBlock*>(tree->GetRoot()->GetFirstChild());
+  ASSERT_EQ(tree->GetScrollableRegions().size(), 1u);
+  EXPECT_EQ(tree->GetScrollableRegions().front(), block);
   EXPECT_EQ(block->border_width_.top_, 1);
   EXPECT_EQ(block->border_width_.left_, 4);
   EXPECT_EQ(block->border_color_, 0xff123456u);
@@ -1685,6 +1689,7 @@ TEST(MarkdownRenderTreeTest, GlobalAttachmentFollowsVisibleEndAndScroll) {
   MarkdownLayoutTree layout;
   auto* root = layout.GetRoot();
   root->box_style_.margin_.left_ = 3;
+  root->box_style_.min_width_ = 60;
   root->scroll_x_ = true;
   auto* paragraph = layout.AppendChild<LayoutParagraph>(root);
   MarkdownLayoutTreeBuilder::AppendText(layout, paragraph, "甲乙丙丁")
@@ -2608,6 +2613,7 @@ TEST(MarkdownRenderTreeTest, HitTestAppliesScrollWithoutClippingToViewports) {
   MarkdownLayoutTree layout;
   auto* root = layout.GetRoot();
   root->box_style_.margin_.left_ = 3;
+  root->box_style_.min_width_ = 80;
   root->scroll_x_ = true;
   auto* paragraph = layout.AppendChild<LayoutParagraph>(root);
   paragraph->box_style_.margin_.left_ = 4;
@@ -2701,6 +2707,7 @@ TEST(MarkdownRenderTreeTest, RangeQueriesKeepClippingLocalToEachSubtree) {
   auto* root = layout.GetRoot();
   root->scroll_x_ = true;
   root->box_style_.margin_.left_ = 3;
+  root->box_style_.min_width_ = 60;
   auto* first = layout.AppendChild<LayoutParagraph>(root);
   first->scroll_x_ = true;
   first->box_style_.margin_.left_ = 20;
@@ -3078,6 +3085,47 @@ TEST(MarkdownRenderTreeTest, TypewriterEndsAtLastLaidOutCharacter) {
   layout->Layout({300, 100, -1, context.get()});
   auto missing = layout->BuildRenderTree();
   EXPECT_FALSE(missing->PrepareTypewriterFrame(context.get(), 1, true).cursor_);
+}
+
+TEST(MarkdownRenderTreeTest, IndexesOnlyOverflowingScrollRegionsInTreeOrder) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->scroll_x_ = true;
+  root->box_style_.min_width_ = 100;
+  for (const char* text : {"甲", "甲乙丙丁", "甲乙丙", "甲乙丙丁戊"}) {
+    auto* p = layout.AppendChild<LayoutParagraph>(root);
+    p->scroll_x_ = true;
+    MarkdownLayoutTreeBuilder::AppendText(layout, p, text)
+        ->style_.SetTextSize(10);
+  }
+  layout.Layout({30, 200, -1, context.get()});
+  auto narrow = layout.BuildRenderTree();
+  const auto* page = narrow->GetRoot();
+  const auto& regions = narrow->GetScrollableRegions();
+  ASSERT_EQ(regions.size(), 3u);
+  EXPECT_EQ(regions[0], page);
+  EXPECT_EQ(regions[1], page->GetChild(1));
+  EXPECT_EQ(regions[2], page->GetChild(3));
+  EXPECT_FALSE(static_cast<const RenderBlock*>(page->GetChild(0))->scroll_x_);
+  EXPECT_FALSE(static_cast<const RenderBlock*>(page->GetChild(2))->scroll_x_);
+
+  layout.Layout({30, 200, 2, context.get()});
+  auto limited = layout.BuildRenderTree();
+  ASSERT_TRUE(limited->GetRoot()->clip_to_viewport_);
+  ASSERT_EQ(limited->GetScrollableRegions().size(), 2u);
+  EXPECT_EQ(limited->GetScrollableRegions().front(), limited->GetRoot());
+  EXPECT_EQ(limited->GetScrollableRegions().back(),
+            limited->GetRoot()->GetChild(1));
+
+  // The page still clips truncated rows when no horizontal scrolling is needed.
+  layout.Layout({100, 200, 2, context.get()});
+  auto wide = layout.BuildRenderTree();
+  EXPECT_TRUE(wide->GetRoot()->clip_to_viewport_);
+  EXPECT_FALSE(wide->GetRoot()->scroll_x_);
+  EXPECT_TRUE(wide->GetScrollableRegions().empty());
+  EXPECT_EQ(regions.size(), 3u);
+  EXPECT_EQ(regions[2]->content_width_, 50);
 }
 
 }  // namespace

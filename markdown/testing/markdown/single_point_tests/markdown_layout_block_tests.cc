@@ -596,9 +596,16 @@ TEST(MarkdownLayoutBlockTest, KeepsViewportAndScrollExtentSeparateOnRelayout) {
   EXPECT_TRUE(block->scroll_x_);
   EXPECT_EQ(block->viewport_rect_, RectF::MakeWH(90, 22));
   EXPECT_EQ(block->content_width_, 170);
+  ASSERT_EQ(narrow->GetScrollableRegions().size(), 1u);
+  EXPECT_EQ(narrow->GetScrollableRegions().front(), block);
   EXPECT_FALSE(row->GetLayoutBox().placed_);
   EXPECT_EQ(table->GetLayoutBox().border_rect_, RectF(5, 0, 210, 22));
   EXPECT_EQ(table->GetLayoutBox().scroll_width_, 210);
+  auto wide = tree.BuildRenderTree();
+  EXPECT_TRUE(table->scroll_x_);
+  EXPECT_FALSE(static_cast<const RenderBlock*>(wide->GetRoot()->GetFirstChild())
+                   ->scroll_x_);
+  EXPECT_TRUE(wide->GetScrollableRegions().empty());
   EXPECT_EQ(table->box_style_.min_width_, 160);
   EXPECT_EQ(table->box_style_.max_width_, 200);
 }

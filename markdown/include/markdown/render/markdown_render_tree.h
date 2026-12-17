@@ -41,6 +41,12 @@ class L_EXPORT MarkdownRenderTree {
   size_t GetNodeCount() const { return nodes_.size(); }
   const RenderNode* GetNode(size_t id) const { return nodes_[id].get(); }
 
+  // Only blocks with horizontal overflow, in tree order (ancestors first).
+  const std::vector<const RenderBlock*>& GetScrollableRegions() const {
+    return scrollable_regions_;
+  }
+  void ApplyRootStyle(const LayoutBlock& root);
+
   // The full input is independent of truncation and the current draw prefix.
   const std::string& GetSourceContent() const { return source_content_; }
   const std::string& GetSourceContentID() const { return source_content_id_; }
@@ -163,6 +169,7 @@ class L_EXPORT MarkdownRenderTree {
                             std::vector<RenderParagraph*>& touched) const;
 
   std::vector<std::unique_ptr<RenderNode>> nodes_;
+  std::vector<const RenderBlock*> scrollable_regions_;
   std::string source_content_;
   std::string source_content_id_;
   std::vector<SourceMapping> source_mappings_;

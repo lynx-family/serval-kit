@@ -55,8 +55,6 @@ std::unique_ptr<MarkdownRenderTree> MarkdownLayoutTree::BuildRenderTree(
     return tree;
   }
   auto& render_root = *tree->GetRoot();
-  root->ApplyRenderStyle(render_root);
-  render_root.content_width_ = box.scroll_width_;
   render_root.clip_to_viewport_ = box.overflow_;
 
   struct Frame {
@@ -92,6 +90,7 @@ std::unique_ptr<MarkdownRenderTree> MarkdownLayoutTree::BuildRenderTree(
         -rect.GetLeft(), -rect.GetTop(), width,
         std::min(rect.GetBottom(), page_limit_.height_)};
   }
+  tree->ApplyRootStyle(*root);
   return tree;
 }
 

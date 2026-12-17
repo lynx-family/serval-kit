@@ -11,6 +11,7 @@
 #include "markdown/element/markdown_attachments.h"
 #include "markdown/element/markdown_drawable.h"
 #include "markdown/element/markdown_run_delegates.h"
+#include "markdown/layout/markdown_layout_block.h"
 #include "markdown/parser/embed/markdown_parser_embed.h"
 
 namespace serval::markdown {
@@ -72,6 +73,15 @@ MarkdownRenderTree::MarkdownRenderTree(const RectF& root_rect, Range char_range,
       std::make_unique<RenderBlock>(root_rect, char_range, origin));
 }
 
+void MarkdownRenderTree::ApplyRootStyle(const LayoutBlock& root) {
+  auto* block = GetRoot();
+  root.ApplyRenderStyle(*block);
+  // The root viewport is finalized after its children report page clipping.
+  if (block->scroll_x_) {
+    scrollable_regions_.insert(scrollable_regions_.begin(), block);
+  }
+}
+
 void MarkdownRenderTree::AppendNode(RenderBlock& parent,
                                     std::unique_ptr<RenderNode> node) {
   node->id_ = nodes_.size();
@@ -80,6 +90,11 @@ void MarkdownRenderTree::AppendNode(RenderBlock& parent,
     auto* paragraph = static_cast<RenderParagraph*>(node.get());
     if (paragraph->GetTruncationView()) {
       truncation_paragraph_ = paragraph;
+    }
+  } else {
+    auto* block = static_cast<const RenderBlock*>(node.get());
+    if (block->scroll_x_) {
+      scrollable_regions_.push_back(block);
     }
   }
   parent.AppendChild(node.get());
