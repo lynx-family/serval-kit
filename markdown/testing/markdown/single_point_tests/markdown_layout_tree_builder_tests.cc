@@ -2094,6 +2094,8 @@ TEST(MarkdownLayoutTreeBuilderTest, TruncationUpdatesNestedCharacterRanges) {
   auto* next = tree.AppendChild<LayoutParagraph>(root);
   MarkdownLayoutTreeBuilder::AppendText(tree, next, "丁");
   ASSERT_TRUE(tree.Layout({32, 100, 2, context.get()}).overflow_);
+  EXPECT_EQ(root->GetLayoutBox().text_overflow_,
+            MarkdownTextOverflow::kEllipsis);
   EXPECT_FLOAT_EQ(paragraph->GetFirstLine()->GetLineRight(), 32);
   EXPECT_EQ(paragraph->GetCharRange().start_, 1);
   EXPECT_EQ(paragraph->GetCharRange().end_, 3);
@@ -2115,7 +2117,10 @@ TEST(MarkdownLayoutTreeBuilderTest, TruncatesOnlyTheLastVisibleBlock) {
     ASSERT_TRUE(tree->Layout(limits).overflow_);
     EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "abc…");
   }
-  EXPECT_EQ(tree->Layout({300, 1, -1, context.get()}).line_count_, 0);
+  const auto& empty = tree->Layout({300, 1, -1, context.get()});
+  EXPECT_TRUE(empty.overflow_);
+  EXPECT_EQ(empty.line_count_, 0);
+  EXPECT_FALSE(empty.text_overflow_);
   EXPECT_EQ(tree->BuildRenderTree()->GetNodeCount(), 1u);
 
   tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("abc\n\n---\n\ndef"),
@@ -2126,7 +2131,55 @@ TEST(MarkdownLayoutTreeBuilderTest, TruncatesOnlyTheLastVisibleBlock) {
   ASSERT_EQ(split->GetType(), LayoutNodeType::kSplit);
   const auto height = split->GetLayoutBox().border_rect_.GetBottom();
   ASSERT_TRUE(tree->Layout({300, height, -1, context.get()}).overflow_);
+  EXPECT_EQ(tree->GetRoot()->GetLayoutBox().text_overflow_,
+            MarkdownTextOverflow::kClip);
   EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "abc");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ReportsOverflowOfLastPlacedElement) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto style = MakeStyle();
+  style.normal_text_.base_.text_overflow_ = MarkdownTextOverflow::kEllipsis;
+  style.code_block_.base_.text_overflow_ = MarkdownTextOverflow::kClip;
+  MarkdownParserDiscount parser;
+  auto tree = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("甲\n\n```\ncode\n```\n\n乙"), style);
+  const auto& full = tree->Layout({300, 500, -1, context.get()});
+  ASSERT_EQ(full.line_count_, 3);
+  EXPECT_FALSE(full.text_overflow_);
+  const auto* code = static_cast<const LayoutBlock*>(
+      tree->GetRoot()->GetFirstChild()->GetNext());
+  const float code_bottom = code->GetLayoutBox().border_rect_.GetBottom();
+  EXPECT_EQ(tree->Layout({300, 500, 1, context.get()}).text_overflow_,
+            MarkdownTextOverflow::kEllipsis);
+  EXPECT_EQ(tree->Layout({300, 500, 2, context.get()}).text_overflow_,
+            MarkdownTextOverflow::kClip);
+  EXPECT_EQ(tree->Layout({300, code_bottom, -1, context.get()}).text_overflow_,
+            MarkdownTextOverflow::kClip);
+  EXPECT_FALSE(tree->Layout({300, 500, 3, context.get()}).text_overflow_);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, ReportsTableBodyOverflowForHeaderOnly) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  auto style = MakeStyle();
+  for (auto policy :
+       {MarkdownTextOverflow::kClip, MarkdownTextOverflow::kEllipsis}) {
+    style.table_cell_.base_.text_overflow_ = policy;
+    style.table_header_.base_.text_overflow_ =
+        policy == MarkdownTextOverflow::kClip ? MarkdownTextOverflow::kEllipsis
+                                              : MarkdownTextOverflow::kClip;
+    auto tree = MarkdownLayoutTreeBuilder::Build(
+        parser.Parse("|甲|乙|\n|-|-|\n|丙|丁|\n\n后"), style);
+    const auto& header = tree->Layout({300, 300, 1, context.get()});
+    EXPECT_EQ(header.text_overflow_, policy);
+    const auto* table =
+        static_cast<const LayoutTable*>(tree->GetRoot()->GetFirstChild());
+    EXPECT_EQ(table->GetLayoutBox().text_overflow_, policy);
+    EXPECT_EQ(tree->Layout({300, 300, 2, context.get()}).text_overflow_,
+              policy);
+    EXPECT_FALSE(table->GetLayoutBox().text_overflow_);
+  }
 }
 
 TEST(MarkdownLayoutTreeBuilderTest, PreservesParagraphTruncationAndClip) {
@@ -2137,6 +2190,8 @@ TEST(MarkdownLayoutTreeBuilderTest, PreservesParagraphTruncationAndClip) {
   auto tree =
       MarkdownLayoutTreeBuilder::Build(parser.Parse("甲  \n乙\n\n丙"), style);
   ASSERT_TRUE(tree->Layout({100, 100, 1, context.get()}).overflow_);
+  EXPECT_EQ(tree->GetRoot()->GetLayoutBox().text_overflow_,
+            MarkdownTextOverflow::kEllipsis);
   EXPECT_EQ(DrawnText(*tree->BuildRenderTree(), context.get()), "甲续");
 
   style.normal_text_.base_.text_overflow_ = MarkdownTextOverflow::kClip;
@@ -2156,6 +2211,7 @@ TEST(MarkdownLayoutTreeBuilderTest, ClipsPartiallyVisibleLastLineAtPageBounds) {
   auto tree = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲乙丙丁"), style);
   const auto& box = tree->Layout({20, 18, -1, context.get()});
   EXPECT_TRUE(box.overflow_);
+  EXPECT_EQ(box.text_overflow_, MarkdownTextOverflow::kClip);
   EXPECT_EQ(box.line_count_, 2);
   EXPECT_EQ(box.char_range_.end_, 4);
   EXPECT_EQ(box.border_rect_, RectF::MakeWH(20, 18));

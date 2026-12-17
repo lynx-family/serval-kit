@@ -19,6 +19,7 @@ class LayoutTable : public LayoutBlock {
       : LayoutBlock(LayoutNodeType::kTable, MarkdownSyntaxType::kTable) {}
 
   std::vector<MarkdownTextAlign> column_aligns_;
+  MarkdownTextOverflow text_overflow_{MarkdownTextOverflow::kClip};
 
   void ApplyRenderStyle(RenderBlock& block) const override;
 

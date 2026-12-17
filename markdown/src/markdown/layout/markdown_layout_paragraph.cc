@@ -181,7 +181,9 @@ LayoutContent LayoutParagraph::MeasureContent(const LayoutConstraints& limits) {
           .overflow_ = overflow,
           .char_count_ = static_cast<int32_t>(char_count),
           .has_block_view_ = has_block_view,
-          .truncation_target_ = can_append ? this : nullptr};
+          .truncation_target_ = can_append ? this : nullptr,
+          .last_text_overflow_ =
+              last_line ? std::optional{text_overflow_} : std::nullopt};
 }
 
 void LayoutParagraph::AlignContent(PointF document_origin) {

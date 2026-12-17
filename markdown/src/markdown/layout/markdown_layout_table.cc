@@ -146,8 +146,8 @@ void LayoutTable::LayoutChildren(LayoutContent& content,
 void LayoutTableRow::LayoutChildren(LayoutContent& content,
                                     const LayoutConstraints& limits,
                                     const LayoutEdges& insets) {
-  const auto& widths =
-      static_cast<const LayoutTable*>(GetParent())->column_widths_;
+  const auto& table = *static_cast<const LayoutTable*>(GetParent());
+  const auto& widths = table.column_widths_;
   auto available = limits;
   // The row costs one document line, regardless of wrapping inside its cells.
   available.remaining_lines_ = -1;
@@ -195,6 +195,8 @@ void LayoutTableRow::LayoutChildren(LayoutContent& content,
   }
   content.width_ = x - insets.left_;
   content.line_count_ = 1;
+  // The table reports its body-cell policy even when only the header fits.
+  content.last_text_overflow_ = table.text_overflow_;
 }
 
 void LayoutTableCell::LayoutChildren(LayoutContent& content,

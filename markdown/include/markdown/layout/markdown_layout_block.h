@@ -7,9 +7,11 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include "markdown/layout/markdown_layout_box_style.h"
 #include "markdown/layout/markdown_layout_node.h"
+#include "markdown/style/markdown_style.h"
 #include "markdown/utils/markdown_definition.h"
 
 namespace serval::markdown {
@@ -41,6 +43,8 @@ struct LayoutContent {
   bool has_block_view_{false};
   // Last visible paragraph that still needs a document truncation marker.
   LayoutParagraph* truncation_target_{nullptr};
+  // A subsequent sibling can overflow even when this subtree fits.
+  std::optional<MarkdownTextOverflow> last_text_overflow_{};
 };
 
 struct LayoutBox {
@@ -54,6 +58,9 @@ struct LayoutBox {
   bool placed_{false};
   bool overflow_{false};
   bool has_block_view_{false};
+  // OnTextOverflow reports the last placed element's policy. Layout can run
+  // out of space before placing any element, leaving this unset.
+  std::optional<MarkdownTextOverflow> text_overflow_{};
 };
 
 class LayoutBlock : public LayoutNode {

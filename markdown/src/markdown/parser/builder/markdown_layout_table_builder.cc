@@ -39,6 +39,7 @@ MarkdownLayoutTableBuilder::MarkdownLayoutTableBuilder(
   const auto& block = source.block_;
   auto& box = table_->box_style_;
   table_->column_aligns_ = std::move(column_aligns);
+  table_->text_overflow_ = style.table_cell_.base_.text_overflow_;
   table_->scroll_x_ = source.scroll_.scroll_x_;
   SetPaddingAndMaxWidth(box, block);
   box.margin_ = {block.margin_top_, block.margin_right_, block.margin_bottom_,

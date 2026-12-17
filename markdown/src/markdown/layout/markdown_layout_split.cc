@@ -16,7 +16,9 @@ LayoutContent LayoutSplit::MeasureContent(const LayoutConstraints& limits) {
   if (line_style_.width_ > limits.height_) {
     return {0, 0, 0, true};
   }
-  return {limits.width_, line_style_.width_};
+  return {.width_ = limits.width_,
+          .height_ = line_style_.width_,
+          .last_text_overflow_ = MarkdownTextOverflow::kClip};
 }
 
 bool LayoutSplit::NeedsRenderBlock() const {

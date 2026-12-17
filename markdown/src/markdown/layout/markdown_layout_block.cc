@@ -137,6 +137,9 @@ void LayoutBlock::LayoutChildren(LayoutContent& content,
     content.overflow_ = box.overflow_;
     if (box.placed_) {
       content.char_count_ += result.char_count_;
+      if (result.last_text_overflow_) {
+        content.last_text_overflow_ = result.last_text_overflow_;
+      }
       content.truncation_target_ = result.truncation_target_;
       content.has_block_view_ |= box.has_block_view_;
       auto& rect = box.border_rect_;
@@ -204,6 +207,9 @@ LayoutContent LayoutBlock::LayoutSubtree(LayoutConstraints limits,
     return {};
   }
 
+  if (box_.overflow_) {
+    box_.text_overflow_ = content.last_text_overflow_;
+  }
   box_.has_block_view_ = content.has_block_view_;
   if (content.has_block_view_ &&
       GetSyntaxType() == MarkdownSyntaxType::kSource) {

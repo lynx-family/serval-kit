@@ -1,18 +1,18 @@
 # Markdown DOM Tree、Layout Tree、Render Tree 与 MarkdownDocument 能力对照
 
-基于 `p/ktz/markdown_new_dom_capi` 的 `d247716` 及本次按渲染字符数查询动态高度的改动，2026-12-17。
+基于 `p/ktz/markdown_new_dom_capi` 的 `aae8f5c` 及本次溢出策略标志改动，2026-12-17。
 
 **新树可以独立完成 Markdown 和纯文本解析、在给定宽高和行数限制下排版、整页绘制和按字符数绘制前缀。当前 View 仍使用 Document，直接切换会丢失文档查询和交互能力。** 最先要定的是字符编号规则。即使列表画面相同，链接起点、复制结果和动画步数也可能不同。
 
-在 321 项原有行为中，**🟢 216 项具备，🟡 53 项行为有差异，🟡 18 项部分具备，🔴 34 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 32 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
+在 321 项原有行为中，**🟢 216 项具备，🟡 53 项行为有差异，🟡 19 项部分具备，🔴 33 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 32 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
 
 | 范围 | 合计 | 🟢 具备 | 🟡 差异 | 🟡 部分 | 🔴 缺失 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 解析、样式、布局和资源（A–I） | 197 | 150 | 38 | 2 | 7 |
+| 解析、样式、布局和资源（A–I） | 197 | 150 | 38 | 3 | 6 |
 | 文档查询与内容提取（J–L） | 49 | 35 | 6 | 5 | 3 |
 | 绘制、附件和动画度量（M–N） | 29 | 18 | 9 | 2 | 0 |
 | 滚动、视图和事件接入（O–R） | 46 | 13 | 0 | 9 | 24 |
-| **合计** | 321 | 216 | 53 | 18 | 34 |
+| **合计** | 321 | 216 | 53 | 19 | 33 |
 
 ## 比较范围
 
@@ -26,7 +26,7 @@
 | 阶段 | 已有结果 | 迁移时还需要补齐 |
 | --- | --- | --- |
 | DOM Tree | 纯文本逐行建段、块和行内语法树、源区间、链接标题、图片元数据、含定界符的公式原文 | 按 content-range 裁剪 |
-| Layout Tree | 嵌套布局盒、块节点对齐后的绝对坐标、已排版的字符范围和行数、按渲染字符数或打字机帧查询动态高度、段内源码映射、链接和块视图矩形 | 全文解析字符范围、逐行文本、按 ID 查询宿主对象 |
+| Layout Tree | 嵌套布局盒、块节点对齐后的绝对坐标、已排版的字符范围和行数、溢出时末元素的处理策略、按渲染字符数或打字机帧查询动态高度、段内源码映射、链接和块视图矩形 | 全文解析字符范围、逐行文本、按 ID 查询宿主对象 |
 | Render Tree | 整页绘制、按字符显示前缀、默认和自定义打字机光标、当前版本的原文和内容 ID、按全局或段内区间取文并展开替代文本、按全局区间修改文字颜色和背景色、按页面坐标查询字符下标和区间、源码与排版字符区间双向换算、全局链接与已加载图片的登记和视口查询、链接和图片及全局文字附件的点击查询、全局和段内文字附件、按区间查询字符框、选区行框和可见行框的外接矩形、节点实时全局偏移、绝对原点和块视图矩形快照、可横滚区域列表、视口裁剪、按点定位、横滚方向判断、偏移限幅、惯性滚动、重排时的偏移继承和横滚时段落内 drawable 的边界更新 | 选区交互与点击事件回调、逐行动画所需的几何数据、RegionView 分片接入 |
 
 ## 同输入实测
@@ -199,7 +199,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 
 ### 验证范围
 
-执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 445 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 69、LayoutTree 15、LayoutBlock 27、LayoutTable 10、RenderTree 104，共 241 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
+执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 447 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 71、LayoutTree 15、LayoutBlock 27、LayoutTable 10、RenderTree 104，共 243 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
 
 ## 分项统计与索引
 
@@ -213,7 +213,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | [F 表格](#group-f) | 31 | 24 | 7 | 0 | 0 |
 | [G 资源、图片与公式](#group-g) | 28 | 19 | 7 | 1 | 1 |
 | [H 外部 Parser 与替换节点](#group-h) | 12 | 8 | 3 | 1 | 0 |
-| [I 截断与溢出](#group-i) | 14 | 12 | 1 | 0 | 1 |
+| [I 截断与溢出](#group-i) | 14 | 12 | 1 | 1 | 0 |
 | [J 源码、字符与取文](#group-j) | 22 | 18 | 2 | 1 | 1 |
 | [K 行、命中与几何查询](#group-k) | 15 | 11 | 1 | 1 | 2 |
 | [L 链接、图片与曝光](#group-l) | 12 | 6 | 3 | 3 | 0 |
@@ -469,6 +469,8 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 
 ## I 截断与溢出
 
+`LayoutBox::overflow_` 表示是否溢出。溢出时，`text_overflow_` 记录最后一个实际排入的元素的处理策略。段落沿用自身的 `kClip` 或 `kEllipsis`，表格沿用[正文单元格的配置](../src/markdown/parser/builder/markdown_layout_table_builder.cc#L42)，分隔线使用 `kClip`。没有溢出或没有元素排入时，该字段为空。View 仍通过 Document 发送溢出事件。
+
 | 编号 | 最小能力 | 结论 | Document 链路 | 三树链路 | 依据 |
 | --- | --- | --- | --- | --- | --- |
 | I01 | 段落行数上限 | 🟢 具备 | 按段落样式设置 maxLines | 共享段落样式函数 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L386) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L521) |
@@ -477,9 +479,9 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | I04 | 段内文字省略符 | 🟢 具备 | 文字截断传给 Textra | Ellipsis 且为 Text 时设置 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L354) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L523) |
 | I05 | 跨段行数耗尽 | 🟢 具备 | 可在上一段末行补省略符 | 最外层排版溢出时，给最后一个完整排入的段落补一次省略符，同步宽度和字符终点 | [旧](../src/markdown/layout/markdown_layout.cc#L508) [新](../src/markdown/layout/markdown_layout_block.cc#L239) [嵌套段落测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2067) |
 | I06 | 下一段高度不足 | 🟢 具备 | 会尝试 ForceAppendEllipsis | 下一段未排入时补在上一段末行。已有段内截断、Clip 或末块为表格、分隔线时跳过 | [旧](../src/markdown/layout/markdown_layout.cc#L150) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L243) [限高测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2037) |
-| I07 | Clip 末行部分可见 | 🟢 具备 | 显式允许末行超高，整页裁剪 | 保留部分可见的末行，超出页面的部分由画布裁掉，不补省略符。完全不可见的行不计入字符范围 | [旧](../src/markdown/layout/markdown_layout.cc#L477) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L118) [限高和前缀绘制测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2137) |
+| I07 | Clip 末行部分可见 | 🟢 具备 | 显式允许末行超高，整页裁剪 | 保留部分可见的末行，超出页面的部分由画布裁掉，不补省略符。完全不可见的行不计入字符范围 | [旧](../src/markdown/layout/markdown_layout.cc#L477) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L118) [限高和前缀绘制测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2203) |
 | I08 | 溢出状态计算 | 🟡 差异 | 结合 BreakPage、后继块及 Page 状态 | 按段落行、是否满区及子盒溢出汇总 | [旧](../src/markdown/layout/markdown_layout.cc#L493) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L160) |
-| I09 | 溢出事件 | 🔴 缺失 | 满足 FullFilled 等条件回调 OnTextOverflow | 仅有 overflow 标志，未输出末元素策略事件 | [旧](../src/markdown/layout/markdown_layout.cc#L43) [新](../src/markdown/layout/markdown_layout_block.cc#L192) |
+| I09 | 溢出事件 | 🟡 部分 | 满足 FullFilled 等条件回调 OnTextOverflow | 根布局盒提供可用于回调的溢出策略，尚未接入 View 回调 | [旧](../src/markdown/layout/markdown_layout.cc#L50) [新](../src/markdown/layout/markdown_layout_block.cc#L211) [跨段与重排](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2139) [表格](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2162) |
 | I10 | 自定义截断视图加载 | 🟢 具备 | 按实际段宽延迟 LoadInlineView | 建树时保存视图 ID。全文溢出后，仅在最后一个可截断段落按实际可用宽度加载一次 | [旧](../src/markdown/element/markdown_document.cc#L311) [配置](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L203) [加载](../src/markdown/layout/markdown_layout_paragraph.cc#L253) |
 | I11 | 自定义截断视图测量 | 🟢 具备 | 按段宽 Measure 并设置省略委托 | 按段宽以 AtMost 测量，Textra 用实测宽高和基线为末行留位，截断视图不占正文字符 | [旧](../src/markdown/element/markdown_document.cc#L295) [新](../src/markdown/layout/markdown_layout_paragraph.cc#L256) [限行测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2326) |
 | I12 | 截断末行坐标 | 🟢 具备 | GetTruncationOrigin 加上末段偏移 | 末行对齐后保存视图在段落内容区内的矩形，渲染段落可独立查询。视图放不下时不记录位置 | [旧](../src/markdown/element/markdown_document.cc#L126) [定位](../src/markdown/layout/markdown_layout_paragraph.cc#L272) [查询](../include/markdown/render/markdown_render_paragraph.h#L69) |
@@ -608,16 +610,16 @@ tree->Draw(canvas, context, frame);
 | N06 | 列表标记揭示时机 | 🟡 差异 | 默认 Embed 按标记字符推进 | 标记跟随列表项绘制，无独立字符步 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L96) [新](../src/markdown/render/markdown_render_block.cc#L315) |
 | N07 | 向逐行动画提供行末 | 🟡 部分 | GetLineEndCharIndices 驱动 line-expand | 布局树已记录动态高度对应的行末，尚未向逐行动画提供行末数组 | [旧](../src/markdown/view/markdown_view.cc#L560) [新](../src/markdown/render/markdown_render_paragraph.cc#L254) |
 | N08 | 默认打字机光标 | 🟢 具备 | 生成并绘制省略号光标 | 默认省略号使用目标字符的字号，连续相同字号复用已测量的光标 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L219) [新](../src/markdown/render/markdown_render_tree.cc#L477) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3014) |
-| N09 | 自定义光标加载测量 | 🟢 具备 | 排版时加载且测量 | 每次页面排版按外部宽高加载光标，以外部宽度为上限测量一次。加载失败时隐藏 | [旧](../src/markdown/layout/markdown_layout.cc#L51) [新](../src/markdown/layout/markdown_layout_tree.cc#L28) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2497) |
+| N09 | 自定义光标加载测量 | 🟢 具备 | 排版时加载且测量 | 每次页面排版按外部宽高加载光标，以外部宽度为上限测量一次。加载失败时隐藏 | [旧](../src/markdown/layout/markdown_layout.cc#L51) [新](../src/markdown/layout/markdown_layout_tree.cc#L28) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2553) |
 | N10 | 光标跟随可见字符 | 🟡 差异 | 按最后可见字符框取右沿 | 还有正文时取下一个已排字符的左沿，到达当前末尾时取末字右沿 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L173) [新](../src/markdown/render/markdown_render_tree.cc#L503) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3089) |
-| N11 | 光标行尾换行 | 🟡 差异 | 宽度不足时移至下一行 | 跟随下一个字的实际换行和跨段位置，光标宽度不触发额外换行 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L19) [新](../src/markdown/render/markdown_render_tree.cc#L503) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2497) |
-| N12 | 光标垂直对齐 | 🟢 具备 | 按顶、底、居中或基线定位 | 按目标字所在行的顶部、底部、中心或基线定位 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L25) [新](../src/markdown/render/markdown_render_tree.cc#L523) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2555) |
-| N13 | 流式结束时光标显隐 | 🟢 具备 | 结合步数和 contentComplete | 零步和空文档隐藏。已显示到末尾时，流式内容保留光标，内容完成后隐藏 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L81) [新](../src/markdown/render/markdown_render_tree.cc#L496) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2497) |
-| N14 | 自定义光标 Align | 🟢 具备 | 布局侧按缓存位置对齐 | AlignCursor 将帧内光标位置加上宿主传入的文档原点 | [旧](../src/markdown/view/markdown_view.cc#L261) [新](../include/markdown/render/markdown_render_tree.h#L160) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2497) |
-| N15 | 自定义光标 SetBounds | 🟢 具备 | 渲染侧更新或清空边界 | 绘制时按页面坐标设置光标边界，光标隐藏或切回普通绘制时清空 | [旧](../src/markdown/view/markdown_view_renderer.cc#L598) [新](../src/markdown/render/markdown_render_tree.cc#L336) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2497) |
-| N16 | 普通行动态高度 | 🟡 差异 | 按当前行底及光标底取高 | 有光标时取下一字符所在行底，隐藏时取最后一个已显示字符所在行底，终点返回完整高度 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L170) [新](../src/markdown/layout/markdown_layout_tree.cc#L73) [嵌套与重排](../testing/markdown/single_point_tests/markdown_layout_tree_tests.cc#L16) [裁剪](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2148) |
-| N17 | 表格动态高度 | 🟡 差异 | 按当前字符所在行底计算 | 按整行计高，光标跨到下一表格行时提前计入该行高度 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L158) [新](../src/markdown/layout/markdown_layout_tree.cc#L51) [换行与空格子](../testing/markdown/single_point_tests/markdown_layout_table_tests.cc#L102) [跨行光标](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2597) |
-| N18 | 高度过渡预取 | 🟢 具备 | 为预测动画步求目标高度 | 按预测步数和光标显隐查询目标高度，无需准备预测帧 | [旧](../src/markdown/view/markdown_view.cc#L242) [新](../src/markdown/layout/markdown_layout_tree.cc#L73) [预取](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2455) |
+| N11 | 光标行尾换行 | 🟡 差异 | 宽度不足时移至下一行 | 跟随下一个字的实际换行和跨段位置，光标宽度不触发额外换行 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L19) [新](../src/markdown/render/markdown_render_tree.cc#L503) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2553) |
+| N12 | 光标垂直对齐 | 🟢 具备 | 按顶、底、居中或基线定位 | 按目标字所在行的顶部、底部、中心或基线定位 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L25) [新](../src/markdown/render/markdown_render_tree.cc#L523) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2611) |
+| N13 | 流式结束时光标显隐 | 🟢 具备 | 结合步数和 contentComplete | 零步和空文档隐藏。已显示到末尾时，流式内容保留光标，内容完成后隐藏 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L81) [新](../src/markdown/render/markdown_render_tree.cc#L496) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2553) |
+| N14 | 自定义光标 Align | 🟢 具备 | 布局侧按缓存位置对齐 | AlignCursor 将帧内光标位置加上宿主传入的文档原点 | [旧](../src/markdown/view/markdown_view.cc#L261) [新](../include/markdown/render/markdown_render_tree.h#L160) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2553) |
+| N15 | 自定义光标 SetBounds | 🟢 具备 | 渲染侧更新或清空边界 | 绘制时按页面坐标设置光标边界，光标隐藏或切回普通绘制时清空 | [旧](../src/markdown/view/markdown_view_renderer.cc#L598) [新](../src/markdown/render/markdown_render_tree.cc#L336) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2553) |
+| N16 | 普通行动态高度 | 🟡 差异 | 按当前行底及光标底取高 | 有光标时取下一字符所在行底，隐藏时取最后一个已显示字符所在行底，终点返回完整高度 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L170) [新](../src/markdown/layout/markdown_layout_tree.cc#L73) [嵌套与重排](../testing/markdown/single_point_tests/markdown_layout_tree_tests.cc#L16) [裁剪](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2203) |
+| N17 | 表格动态高度 | 🟡 差异 | 按当前字符所在行底计算 | 按整行计高，光标跨到下一表格行时提前计入该行高度 | [旧](../src/markdown/draw/markdown_typewriter_drawer.cc#L158) [新](../src/markdown/layout/markdown_layout_tree.cc#L51) [换行与空格子](../testing/markdown/single_point_tests/markdown_layout_table_tests.cc#L102) [跨行光标](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2653) |
+| N18 | 高度过渡预取 | 🟢 具备 | 为预测动画步求目标高度 | 按预测步数和光标显隐查询目标高度，无需准备预测帧 | [旧](../src/markdown/view/markdown_view.cc#L242) [新](../src/markdown/layout/markdown_layout_tree.cc#L73) [预取](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2511) |
 
 <a id="group-o"></a>
 
