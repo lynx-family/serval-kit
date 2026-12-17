@@ -27,7 +27,7 @@ allprojects {
             url = uri("https://central.sonatype.com/repository/maven-snapshots/")
             mavenContent { snapshotsOnly() }
             content {
-                includeVersion("org.lynxsdk.lynx", "lynxtextra", "0.3.3-SNAPSHOT")
+                includeVersion("org.lynxsdk.lynx", "lynxtextra", "0.3.4-SNAPSHOT")
             }
         }
         mavenCentral()
