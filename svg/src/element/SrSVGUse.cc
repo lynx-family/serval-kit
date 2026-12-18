@@ -35,18 +35,18 @@ parser::SrSVGTraversalState* GetTraversalState(
 
 class UseReferenceScope {
  public:
-  UseReferenceScope(parser::SrSVGTraversalState& state, const std::string& href)
+  UseReferenceScope(parser::SrSVGTraversalState& state, const SrSVGUse& use)
       : state_(state) {
-    auto& refs = state_.active_use_ids;
+    auto& refs = state_.active_uses;
     for (size_t depth = 0; depth < state_.use_depth; ++depth) {
-      if (*refs[depth] == href) {
+      if (refs[depth]->href() == use.href()) {
         cycle_ = true;
         return;
       }
     }
     if (state_.use_depth == refs.size())
       return;
-    refs[state_.use_depth++] = &href;
+    refs[state_.use_depth++] = &use;
     entered_ = true;
   }
   UseReferenceScope(const UseReferenceScope&) = delete;
@@ -76,17 +76,10 @@ void ReportUseCycle(parser::SrSVGTraversalState* state, const std::string& href,
 }  // namespace
 
 bool SrSVGUse::ParseAndSetAttribute(const char* name, const char* value) {
-  if (strcmp(name, "href") == 0) {
-    if (value[0] == '#') {
-      // only support in doc reference begin with #.
-      href_ = std::string(value + 1);
-    }
-    return true;
-  } else if (strcmp(name, "xlink:href") == 0) {
-    if (value[0] == '#') {
-      // only support in doc reference begin with #.
-      href_ = std::string(value + 1);
-    }
+  if (strcmp(name, "href") == 0 || strcmp(name, "xlink:href") == 0) {
+    // Only local references are supported. Clearing href must also release
+    // the old target when the same node is reused.
+    href_ = value[0] == '#' ? value + 1 : "";
     return true;
   } else if (strcmp(name, "x") == 0) {
     return ParseLengthAttribute(value, x_);
@@ -96,26 +89,6 @@ bool SrSVGUse::ParseAndSetAttribute(const char* name, const char* value) {
     return ParseLengthAttribute(value, width_, LengthRange::kNonNegative);
   } else if (strcmp(name, "height") == 0) {
     return ParseLengthAttribute(value, height_, LengthRange::kNonNegative);
-  } else if (strcmp(name, "stroke-linecap") == 0) {
-    if (!SrSVGNode::ParseAndSetAttribute(name, value))
-      return false;
-    has_stroke_cap_ = true;
-    return true;
-  } else if (strcmp(name, "stroke-linejoin") == 0) {
-    if (!SrSVGNode::ParseAndSetAttribute(name, value))
-      return false;
-    has_stroke_join_ = true;
-    return true;
-  } else if (strcmp(name, "stroke-miterlimit") == 0) {
-    if (!SrSVGNode::ParseAndSetAttribute(name, value))
-      return false;
-    has_stroke_miter_limit_ = true;
-    return true;
-  } else if (strcmp(name, "stroke-dasharray") == 0) {
-    if (!SrSVGNode::ParseAndSetAttribute(name, value))
-      return false;
-    has_stroke_dash_array_ = true;
-    return true;
   }
   return SrSVGNode::ParseAndSetAttribute(name, value);
 }
@@ -136,7 +109,7 @@ void SrSVGUse::OnRender(canvas::SrCanvas* canvas, SrSVGRenderContext& context) {
   if (!id_mapper || href_.empty() || !traversal_state) {
     return;
   }
-  UseReferenceScope reference(*traversal_state, href_);
+  UseReferenceScope reference(*traversal_state, *this);
   if (!reference) {
     if (reference.IsCycle())
       ReportUseCycle(traversal_state, href_,
@@ -161,7 +134,7 @@ std::unique_ptr<canvas::Path> SrSVGUse::AsPath(
   if (!id_mapper || href_.empty() || !traversal_state) {
     return nullptr;
   }
-  UseReferenceScope reference(*traversal_state, href_);
+  UseReferenceScope reference(*traversal_state, *this);
   if (!reference) {
     if (reference.IsCycle())
       ReportUseCycle(traversal_state, href_,
@@ -176,7 +149,7 @@ std::unique_ptr<canvas::Path> SrSVGUse::AsPath(
       return nullptr;
     }
 
-    auto path = referenced_node->AsPath(path_factory, context);
+    auto path = ChildPath(referenced_node, path_factory, context);
     if (!path) {
       return nullptr;
     }
@@ -217,7 +190,7 @@ void SrSVGUse::renderRealNode(SrSVGNodeBase* nodeBase, canvas::SrCanvas* canvas,
   if (!ComposeAffineTransform(form, translation, use_transform))
     return;
   SrSVGNode* node = static_cast<SrSVGNode*>(nodeBase);
-  ScopedInheritance inheritance(*node, *this);
+  ScopedInheritance inheritance(*node, *this, context);
 
   canvas->Transform(use_transform);
 
@@ -231,39 +204,11 @@ void SrSVGUse::renderRealNode(SrSVGNodeBase* nodeBase, canvas::SrCanvas* canvas,
       opacity_ && use_opacity < 1.f && opacity_budget.Reserve(*canvas, 1) &&
       canvas->TryBeginOpacityLayer(nullptr, use_opacity);
 
-  SrSVGStrokeCap local_stroke_cap = node->stroke_cap_;
-  SrSVGStrokeJoin local_stroke_join = node->stroke_join_;
-  float local_stroke_miter_limit = node->stoke_miter_limit_;
-  const auto local_stroke_dash_offset = node->stroke_dash_offset_;
-  std::vector<float> local_stroke_dash_array = node->stroke_dash_array_;
-  if (has_stroke_cap_) {
-    node->stroke_cap_ = stroke_cap_;
-  }
-  if (has_stroke_join_) {
-    node->stroke_join_ = stroke_join_;
-  }
-  if (has_stroke_miter_limit_) {
-    node->stoke_miter_limit_ = stoke_miter_limit_;
-  }
-  if (stroke_dash_offset_) {
-    node->stroke_dash_offset_ = stroke_dash_offset_;
-  }
-  if (has_stroke_dash_array_) {
-    node->stroke_dash_array_ = stroke_dash_array_;
-  }
-
-  // render the real node
   node->Render(canvas, context);
 
   if (has_opacity_layer) {
     canvas->EndOpacityLayer();
   }
-
-  node->stroke_cap_ = local_stroke_cap;
-  node->stroke_join_ = local_stroke_join;
-  node->stoke_miter_limit_ = local_stroke_miter_limit;
-  node->stroke_dash_offset_ = local_stroke_dash_offset;
-  node->stroke_dash_array_ = local_stroke_dash_array;
 }
 
 bool SrSVGUse::HasChildren() const {

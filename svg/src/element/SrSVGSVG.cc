@@ -62,11 +62,7 @@ bool SrSVGSVG::ParseAndSetAttribute(const char* name, const char* value) {
     return true;
   } else if (strcmp(name, "width") == 0 || strcmp(name, "height") == 0) {
     auto& length = strcmp(name, "width") == 0 ? width_ : height_;
-    if (!ParseLengthAttribute(value, length, LengthRange::kNonNegative))
-      return false;
-    if (parsing_style_)
-      StoreAttribute(name, value);
-    return true;
+    return ParseLengthAttribute(value, length, LengthRange::kNonNegative);
   } else if (strcmp(name, "preserveAspectRatio") == 0) {
     if (!parse_serval_preserve_aspect_ratio(value, &preserve_aspect_radio_))
       return false;
@@ -150,28 +146,11 @@ bool SrSVGSVG::ShouldRender(const SrSVGRenderContext& context) const {
                                            preserve_aspect_radio_, transform);
 }
 
-void SrSVGSVG::OnRender(canvas::SrCanvas* canvas, SrSVGRenderContext& context) {
+bool SrSVGSVG::RenderChildren(canvas::SrCanvas* canvas,
+                              SrSVGRenderContext& context, const size_t* path,
+                              size_t count) {
   if (!ShouldRender(context))
-    return;
-  if (has_css_transform_) {
-    float origin_x = 0.f;
-    float origin_y = 0.f;
-    ResolveRootCssOrigin(*this, context, canvas->PathFactory(), &origin_x,
-                         &origin_y);
-    ApplyOriginWrappedTransform(canvas, css_transform_, origin_x, origin_y);
-  }
-  SrSVGContainer::OnRender(canvas, context);
-}
-
-bool SrSVGSVG::RenderChildAt(canvas::SrCanvas* canvas,
-                             SrSVGRenderContext& context, size_t index) {
-  parser::SrSVGViewBoxScope view_box_scope(context);
-  canvas->Save();
-  canvas->SetRenderContext(&context);
-  if (!OnPrepareToRender(canvas, context)) {
-    canvas->Restore();
     return false;
-  }
   if (has_css_transform_) {
     float origin_x = 0.f;
     float origin_y = 0.f;
@@ -179,33 +158,7 @@ bool SrSVGSVG::RenderChildAt(canvas::SrCanvas* canvas,
                          &origin_y);
     ApplyOriginWrappedTransform(canvas, css_transform_, origin_x, origin_y);
   }
-  bool rendered = SrSVGContainer::RenderChildAt(canvas, context, index);
-  canvas->Restore();
-  return rendered;
-}
-
-bool SrSVGSVG::RenderChildPathAt(canvas::SrCanvas* canvas,
-                                 SrSVGRenderContext& context,
-                                 const std::vector<size_t>& path,
-                                 size_t depth) {
-  parser::SrSVGViewBoxScope view_box_scope(context);
-  canvas->Save();
-  canvas->SetRenderContext(&context);
-  if (!OnPrepareToRender(canvas, context)) {
-    canvas->Restore();
-    return false;
-  }
-  if (has_css_transform_) {
-    float origin_x = 0.f;
-    float origin_y = 0.f;
-    ResolveRootCssOrigin(*this, context, canvas->PathFactory(), &origin_x,
-                         &origin_y);
-    ApplyOriginWrappedTransform(canvas, css_transform_, origin_x, origin_y);
-  }
-  bool rendered =
-      SrSVGContainer::RenderChildPathAt(canvas, context, path, depth);
-  canvas->Restore();
-  return rendered;
+  return SrSVGContainer::RenderChildren(canvas, context, path, count);
 }
 
 }  // namespace element

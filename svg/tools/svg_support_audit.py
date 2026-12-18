@@ -186,6 +186,10 @@ CIRCLE_GEOMETRY_ATTRS = ["cx", "cy", "r"]
 ELLIPSE_GEOMETRY_ATTRS = ["cx", "cy", "rx", "ry"]
 POINTS_ATTRS = ["points"]
 PATH_ATTRS = ["d"]
+VISIBILITY_ATTRS = OrderedDict([
+    ("visibility", "Shapes inherit visibility. A child may override hidden with visible."),
+    ("display", "Only display=none suppresses the subtree. Other CSS layout modes are ignored."),
+])
 
 
 def tag_platform(android: str, ios: str, harmony: str, skity: str) -> dict[str, str]:
@@ -233,6 +237,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 ),
                 partial_attributes=OrderedDict(
                     [
+                        *VISIBILITY_ATTRS.items(),
                         (
                             "width",
                             "Root width is commonly present in input SVG, but the renderer uses the external viewport context instead of parsing svg@width.",
@@ -273,6 +278,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 supported_attributes=list(GROUP_ATTRS),
                 partial_attributes=OrderedDict(
                     [
+                        *VISIBILITY_ATTRS.items(),
                         (
                             "opacity",
                             "Group opacity is inherited into children instead of using isolated group compositing.",
@@ -369,7 +375,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 render_mode="direct",
                 platform_ready=tag_platform("full", "full", "full", "full"),
                 supported_attributes=ordered_merge(SHAPE_ATTRS, RECT_GEOMETRY_ATTRS),
-                partial_attributes=OrderedDict(),
+                partial_attributes=VISIBILITY_ATTRS,
                 parsed_but_not_rendered_attributes=OrderedDict(),
                 notes=[],
                 source_files=[
@@ -391,7 +397,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 render_mode="direct",
                 platform_ready=tag_platform("full", "full", "full", "full"),
                 supported_attributes=ordered_merge(SHAPE_ATTRS, CIRCLE_GEOMETRY_ATTRS),
-                partial_attributes=OrderedDict(),
+                partial_attributes=VISIBILITY_ATTRS,
                 parsed_but_not_rendered_attributes=OrderedDict(),
                 notes=[],
                 source_files=[
@@ -413,7 +419,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 render_mode="direct",
                 platform_ready=tag_platform("full", "full", "full", "full"),
                 supported_attributes=ordered_merge(SHAPE_ATTRS, ELLIPSE_GEOMETRY_ATTRS),
-                partial_attributes=OrderedDict(),
+                partial_attributes=VISIBILITY_ATTRS,
                 parsed_but_not_rendered_attributes=OrderedDict(),
                 notes=[],
                 source_files=[
@@ -438,7 +444,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     SHAPE_ATTRS,
                     LINE_GEOMETRY_ATTRS,
                 ),
-                partial_attributes=OrderedDict(),
+                partial_attributes=VISIBILITY_ATTRS,
                 parsed_but_not_rendered_attributes=OrderedDict(
                     [
                         (
@@ -473,7 +479,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 render_mode="direct",
                 platform_ready=tag_platform("full", "full", "full", "full"),
                 supported_attributes=ordered_merge(SHAPE_ATTRS, POINTS_ATTRS),
-                partial_attributes=OrderedDict(),
+                partial_attributes=VISIBILITY_ATTRS,
                 parsed_but_not_rendered_attributes=OrderedDict(),
                 notes=[],
                 source_files=[
@@ -495,7 +501,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 render_mode="direct",
                 platform_ready=tag_platform("full", "full", "full", "full"),
                 supported_attributes=ordered_merge(SHAPE_ATTRS, POINTS_ATTRS),
-                partial_attributes=OrderedDict(),
+                partial_attributes=VISIBILITY_ATTRS,
                 parsed_but_not_rendered_attributes=OrderedDict(),
                 notes=[],
                 source_files=[
@@ -517,7 +523,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 render_mode="direct",
                 platform_ready=tag_platform("full", "full", "full", "full"),
                 supported_attributes=ordered_merge(SHAPE_ATTRS, PATH_ATTRS),
-                partial_attributes=OrderedDict(),
+                partial_attributes=VISIBILITY_ATTRS,
                 parsed_but_not_rendered_attributes=OrderedDict(),
                 notes=[],
                 source_files=[
@@ -1338,27 +1344,26 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
 
 def parse_parser_entries() -> OrderedDict[str, str]:
     content = PARSER_FILE.read_text(encoding="utf-8")
-    pattern = re.compile(
-        r'else if \(strcmp\(el, "([^"]+)"\) == 0\) \{\s*node = element::([A-Za-z0-9_]+)::Make\(\);',
-        re.MULTILINE,
-    )
-    entries = OrderedDict()
-    for tag, node_class in pattern.findall(content):
-        entries[tag] = node_class
-    first_match = re.search(
-        r'if \(strcmp\(el, "([^"]+)"\) == 0\) \{\s*node = element::([A-Za-z0-9_]+)::Make\(\);',
-        content,
-        re.MULTILINE,
-    )
-    if first_match:
-        first_tag, first_class = first_match.groups()
-        entries = OrderedDict([(first_tag, first_class), *entries.items()])
-    return entries
+    tags = dict(re.findall(
+        r'if \(!strcmp\(name, "([^"]+)"\)\)\s+return Tag::(\w+);', content
+    ))
+    # Animation factories have their own inventory. Match the ordinary Make
+    # cases by enum so the registry and switch can have independent ordering.
+    classes = dict(re.findall(
+        r'case Tag::(\w+):\s+node = element::(\w+)::Make\(\);', content
+    ))
+    return OrderedDict((name, classes[tag]) for name, tag in tags.items() if tag in classes)
 
 
 def parse_local_attributes(file_path: Path) -> list[str]:
     content = file_path.read_text(encoding="utf-8")
-    attrs = re.findall(r'strcmp\(name, "([^"]+)"\)', content)
+    # The marker shorthand and longhands share one dispatch branch.
+    attrs = []
+    for match in re.finditer(r'strcmp\(name, "([^"]+)"\)|IsMarkerProperty\(name\)', content):
+        if match.group(1):
+            attrs.append(match.group(1))
+        else:
+            attrs.extend(MARKER_ATTRS)
     attrs.extend(re.findall(r'strcmp\("([^"]+)", name\)', content))
     return ordered_unique(attrs)
 

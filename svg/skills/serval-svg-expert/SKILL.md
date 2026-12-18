@@ -43,6 +43,13 @@ The audit source of truth is:
 - `deepwiki.md` for engineering context
 - source files for verification
 
+For direct element updates, compare `SrSVGDOM::ElementTag`, `MakeSvgElement`,
+`Attach` and `BindAnimation` across the XML and `MakeEmpty` paths. Check
+`EnsureEditIndex` for traversal of anonymous resources and tracks. Verify
+ownership, subtree moves, ID references, inheritance and animation base
+restoration in `SVGDOMUpdates` and `SvgNodeLifecycle`. The public matrix
+describes XML rendering support.
+
 ### 2. Public Contract Maintenance
 
 This skill owns the publication flow from internal facts to external support

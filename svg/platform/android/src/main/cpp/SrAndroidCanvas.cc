@@ -403,17 +403,8 @@ void SrAndroidCanvas::UpdateLinearGradient(
     SrSVGObjectBoundingBoxUnitType box_type) {
   LOGD("SrAndroidCanvas::UpdateLinearGradient");
   JavaLocalRef<jclass> engine_clazz_ref = GetClass(jni_env_, j_engine_);
-  JavaLocalRef<jclass> render_clazz_ref = GetClass(jni_env_, j_render_);
-  JavaLocalRef<jclass> stop_model_clazz_ref =
-      GetClass(jni_env_, "com/lynx/serval/svg/model/StopModel");
-  if (engine_clazz_ref.IsNull() || render_clazz_ref.IsNull() ||
-      stop_model_clazz_ref.IsNull()) {
+  if (engine_clazz_ref.IsNull() || !j_render_)
     return;
-  }
-  std::vector<JavaLocalRef<jobject>> stops;
-  for (auto& sr_stop : vector_model) {
-    stops.emplace_back(MakeStopModel(sr_stop));
-  }
   jmethodID j_make_linear_gradient = GetMethod(
       jni_env_, engine_clazz_ref.Get(), STATIC_METHOD, "makeLinearGradient",
       "(Lcom/lynx/serval/svg/SVGRender;"
@@ -429,15 +420,9 @@ void SrAndroidCanvas::UpdateLinearGradient(
     jni_env_->SetFloatArrayRegion(j_transform_ref.Get(), 0, 6,
                                   gradient_transform);
 
-    JavaLocalRef<jobjectArray> j_stop_array_ref = {
-        jni_env_,
-        jni_env_->NewObjectArray(vector_model.size(),
-                                 stop_model_clazz_ref.Get(), nullptr)};
-    for (size_t i = 0; i < stops.size(); ++i) {
-      const auto& j_stop_ref = stops[i];
-      jni_env_->SetObjectArrayElement(j_stop_array_ref.Get(), i,
-                                      j_stop_ref.Get());
-    }
+    auto j_stop_array_ref = MakeStopArray(vector_model);
+    if (j_stop_array_ref.IsNull())
+      return;
     jni_env_->CallStaticVoidMethod(
         engine_clazz_ref.Get(), j_make_linear_gradient, j_render_,
         j_id_ref.Get(), j_transform_ref.Get(), static_cast<int>(spread), x1, x2,
@@ -452,17 +437,8 @@ void SrAndroidCanvas::UpdateRadialGradient(
     SrSVGObjectBoundingBoxUnitType bounding_box_type) {
   LOGD("SrAndroidCanvas::UpdateRadialGradient");
   JavaLocalRef<jclass> engine_clazz_ref = GetClass(jni_env_, j_engine_);
-  JavaLocalRef<jclass> render_clazz_ref = GetClass(jni_env_, j_render_);
-  JavaLocalRef<jclass> stop_model_clazz_ref =
-      GetClass(jni_env_, "com/lynx/serval/svg/model/StopModel");
-  if (engine_clazz_ref.IsNull() || render_clazz_ref.IsNull() ||
-      stop_model_clazz_ref.IsNull()) {
+  if (engine_clazz_ref.IsNull() || !j_render_)
     return;
-  }
-  std::vector<JavaLocalRef<jobject>> stops;
-  for (auto& sr_stop : vector_model) {
-    stops.emplace_back(MakeStopModel(sr_stop));
-  }
   jmethodID j_make_radial_gradient = GetMethod(
       jni_env_, engine_clazz_ref.Get(), STATIC_METHOD, "makeRadialGradient",
       "(Lcom/lynx/serval/svg/SVGRender;"
@@ -482,15 +458,9 @@ void SrAndroidCanvas::UpdateRadialGradient(
     jni_env_->SetFloatArrayRegion(j_transform_ref.Get(), 0, 6,
                                   gradient_transform);
 
-    JavaLocalRef<jobjectArray> j_stop_array_ref = {
-        jni_env_,
-        jni_env_->NewObjectArray(vector_model.size(),
-                                 stop_model_clazz_ref.Get(), nullptr)};
-    for (size_t i = 0; i < stops.size(); ++i) {
-      const auto& j_stop_ref = stops[i];
-      jni_env_->SetObjectArrayElement(j_stop_array_ref.Get(), i,
-                                      j_stop_ref.Get());
-    }
+    auto j_stop_array_ref = MakeStopArray(vector_model);
+    if (j_stop_array_ref.IsNull())
+      return;
     jni_env_->CallStaticVoidMethod(
         engine_clazz_ref.Get(), j_make_radial_gradient, j_render_,
         j_id_ref.Get(), j_transform_ref.Get(), static_cast<int>(spread), cx, cy,
@@ -615,23 +585,18 @@ void SrAndroidCanvas::RenderPatternTiles(
   active_pattern_ids_.erase(resolved_pattern.id);
 }
 
-bool SrAndroidCanvas::RenderPatternFill(JavaLocalRef<jobject>& path_ref,
+void SrAndroidCanvas::RenderPatternFill(JavaLocalRef<jobject>& path_ref,
                                         const SrSVGRenderState& render_state,
                                         const char* iri) {
-  if (!current_render_context_ || !iri || iri[0] != '#' ||
-      !element::IsPatternIri(iri, *current_render_context_)) {
-    return false;
-  }
-
   SrSVGBox bounds{0.f, 0.f, 0.f, 0.f};
   if (!CalculatePathBounds(path_ref, &bounds)) {
-    return false;
+    return;
   }
 
   element::ResolvedPattern resolved_pattern;
   if (!element::ResolvePatternFromIri(iri, *current_render_context_, bounds,
                                       active_pattern_ids_, &resolved_pattern)) {
-    return false;
+    return;
   }
 
   Save();
@@ -639,29 +604,24 @@ bool SrAndroidCanvas::RenderPatternFill(JavaLocalRef<jobject>& path_ref,
   ClipPath(&clip_path, render_state.fill_rule);
   RenderPatternTiles(path_ref, resolved_pattern, bounds);
   Restore();
-  return true;
 }
 
-bool SrAndroidCanvas::RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
+void SrAndroidCanvas::RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
                                           const SrSVGRenderState& render_state,
                                           const char* iri) {
-  if (!current_render_context_ || !iri || iri[0] != '#' ||
-      !render_state.stroke || !FloatsLarger(render_state.stroke_width, 0.f) ||
-      !element::IsPatternIri(iri, *current_render_context_)) {
-    return false;
-  }
-
+  if (!FloatsLarger(render_state.stroke_width, 0.f))
+    return;
   SRSVGStrokeState* stroke_state = render_state.stroke_state;
   SrSVGBox object_bounds{0.f, 0.f, 0.f, 0.f};
   if (!CalculatePathBounds(path_ref, &object_bounds)) {
-    return false;
+    return;
   }
 
   element::ResolvedPattern resolved_pattern;
   if (!element::ResolvePatternFromIri(iri, *current_render_context_,
                                       object_bounds, active_pattern_ids_,
                                       &resolved_pattern)) {
-    return false;
+    return;
   }
 
   SrSVGStrokeCap stroke_line_cap = SR_SVG_STROKE_CAP_BUTT;
@@ -703,7 +663,7 @@ bool SrAndroidCanvas::RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
         dash_array_length);
   }
   if (!stroke_clip_path) {
-    return false;
+    return;
   }
 
   SrSVGBox pattern_bounds = stroke_clip_path->GetBounds();
@@ -721,7 +681,6 @@ bool SrAndroidCanvas::RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
   }
   RenderPatternTiles(path_ref, resolved_pattern, pattern_bounds);
   Restore();
-  return true;
 }
 
 void SrAndroidCanvas::Draw(JavaLocalRef<jobject>& path_ref,
@@ -738,18 +697,21 @@ void SrAndroidCanvas::Draw(JavaLocalRef<jobject>& path_ref,
                 ")V",
                 &(SrAndroidCanvas::g_SVGRender_draw_));
   if (j_draw) {
-    const bool rendered_pattern_fill =
+    const bool is_pattern_fill =
         render_state.fill && render_state.fill->type == SERVAL_PAINT_IRI &&
-        RenderPatternFill(path_ref, render_state,
-                          render_state.fill->content.iri);
-    const bool rendered_pattern_stroke =
+        current_render_context_ &&
+        element::IsPatternIri(render_state.fill->content.iri,
+                              *current_render_context_);
+    const bool is_pattern_stroke =
         render_state.stroke && render_state.stroke->type == SERVAL_PAINT_IRI &&
+        current_render_context_ &&
         FloatsLarger(render_state.stroke_width, 0.f) &&
         element::IsPatternIri(render_state.stroke->content.iri,
                               *current_render_context_);
 
     JavaLocalRef<jobject> fill_paint_ref(jni_env_, nullptr);
-    if (rendered_pattern_fill) {
+    if (is_pattern_fill) {
+      RenderPatternFill(path_ref, render_state, render_state.fill->content.iri);
       JavaLocalRef<jclass> engine_clazz_ref = GetClass(jni_env_, j_engine_);
       if (!engine_clazz_ref.IsNull()) {
         jmethodID j_make_fill_none = GetMethod(
@@ -778,14 +740,14 @@ void SrAndroidCanvas::Draw(JavaLocalRef<jobject>& path_ref,
     // make stroke paint
     LOGD("draw: makeStrokePaint");
     JavaLocalRef<jobject> stroke_paint_ref(jni_env_, nullptr);
-    if (!rendered_pattern_stroke) {
+    if (!is_pattern_stroke) {
       stroke_paint_ref = MakeStrokePaint(path_ref, render_state);
     }
     // invoke draw
     LOGD("draw: invoke");
     jni_env_->CallVoidMethod(j_render_, j_draw, path_ref.Get(),
                              fill_paint_ref.Get(), stroke_paint_ref.Get());
-    if (rendered_pattern_stroke) {
+    if (is_pattern_stroke) {
       RenderPatternStroke(path_ref, render_state,
                           render_state.stroke->content.iri);
     }
@@ -910,6 +872,30 @@ JavaLocalRef<jobject> SrAndroidCanvas::MakeStrokePaint(
                 stroke_dash_offset, array_ref.Get(), j_vector_effect)};
   }
   return {jni_env_, nullptr};
+}
+
+JavaLocalRef<jobjectArray> SrAndroidCanvas::MakeStopArray(
+    const std::vector<SrStop>& stops) {
+  // A frame scheduled from a framework callback may not have the application
+  // class loader. Resolve the array class from the engine's own stop object.
+  auto first = MakeStopModel(stops.empty() ? SrStop{} : stops.front());
+  if (first.IsNull())
+    return {jni_env_, nullptr};
+  auto type = GetClass(jni_env_, first.Get());
+  if (type.IsNull())
+    return {jni_env_, nullptr};
+  JavaLocalRef<jobjectArray> array{
+      jni_env_, jni_env_->NewObjectArray(stops.size(), type.Get(), nullptr)};
+  if (array.IsNull() || stops.empty())
+    return array;
+  jni_env_->SetObjectArrayElement(array.Get(), 0, first.Get());
+  for (size_t i = 1; i < stops.size(); ++i) {
+    auto stop = MakeStopModel(stops[i]);
+    if (stop.IsNull())
+      return {jni_env_, nullptr};
+    jni_env_->SetObjectArrayElement(array.Get(), i, stop.Get());
+  }
+  return array;
 }
 
 JavaLocalRef<jobject> SrAndroidCanvas::MakeStopModel(const SrStop& stop) {

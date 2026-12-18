@@ -23,6 +23,8 @@ bool SrSVGPolyLine::ParseAndSetAttribute(const char* name, const char* value) {
     auto* replacement = value && value[0]
                             ? make_serval_polygon(value, diagnostic_sink_)
                             : nullptr;
+    if (value && value[0] && !replacement)
+      return false;
     release_serval_polygon_path(polygon_);
     polygon_ = replacement;
     return true;

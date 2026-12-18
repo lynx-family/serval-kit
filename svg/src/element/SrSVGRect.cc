@@ -58,9 +58,13 @@ bool SrSVGRect::ResolveGeometry(const SrSVGRenderContext& context,
       !resolve_serval_length(&ry_, &context, SR_SVG_LENGTH_TYPE_VERTICAL, &ry))
     return false;
   if (!has_rx)
-    rx = ry;
+    rx = HasAnimations()
+             ? SampleLength("rx", ry, context, SR_SVG_LENGTH_TYPE_HORIZONTAL)
+             : ry;
   if (!has_ry)
-    ry = rx;
+    ry = HasAnimations()
+             ? SampleLength("ry", rx, context, SR_SVG_LENGTH_TYPE_VERTICAL)
+             : rx;
   if (rx == 0.f || ry == 0.f) {
     rx = ry = 0.f;
   }

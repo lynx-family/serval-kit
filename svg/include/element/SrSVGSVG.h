@@ -29,16 +29,12 @@ class SrSVGSVG : public SrSVGContainer {
   inline SrSVGPreserveAspectRatio preserveAspectRatio() const {
     return preserve_aspect_radio_;
   }
-  bool RenderChildAt(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
-                     size_t index) override;
-  bool RenderChildPathAt(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
-                         const std::vector<size_t>& path,
-                         size_t depth = 0) override;
 
  protected:
   bool OnPrepareToRender(canvas::SrCanvas* canvas,
                          SrSVGRenderContext& context) const override;
-  void OnRender(canvas::SrCanvas* canvas, SrSVGRenderContext& context) override;
+  bool RenderChildren(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
+                      const size_t* path, size_t count) override;
 
  private:
   //  void calculateViewBoxTransform(const SrSVGBox& view_port, float* xform) const;

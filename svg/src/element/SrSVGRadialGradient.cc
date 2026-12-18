@@ -41,6 +41,16 @@ bool SrSVGRadialGradient::ParseAndSetAttribute(const char* name,
   return SrSVGNode::ParseAndSetAttribute(name, value);
 }
 
+void SrSVGRadialGradient::ClearAnimatedAttribute(const std::string& name) {
+  // An omitted focus follows the center, including subsequent cx/cy edits.
+  if (name == "fx")
+    fx_ = {0.f, SR_SVG_UNITS_UNKNOWN};
+  else if (name == "fy")
+    fy_ = {0.f, SR_SVG_UNITS_UNKNOWN};
+  else
+    SrSVGContainer::ClearAnimatedAttribute(name);
+}
+
 void SrSVGRadialGradient::OnRender(canvas::SrCanvas* canvas,
                                    SrSVGRenderContext& context) {
   std::vector<SrStop> stops;

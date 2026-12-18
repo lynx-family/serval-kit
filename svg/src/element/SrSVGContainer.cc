@@ -12,6 +12,26 @@ namespace element {
 
 namespace {
 
+// Full and partial traversal need the same isolation and offscreen budget.
+class GroupOpacityScope {
+ public:
+  GroupOpacityScope(canvas::SrCanvas* canvas, const SrSVGRenderContext& context,
+                    float opacity)
+      : budget_(context) {
+    if (opacity < 1.f && budget_.Reserve(*canvas, 1) &&
+        canvas->TryBeginOpacityLayer(nullptr, opacity))
+      canvas_ = canvas;
+  }
+  ~GroupOpacityScope() {
+    if (canvas_)
+      canvas_->EndOpacityLayer();
+  }
+
+ private:
+  parser::SrSVGOffscreenScope budget_;
+  canvas::SrCanvas* canvas_{nullptr};
+};
+
 bool IsContainerTag(SrSVGTag tag) {
   switch (tag) {
     case SrSVGTag::kSvg:
@@ -32,30 +52,44 @@ bool IsContainerTag(SrSVGTag tag) {
 
 }  // namespace
 
+SrSVGContainer* SrSVGNodeBase::AsContainer() {
+  return IsContainerTag(Tag()) ? static_cast<SrSVGContainer*>(this) : nullptr;
+}
+
 bool SrSVGContainer::ParseAndSetAttribute(const char* name, const char* value) {
   return SrSVGNode::ParseAndSetAttribute(name, value);
 }
 
 void SrSVGContainer::OnRender(canvas::SrCanvas* canvas,
                               SrSVGRenderContext& context) {
+  RenderChildren(canvas, context, nullptr, 0);
+}
+
+bool SrSVGContainer::RenderChildren(canvas::SrCanvas* canvas,
+                                    SrSVGRenderContext& context,
+                                    const size_t* path, size_t count) {
+  const float opacity = ClampOpacity(opacity_.value_or(1.f));
+  if (opacity <= 0.f || (path && *path >= children_.size()))
+    return false;
   float xform[6];
   ResolvedTransform(xform, context, canvas->PathFactory());
   canvas->Transform(xform);
-  const float group_opacity =
-      opacity_ ? SrSVGNode::ClampOpacity(opacity_.value_or(1.f)) : 1.f;
-  if (opacity_ && group_opacity <= 0.f) {
-    return;
+  GroupOpacityScope layer(canvas, context, opacity);
+  if (!path) {
+    for (auto* child : children_)
+      RenderChild(canvas, context, child);
+    return true;
   }
-  parser::SrSVGOffscreenScope opacity_budget(context);
-  const bool has_opacity_layer =
-      opacity_ && group_opacity < 1.f && opacity_budget.Reserve(*canvas, 1) &&
-      canvas->TryBeginOpacityLayer(nullptr, group_opacity);
-  for (SrSVGNodeBase* child : children_) {
+  auto* child = children_[*path];
+  if (count == 1) {
     RenderChild(canvas, context, child);
+    return true;
   }
-  if (has_opacity_layer) {
-    canvas->EndOpacityLayer();
-  }
+  auto* container = child ? child->AsContainer() : nullptr;
+  if (!container)
+    return false;
+  ScopedInheritance inheritance(*container, *this, context);
+  return container->RenderInternal(canvas, context, path + 1, count - 1);
 }
 
 void SrSVGContainer::RenderChild(canvas::SrCanvas* canvas,
@@ -64,7 +98,8 @@ void SrSVGContainer::RenderChild(canvas::SrCanvas* canvas,
   if (!child || !child->IsSVGNode()) {
     return;
   }
-  ScopedInheritance inheritance(*static_cast<SrSVGNode*>(child), *this);
+  ScopedInheritance inheritance(*static_cast<SrSVGNode*>(child), *this,
+                                context);
   child->Render(canvas, context);
 }
 
@@ -74,46 +109,35 @@ size_t SrSVGContainer::ChildCount() const {
 
 bool SrSVGContainer::RenderChildAt(canvas::SrCanvas* canvas,
                                    SrSVGRenderContext& context, size_t index) {
-  if (index >= children_.size()) {
-    return false;
-  }
-  float xform[6];
-  ResolvedTransform(xform, context, canvas->PathFactory());
-  canvas->Transform(xform);
-  RenderChild(canvas, context, children_[index]);
-  return true;
+  return RenderSelection(canvas, context, &index, 1);
 }
 
 bool SrSVGContainer::RenderChildPathAt(canvas::SrCanvas* canvas,
                                        SrSVGRenderContext& context,
                                        const std::vector<size_t>& path,
                                        size_t depth) {
-  if (depth >= path.size() || path[depth] >= children_.size()) {
-    return false;
-  }
-  if (depth + 1 == path.size()) {
-    float xform[6];
-    ResolvedTransform(xform, context, canvas->PathFactory());
-    canvas->Transform(xform);
-    RenderChild(canvas, context, children_[path[depth]]);
-    return true;
-  }
+  return depth < path.size() &&
+         RenderSelection(canvas, context, path.data() + depth,
+                         path.size() - depth);
+}
 
-  float xform[6];
-  ResolvedTransform(xform, context, canvas->PathFactory());
-  canvas->Transform(xform);
-
-  SrSVGNodeBase* child = children_[path[depth]];
-  if (!child || !child->IsSVGNode()) {
+bool SrSVGContainer::RenderSelection(canvas::SrCanvas* canvas,
+                                     SrSVGRenderContext& context,
+                                     const size_t* path, size_t count) {
+  if (!canvas || !count || *path >= children_.size())
     return false;
-  }
-  ScopedInheritance inheritance(*static_cast<SrSVGNode*>(child), *this);
-  bool rendered = false;
-  if (IsContainerTag(child->Tag())) {
-    auto* container = static_cast<SrSVGContainer*>(child);
-    rendered = container->RenderChildPathAt(canvas, context, path, depth + 1);
-  }
-  return rendered;
+  if (context.traversal_state)
+    return RenderInternal(canvas, context, path, count);
+
+  // Direct callers can bypass SrSVGDOM::RenderFrame. References and masks
+  // still need one traversal state shared across the selected subtree.
+  parser::SrSVGTraversalState state;
+  struct ResetTraversal {
+    SrSVGRenderContext& context;
+    ~ResetTraversal() { context.traversal_state = nullptr; }
+  } reset{context};
+  context.traversal_state = &state;
+  return RenderInternal(canvas, context, path, count);
 }
 
 std::unique_ptr<canvas::Path> SrSVGContainer::AsPath(
@@ -122,6 +146,14 @@ std::unique_ptr<canvas::Path> SrSVGContainer::AsPath(
   parser::SrSVGRenderScope scope(context);
   if (!path_factory || !context || !scope)
     return nullptr;
+  // Direct clip queries can bypass SrSVGDOM::Render. Share a temporary
+  // traversal state with nested groups and use instances in that case.
+  if (Tag() == SrSVGTag::kClipPath && !context->traversal_state) {
+    auto state = std::make_unique<parser::SrSVGTraversalState>();
+    auto local = *context;
+    local.traversal_state = state.get();
+    return AsPath(path_factory, &local, include_transform);
+  }
   std::unique_ptr<canvas::Path> path = path_factory->CreateMutable();
   if (!path)
     return nullptr;
@@ -129,12 +161,8 @@ std::unique_ptr<canvas::Path> SrSVGContainer::AsPath(
     parser::SrSVGRenderScope child_scope(context);
     if (!child_scope)
       break;
-    if (child) {
-      auto child_path = child->AsPath(path_factory, context);
-      if (child_path) {
-        path_factory->Op(path.get(), child_path.get(), canvas::OP::UNION);
-      }
-    }
+    if (auto child_path = ChildPath(child, path_factory, context))
+      path_factory->Op(path.get(), child_path.get(), canvas::OP::UNION);
   }
   if (include_transform && path) {
     float xform[6];

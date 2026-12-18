@@ -24,6 +24,24 @@ bool ParseUnitless(const char* value, float* out) {
 }
 }  // namespace
 
+void SrSVGFilterPrimitive::ClearAnimatedAttribute(const std::string& name) {
+  // Unset bounds use the primitive's default region. Zero clips it away.
+  if (name == "x")
+    x_.reset();
+  else if (name == "y")
+    y_.reset();
+  else if (name == "width")
+    width_.reset();
+  else if (name == "height")
+    height_.reset();
+  else if (name == "in")
+    in_.clear();
+  else if (name == "result")
+    result_.clear();
+  else
+    SrSVGNode::ClearAnimatedAttribute(name);
+}
+
 bool SrSVGFilterPrimitive::ParseAndSetAttribute(const char* name,
                                                 const char* value) {
   if (strcmp(name, "result") == 0) {
@@ -148,6 +166,15 @@ bool SrSVGFeBlend::ParseAndSetAttribute(const char* name, const char* value) {
     return SrSVGFilterPrimitive::ParseAndSetAttribute(name, value);
   }
   return true;
+}
+
+void SrSVGFeFlood::ClearAnimatedAttribute(const std::string& name) {
+  if (name == "flood-color") {
+    release_serval_paint(flood_color_);
+    flood_color_ = nullptr;
+  } else {
+    SrSVGFilterPrimitive::ClearAnimatedAttribute(name);
+  }
 }
 
 bool SrSVGFeFlood::ParseAndSetAttribute(const char* name, const char* value) {

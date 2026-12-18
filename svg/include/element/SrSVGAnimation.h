@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,7 +36,20 @@ struct SrSVGPathPairCache {
   bool compatible{false};
 };
 
+// Extra inputs for a single sample. None of these pointers are retained.
+struct SrSVGAnimationContext {
+  const SrPathData* path{nullptr};
+  const SrSVGRenderContext* lengths{nullptr};
+  SrSVGLengthType axis{SR_SVG_LENGTH_TYPE_NUMERIC};
+  bool fraction{false};
+
+  std::string AddScalars(const std::string& base, const std::string& addition,
+                         double scale = 1.0) const;
+};
+
 class SrSVGAnimation final : public SrSVGNodeBase {
+  friend class parser::SrSVGDOM;
+
  public:
   struct Effect {
     std::string attribute;
@@ -71,8 +85,10 @@ class SrSVGAnimation final : public SrSVGNodeBase {
   // Failure clears effect. path_data is borrowed until the next evaluation or
   // attribute update, or until this animation is destroyed.
   bool Evaluate(double seconds, const IDMapper* id_mapper,
-                const std::string& underlying, Effect* effect) const;
+                const std::string& underlying, Effect* effect,
+                const SrSVGAnimationContext& context = {}) const;
   double LastChangeSeconds(const IDMapper* id_mapper) const;
+  bool HasTargetHref() const { return has_href_ || has_xlink_href_; }
   const std::string& TargetHref() const { return target_href_; }
   std::string TargetAttributeName() const {
     if (Tag() == SrSVGTag::kAnimateMotion) {
@@ -108,30 +124,34 @@ class SrSVGAnimation final : public SrSVGNodeBase {
     double offset{0.0};
   };
 
+  bool HasValidKeys() const;
   bool EvaluateValue(double seconds, const IDMapper* id_mapper,
-                     const std::string& underlying, Effect* effect) const;
-  std::string MakeValue(const ActiveState& state,
-                        const std::string& underlying) const;
+                     const std::string& underlying, Effect* effect,
+                     const SrSVGAnimationContext& context) const;
+  std::string MakeValue(const ActiveState& state, const std::string& underlying,
+                        const SrSVGAnimationContext& context) const;
   const SrPathData* MakePathDataValue(const ActiveState& state,
                                       const std::string& underlying,
-                                      std::string* fallback_value) const;
+                                      std::string* fallback_value,
+                                      const SrPathData* sampled_path) const;
   bool ActiveStateAt(double seconds, const IDMapper* id_mapper,
                      ActiveState* state) const;
   void ResetCaches() const;
   void ResetMotionPathCache() const;
   void ResetPathDataCaches() const;
+  bool BuildMotionPathCache(SrSVGMotionPathCache cache,
+                            const SrPathData* path_data) const;
   bool EnsureMotionPathCacheForPathString(const std::string& path) const;
   bool EnsureMotionPathCacheForPathData(const std::string& source_key,
                                         const SrPathData* path_data) const;
   const SrSVGPathPairCache* EnsurePathPairCache(const std::string& from,
                                                 const std::string& to) const;
-  const SrPathData* InterpolateCachedPathData(const std::string& from,
-                                              const std::string& to,
-                                              double progress) const;
-  void ParseBegin(const char* value);
-  void ParseEnd(const char* value);
-  void ParseTimeSpecList(const char* value, std::vector<BeginSpec>* specs,
-                         double* earliest_static) const;
+  const SrPathData* InterpolateCachedPathData(
+      const std::string& from, const std::string& to, double progress,
+      const SrPathData* sampled_path = nullptr) const;
+  bool ParseAttribute(const char* name, const char* value, bool live_edit);
+  static bool ParseTimeSpecList(const char* value,
+                                std::vector<BeginSpec>& specs);
   std::vector<double> ResolvedTimeSpecSeconds(
       const std::vector<BeginSpec>& specs, const IDMapper* id_mapper,
       int depth) const;
@@ -140,12 +160,18 @@ class SrSVGAnimation final : public SrSVGNodeBase {
   std::vector<double> ResolvedEndSecondsList(const IDMapper* id_mapper,
                                              int depth) const;
   double ResolvedBeginSeconds(const IDMapper* id_mapper, int depth) const;
+  double RepeatDuration() const;
   double ResolvedActiveDurationForBegin(double begin, const IDMapper* id_mapper,
                                         int depth) const;
   double ResolvedActiveDuration(const IDMapper* id_mapper, int depth) const;
   double ResolvedLastChangeSeconds(const IDMapper* id_mapper, int depth) const;
 
+  bool UsesBy() const { return !by_.empty() && values_.empty() && to_.empty(); }
   std::string attribute_name_;
+  void SetHref(const char* name, const char* value);
+  bool has_href_{false};
+  bool has_xlink_href_{false};
+  std::string xlink_href_;
   std::string target_href_;
   std::string from_;
   std::string to_;
@@ -154,6 +180,7 @@ class SrSVGAnimation final : public SrSVGNodeBase {
   std::vector<double> key_times_;
   std::vector<double> key_points_;
   std::vector<double> key_splines_;
+  bool invalid_values_{false};
   bool invalid_key_times_{false};
   bool invalid_key_points_{false};
   bool invalid_key_splines_{false};
@@ -162,20 +189,15 @@ class SrSVGAnimation final : public SrSVGNodeBase {
   std::string path_;
   std::string rotate_;
   std::string calc_mode_;
-  double begin_{0.0};
   double dur_{0.0};
-  double end_{0.0};
-  double repeat_dur_{0.0};
+  std::optional<double> repeat_dur_;
+  std::optional<double> repeat_count_;
   double min_{0.0};
   double max_{0.0};
   std::vector<BeginSpec> begin_specs_;
   bool has_begin_{false};
   bool dur_indefinite_{false};
-  bool repeat_indefinite_{false};
-  bool repeat_dur_indefinite_{false};
-  double repeat_count_{1.0};
   bool has_end_{false};
-  bool has_repeat_dur_{false};
   bool has_min_{false};
   bool has_max_{false};
   bool freeze_{false};

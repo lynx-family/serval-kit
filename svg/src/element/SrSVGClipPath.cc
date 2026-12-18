@@ -26,6 +26,7 @@ bool SrSVGClipPath::ParseAndSetAttribute(const char* name, const char* value) {
     } else {
       clip_rule_ = SR_SVG_FILL;
     }
+    return true;
   }
   return SrSVGContainer::ParseAndSetAttribute(name, value);
 }
