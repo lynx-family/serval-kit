@@ -15,6 +15,7 @@
 #include <vector>
 #include "element/SrSVGNode.h"
 #include "element/SrSVGPattern.h"
+#include "element/SrSVGTypes.h"
 #include "utils/SrFloatComparison.h"
 #include "utils/SrSVGPatternUtils.h"
 
@@ -573,23 +574,18 @@ void SrAndroidCanvas::RenderPatternTiles(
   active_pattern_ids_.erase(resolved_pattern.id);
 }
 
-bool SrAndroidCanvas::RenderPatternFill(JavaLocalRef<jobject>& path_ref,
+void SrAndroidCanvas::RenderPatternFill(JavaLocalRef<jobject>& path_ref,
                                         const SrSVGRenderState& render_state,
                                         const char* iri) {
-  if (!current_render_context_ || !iri || iri[0] != '#' ||
-      !element::IsPatternIri(iri, *current_render_context_)) {
-    return false;
-  }
-
   SrSVGBox bounds{0.f, 0.f, 0.f, 0.f};
   if (!CalculatePathBounds(path_ref, &bounds)) {
-    return false;
+    return;
   }
 
   element::ResolvedPattern resolved_pattern;
   if (!element::ResolvePatternFromIri(iri, *current_render_context_, bounds,
                                       active_pattern_ids_, &resolved_pattern)) {
-    return false;
+    return;
   }
 
   Save();
@@ -597,29 +593,24 @@ bool SrAndroidCanvas::RenderPatternFill(JavaLocalRef<jobject>& path_ref,
   ClipPath(&clip_path, render_state.fill_rule);
   RenderPatternTiles(path_ref, resolved_pattern, bounds);
   Restore();
-  return true;
 }
 
-bool SrAndroidCanvas::RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
+void SrAndroidCanvas::RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
                                           const SrSVGRenderState& render_state,
                                           const char* iri) {
-  if (!current_render_context_ || !iri || iri[0] != '#' ||
-      !render_state.stroke || !FloatsLarger(render_state.stroke_width, 0.f) ||
-      !element::IsPatternIri(iri, *current_render_context_)) {
-    return false;
-  }
-
+  if (!FloatsLarger(render_state.stroke_width, 0.f))
+    return;
   SRSVGStrokeState* stroke_state = render_state.stroke_state;
   SrSVGBox object_bounds{0.f, 0.f, 0.f, 0.f};
   if (!CalculatePathBounds(path_ref, &object_bounds)) {
-    return false;
+    return;
   }
 
   element::ResolvedPattern resolved_pattern;
   if (!element::ResolvePatternFromIri(iri, *current_render_context_,
                                       object_bounds, active_pattern_ids_,
                                       &resolved_pattern)) {
-    return false;
+    return;
   }
 
   SrSVGStrokeCap stroke_line_cap = SR_SVG_STROKE_CAP_BUTT;
@@ -661,7 +652,7 @@ bool SrAndroidCanvas::RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
         dash_array_length);
   }
   if (!stroke_clip_path) {
-    return false;
+    return;
   }
 
   SrSVGBox pattern_bounds = stroke_clip_path->GetBounds();
@@ -679,7 +670,6 @@ bool SrAndroidCanvas::RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
   }
   RenderPatternTiles(path_ref, resolved_pattern, pattern_bounds);
   Restore();
-  return true;
 }
 
 void SrAndroidCanvas::Draw(JavaLocalRef<jobject>& path_ref,
@@ -696,18 +686,21 @@ void SrAndroidCanvas::Draw(JavaLocalRef<jobject>& path_ref,
                 ")V",
                 &(SrAndroidCanvas::g_SVGRender_draw_));
   if (j_draw) {
-    const bool rendered_pattern_fill =
+    const bool is_pattern_fill =
         render_state.fill && render_state.fill->type == SERVAL_PAINT_IRI &&
-        RenderPatternFill(path_ref, render_state,
-                          render_state.fill->content.iri);
-    const bool rendered_pattern_stroke =
+        current_render_context_ &&
+        element::IsPatternIri(render_state.fill->content.iri,
+                              *current_render_context_);
+    const bool is_pattern_stroke =
         render_state.stroke && render_state.stroke->type == SERVAL_PAINT_IRI &&
+        current_render_context_ &&
         FloatsLarger(render_state.stroke_width, 0.f) &&
         element::IsPatternIri(render_state.stroke->content.iri,
                               *current_render_context_);
 
     JavaLocalRef<jobject> fill_paint_ref(jni_env_, nullptr);
-    if (rendered_pattern_fill) {
+    if (is_pattern_fill) {
+      RenderPatternFill(path_ref, render_state, render_state.fill->content.iri);
       JavaLocalRef<jclass> engine_clazz_ref = GetClass(jni_env_, j_engine_);
       if (!engine_clazz_ref.IsNull()) {
         jmethodID j_make_fill_none = GetMethod(
@@ -736,14 +729,14 @@ void SrAndroidCanvas::Draw(JavaLocalRef<jobject>& path_ref,
     // make stroke paint
     LOGD("draw: makeStrokePaint");
     JavaLocalRef<jobject> stroke_paint_ref(jni_env_, nullptr);
-    if (!rendered_pattern_stroke) {
+    if (!is_pattern_stroke) {
       stroke_paint_ref = MakeStrokePaint(path_ref, render_state);
     }
     // invoke draw
     LOGD("draw: invoke");
     jni_env_->CallVoidMethod(j_render_, j_draw, path_ref.Get(),
                              fill_paint_ref.Get(), stroke_paint_ref.Get());
-    if (rendered_pattern_stroke) {
+    if (is_pattern_stroke) {
       RenderPatternStroke(path_ref, render_state,
                           render_state.stroke->content.iri);
     }
@@ -774,8 +767,15 @@ void SrAndroidCanvas::DrawImage(
 
 JavaLocalRef<jobject> SrAndroidCanvas::MakeFillPaint(
     JavaLocalRef<jobject>& path_ref, const SrSVGRenderState& render_state) {
+  // Java's null model draws opaque black with nonzero winding. Keep that
+  // shortcut only when the implicit fill also uses both default properties.
+  const auto* fill = render_state.fill;
+  if (!fill && render_state.fill_rule == SR_SVG_FILL &&
+      render_state.fill_opacity == 1.f) {
+    return {jni_env_, nullptr};
+  }
   JavaLocalRef<jclass> clazz_ref = GetClass(jni_env_, j_engine_);
-  if (clazz_ref.IsNull() || !render_state.fill) {
+  if (clazz_ref.IsNull()) {
     return {jni_env_, nullptr};
   }
   jmethodID j_method =
@@ -784,15 +784,17 @@ JavaLocalRef<jobject> SrAndroidCanvas::MakeFillPaint(
                 "Lcom/lynx/serval/svg/model/FillPaintModel;",
                 &(SrAndroidCanvas::g_SVGRenderEngine_makeFillPaintModel_));
   if (j_method) {
-    jint j_fill_type = render_state.fill->type;
+    jint j_fill_type = fill ? fill->type : SERVAL_PAINT_COLOR;
     jint j_fill_rule = static_cast<int>(render_state.fill_rule);
     jfloat j_opacity = render_state.fill_opacity;
     jlong j_color = 0;
     JavaLocalRef<jstring> j_iri_ref(jni_env_, jni_env_->NewStringUTF(""));
-    if (render_state.fill->type == SERVAL_PAINT_COLOR) {
-      j_color = render_state.fill->content.color.color;
-    } else if (render_state.fill->type == SERVAL_PAINT_IRI) {
-      const char* iri = render_state.fill->content.iri;
+    if (!fill) {
+      j_color = NSVG_RGB(0, 0, 0);
+    } else if (fill->type == SERVAL_PAINT_COLOR) {
+      j_color = fill->content.color.color;
+    } else if (fill->type == SERVAL_PAINT_IRI) {
+      const char* iri = fill->content.iri;
       if (iri == nullptr || iri[0] == '\0') {
         j_fill_type = SERVAL_PAINT_NONE;
         iri = "";

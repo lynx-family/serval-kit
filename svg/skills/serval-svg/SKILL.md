@@ -45,11 +45,16 @@ This skill should answer:
   contract says otherwise.
 - If support is partial, say so plainly.
 - If platform support differs, say so plainly.
+- The host controls root output size. A nested SVG defaults to 100% on each
+  missing axis. Without a viewBox its resolved size determines percentages.
 - For patterns containing images, explain the host app's image loading
   requirement and its control over remote requests and domain policies.
 - Percentages inside pattern content use the referencing SVG viewport; do not
   describe them as interchangeable with numeric object-bounding-box fractions.
 - Keep the answer direct and product-facing.
+- Gradient stops default to black. Use `stop-color="currentColor"` for
+  the stop's effective color or `stop-color="inherit"` for the gradient's
+  stop color.
 - Basic `text` / `tspan` is available with limited attributes on Android, iOS,
   Harmony, and Skity. Explain system-font differences and Skity's limitations
   for complex-script shaping, bidirectional text, and emoji sequences.

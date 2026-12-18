@@ -48,6 +48,7 @@ class SrSVGPattern : public SrSVGContainer {
 
  private:
   SrSVGPattern() : SrSVGContainer(SrSVGTag::kPattern) {}
+  void ClearAnimatedAttribute(const std::string& name) override;
 
   std::optional<SrSVGLength> x_;
   std::optional<SrSVGLength> y_;

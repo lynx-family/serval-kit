@@ -18,6 +18,8 @@ namespace svg {
 namespace element {
 
 class SrSVGContainer : public SrSVGNode {
+  friend class parser::SrSVGDOM;
+
  public:
   bool ParseAndSetAttribute(const char* name, const char* value) override;
   void AppendChild(SrSVGNodeBase*) override;

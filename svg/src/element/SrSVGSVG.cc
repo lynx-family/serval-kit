@@ -62,11 +62,7 @@ bool SrSVGSVG::ParseAndSetAttribute(const char* name, const char* value) {
     return true;
   } else if (strcmp(name, "width") == 0 || strcmp(name, "height") == 0) {
     auto& length = strcmp(name, "width") == 0 ? width_ : height_;
-    if (!ParseLengthAttribute(value, length, LengthRange::kNonNegative))
-      return false;
-    if (parsing_style_)
-      StoreAttribute(name, value);
-    return true;
+    return ParseLengthAttribute(value, length, LengthRange::kNonNegative);
   } else if (strcmp(name, "preserveAspectRatio") == 0) {
     if (!parse_serval_preserve_aspect_ratio(value, &preserve_aspect_radio_))
       return false;
@@ -117,42 +113,65 @@ SrSVGBox SrSVGSVG::ResolveImplicitViewport(float dpi) const {
   return viewport;
 }
 
+SrSVGBox SrSVGSVG::ResolveViewport(const SrSVGRenderContext& parent) const {
+  // The host sizes the root. Nested SVGs default to 100% of the parent
+  // user space on each axis, before applying their own viewBox transform.
+  if (!authored_parent_)
+    return parent.view_port;
+  SrSVGBox viewport{0, 0, parent.view_box.width, parent.view_box.height};
+  if ((width_ &&
+       !resolve_serval_length(&*width_, &parent, SR_SVG_LENGTH_TYPE_HORIZONTAL,
+                              &viewport.width)) ||
+      (height_ &&
+       !resolve_serval_length(&*height_, &parent, SR_SVG_LENGTH_TYPE_VERTICAL,
+                              &viewport.height)))
+    return {};
+  return viewport;
+}
+
+SrSVGBox SrSVGSVG::UserSpace(const SrSVGBox& viewport) const {
+  return has_view_box_ ? view_box_
+                       : SrSVGBox{0, 0, viewport.width, viewport.height};
+}
+
+SrSVGBox SrSVGSVG::DefinitionViewBox(const SrSVGRenderContext& context) const {
+  // A resource may be sampled before traversal, or painted by a consumer
+  // in a different subtree. Follow only the viewport chain it depends on.
+  if (has_view_box_)
+    return view_box_;
+  return UserSpace(ResolveViewport(DefinitionContext(context)));
+}
+
 bool SrSVGSVG::OnPrepareToRender(canvas::SrCanvas* canvas,
                                  SrSVGRenderContext& context) const {
-  if (!serval_svg_valid_box(&context.view_port))
-    return false;
-  if (has_view_box_) {
-    if (!serval_svg_valid_box(&view_box_))
-      return false;
-    context.view_box = view_box_;
-  } else {
-    context.view_box = {0.f, 0.f, context.view_port.width,
-                        context.view_port.height};
-  }
-
+  const auto viewport = ResolveViewport(context);
+  const auto box = UserSpace(viewport);
   float xform[6];
-  if (!resolve_serval_view_box_transform(&context.view_port, &context.view_box,
+  if (!resolve_serval_view_box_transform(&viewport, &box,
                                          preserve_aspect_radio_, xform))
     return false;
-  canvas->SetViewBox(context.view_port.left, context.view_port.top,
-                     context.view_port.width, context.view_port.height);
+  if (!authored_parent_) {
+    // SetViewBox also clears the backing surface on iOS and Skity.
+    canvas->SetViewBox(viewport.left, viewport.top, viewport.width,
+                       viewport.height);
+  } else {
+    auto* factory = canvas->PathFactory();
+    if (!factory)
+      return false;
+    auto clip = factory->CreateRect(viewport.left, viewport.top, 0, 0,
+                                    viewport.width, viewport.height);
+    if (!clip)
+      return false;
+    canvas->ClipPath(clip.get(), SR_SVG_FILL);
+  }
+  // Keep view_port in host units for offscreen budgets. The enclosing
+  // render scope restores the parent's percentage basis on exit.
+  context.view_box = box;
   canvas->Transform(xform);
   return true;
 }
 
-bool SrSVGSVG::ShouldRender(const SrSVGRenderContext& context) const {
-  if (!serval_svg_valid_box(&context.view_port))
-    return false;
-  if (!has_view_box_)
-    return true;
-  float transform[6];
-  return resolve_serval_view_box_transform(&context.view_port, &view_box_,
-                                           preserve_aspect_radio_, transform);
-}
-
 void SrSVGSVG::OnRender(canvas::SrCanvas* canvas, SrSVGRenderContext& context) {
-  if (!ShouldRender(context))
-    return;
   if (has_css_transform_) {
     float origin_x = 0.f;
     float origin_y = 0.f;

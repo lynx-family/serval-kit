@@ -28,12 +28,7 @@ bool SrSVGLinearGradient::ParseAndSetAttribute(const char* name,
   } else if (strcmp(name, "y2") == 0) {
     return ParseLengthAttribute(value, y2_);
   } else if (strcmp(name, "gradientUnits") == 0) {
-    if (strcmp(value, "userSpaceOnUse") == 0) {
-      gradient_units_ = SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE;
-    } else {
-      gradient_units_ = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
-    }
-    return true;
+    return ParseCoordinateUnits(value, gradient_units_);
   }
   return SrSVGNode::ParseAndSetAttribute(name, value);
 }
@@ -42,24 +37,17 @@ void SrSVGLinearGradient::OnRender(canvas::SrCanvas* canvas,
                                    SrSVGRenderContext& context) {
   std::vector<SrStop> stops;
   stops.reserve(children_.size());
-  for (SrSVGNodeBase* child : children_) {
-    if (child && child->Tag() == SrSVGTag::kStop) {
-      SrSVGStop* stopNode = static_cast<SrSVGStop*>(child);
-      if (stopNode) {
-        SrStop stop = stopNode->stop_;
-        stop.offset = {.value = stopNode->offset(context),
-                       .unit = SR_SVG_UNITS_NUMBER};
-        stop.stopOpacity = {.value = stopNode->opacity(context),
-                            .unit = SR_SVG_UNITS_NUMBER};
-        stops.push_back(stop);
-      }
-    }
+  for (const auto* child : children_) {
+    if (child && child->Tag() == SrSVGTag::kStop)
+      stops.push_back(static_cast<const SrSVGStop*>(child)->Resolve(context));
   }
   float x1, y1, x2, y2;
-  if (!resolve_serval_length(&x1_, &context, SR_SVG_LENGTH_TYPE_NUMERIC, &x1) ||
-      !resolve_serval_length(&y1_, &context, SR_SVG_LENGTH_TYPE_NUMERIC, &y1) ||
-      !resolve_serval_length(&x2_, &context, SR_SVG_LENGTH_TYPE_NUMERIC, &x2) ||
-      !resolve_serval_length(&y2_, &context, SR_SVG_LENGTH_TYPE_NUMERIC, &y2))
+  const auto horizontal = LengthAxis(SR_SVG_LENGTH_TYPE_HORIZONTAL);
+  const auto vertical = LengthAxis(SR_SVG_LENGTH_TYPE_VERTICAL);
+  if (!resolve_serval_length(&x1_, &context, horizontal, &x1) ||
+      !resolve_serval_length(&y1_, &context, vertical, &y1) ||
+      !resolve_serval_length(&x2_, &context, horizontal, &x2) ||
+      !resolve_serval_length(&y2_, &context, vertical, &y2))
     return;
   canvas->UpdateLinearGradient(id_.c_str(), gradient_transform_, spread_method_,
                                x1, x2, y1, y2, stops, gradient_units_);

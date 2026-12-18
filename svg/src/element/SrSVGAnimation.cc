@@ -15,10 +15,13 @@
 #include <memory>
 #include <new>
 #include <sstream>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 
 #include "element/SrSVGPath.h"
 #include "parser/SrSVGMemory.h"
+#include "parser/SrSVGParse.h"
 #include "utils/SrSVGNumber.h"
 
 namespace serval {
@@ -27,12 +30,13 @@ namespace element {
 
 namespace {
 
+constexpr double kIndefinite = std::numeric_limits<double>::infinity();
+constexpr int kMaxSyncDepth = 8;
+// Allow for rounding when converting clock units, repeating and adding begin.
+constexpr double kClockRoundoff = 4 * std::numeric_limits<double>::epsilon();
 constexpr double kPi = 3.14159265358979323846;
 
-struct MotionPoint {
-  double x{0.0};
-  double y{0.0};
-};
+using MotionPoint = SrSVGMotionPathCache::Point;
 
 struct MotionSample {
   MotionPoint point;
@@ -53,108 +57,112 @@ std::string Trim(const std::string& value) {
   return value.substr(begin, end - begin);
 }
 
-std::string RemoveSpaces(const std::string& value) {
-  std::string result;
-  result.reserve(value.size());
-  for (char c : value) {
-    if (!std::isspace(static_cast<unsigned char>(c))) {
-      result.push_back(c);
-    }
-  }
-  return result;
-}
-
-std::vector<std::string> Split(const std::string& input, char delimiter) {
+// A trailing separator is permitted. Interior gaps must not silently remove
+// a keyframe and shift every subsequent value.
+std::vector<std::string> ParseValues(const char* input) {
   std::vector<std::string> parts;
+  std::istringstream stream(Trim(input));
   std::string current;
-  std::stringstream stream(input);
-  while (std::getline(stream, current, delimiter)) {
+  while (std::getline(stream, current, ';')) {
     current = Trim(current);
-    if (!current.empty()) {
-      parts.push_back(std::move(current));
-    }
+    if (current.empty())
+      return {};
+    parts.push_back(std::move(current));
   }
   return parts;
 }
 
-std::vector<double> ParseSemicolonNumberList(const char* value) {
+// Semicolons separate keys. Each spline key contains exactly four numbers
+// separated by whitespace or commas, while times and points are scalars.
+std::vector<double> ParseKeyList(const char* cursor, size_t group_size) {
   std::vector<double> numbers;
-  if (!value) {
-    return numbers;
-  }
-  std::stringstream stream(value);
-  std::string part;
-  if (!*value || value[std::strlen(value) - 1] == ';')
-    return {};
-  while (std::getline(stream, part, ';')) {
-    part = Trim(part);
-    const char* cursor = part.c_str();
-    double parsed;
-    if (!SrSVGParseNumber(&cursor, &parsed) || *cursor)
+  SrSVGSkipSpaces(&cursor);
+  for (;;) {
+    for (size_t i = 0; i < group_size; ++i) {
+      double parsed;
+      if (!SrSVGParseNumber(&cursor, &parsed) || parsed < 0 || parsed > 1)
+        return {};
+      numbers.push_back(parsed);
+      const char* end = cursor;
+      SrSVGSkipSpaces(&cursor);
+      if (i + 1 < group_size) {
+        if (*cursor == ',') {
+          ++cursor;
+          SrSVGSkipSpaces(&cursor);
+        } else if (cursor == end) {
+          return {};
+        }
+      }
+    }
+    if (!*cursor)
+      return numbers;
+    if (*cursor != ';')
       return {};
-    numbers.push_back(parsed);
+    ++cursor;
+    SrSVGSkipSpaces(&cursor);
+    // SVG permits one trailing semicolon after the last complete key.
+    if (!*cursor)
+      return numbers;
   }
-  return numbers;
 }
 
 double ParsePlainClockValue(const std::string& value) {
+  constexpr double invalid = std::numeric_limits<double>::quiet_NaN();
   const std::string trimmed = Trim(value);
-  if (trimmed.empty() || trimmed == "indefinite") {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  const auto clock_parts = Split(trimmed, ':');
-  if (clock_parts.size() > 1) {
-    double total = 0.0;
-    double scale = 1.0;
-    for (auto it = clock_parts.rbegin(); it != clock_parts.rend(); ++it) {
-      const char* cursor = it->c_str();
-      double component;
-      if (!SrSVGParseNumber(&cursor, &component) || *cursor) {
-        return std::numeric_limits<double>::quiet_NaN();
-      }
-      total += component * scale;
-      scale *= 60.0;
+  const char* cursor = trimmed.c_str();
+  if (*cursor == '+' || *cursor == '-')
+    return invalid;
+  const auto colon = trimmed.find(':');
+  if (colon != std::string::npos) {
+    // [hours:]MM:SS[.fraction]. Never skip empty fields or normalize an
+    // out-of-range field into a different clock value.
+    auto digits = [](std::string_view field) {
+      return !field.empty() &&
+             field.find_first_not_of("0123456789") == std::string_view::npos;
+    };
+    std::string_view clock(trimmed);
+    double hours = 0;
+    if (trimmed.find(':', colon + 1) != std::string::npos) {
+      if (!digits(clock.substr(0, colon)) || !SrSVGParseNumber(&cursor, &hours))
+        return invalid;
+      clock.remove_prefix(colon + 1);
     }
-    return std::isfinite(total) ? total
-                                : std::numeric_limits<double>::quiet_NaN();
+    if (clock.size() < 5 || clock[2] != ':' || !digits(clock.substr(0, 2)) ||
+        !digits(clock.substr(3, 2)) || clock[0] > '5' || clock[3] > '5')
+      return invalid;
+    if (clock.size() > 5 && (clock[5] != '.' || !digits(clock.substr(6))))
+      return invalid;
+    const int minutes = (clock[0] - '0') * 10 + (clock[1] - '0');
+    cursor = clock.data() + 3;
+    double seconds;
+    if (!SrSVGParseNumber(&cursor, &seconds) || *cursor)
+      return invalid;
+    const double total = hours * 3600 + minutes * 60 + seconds;
+    return std::isfinite(total) ? total : invalid;
   }
 
-  const char* cursor = trimmed.c_str();
   double number;
-  if (!SrSVGParseNumber(&cursor, &number)) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  const std::string suffix = Trim(cursor);
+  if (!SrSVGParseNumber(&cursor, &number))
+    return invalid;
+  const std::string_view suffix(cursor);
   if (suffix.empty() || suffix == "s") {
     return number;
   }
   if (suffix == "ms") {
     return number / 1000.0;
   }
-  if (suffix == "min") {
-    return std::isfinite(number * 60.0)
-               ? number * 60.0
-               : std::numeric_limits<double>::quiet_NaN();
-  }
-  if (suffix == "h") {
-    return std::isfinite(number * 3600.0)
-               ? number * 3600.0
-               : std::numeric_limits<double>::quiet_NaN();
-  }
-  return std::numeric_limits<double>::quiet_NaN();
+  if (suffix == "min")
+    return std::isfinite(number * 60.0) ? number * 60.0 : invalid;
+  if (suffix == "h")
+    return std::isfinite(number * 3600.0) ? number * 3600.0 : invalid;
+  return invalid;
 }
 
-double ParseClockValue(const char* value) {
-  if (!value) {
-    return std::numeric_limits<double>::quiet_NaN();
-  }
-  for (const auto& part : Split(value, ';')) {
-    const double parsed = ParsePlainClockValue(part);
-    if (!std::isnan(parsed)) {
-      return parsed;
-    }
-  }
-  return std::numeric_limits<double>::quiet_NaN();
+double ParseClockOffset(const std::string& value) {
+  if (value.empty() || (value.front() != '+' && value.front() != '-'))
+    return ParsePlainClockValue(value);
+  const double offset = ParsePlainClockValue(value.substr(1));
+  return value.front() == '-' ? -offset : offset;
 }
 
 std::string FormatNumber(double value) {
@@ -179,8 +187,6 @@ struct ColorValue {
   double b{0.0};
   double a{255.0};
 };
-
-std::vector<double> ParseNumberList(const std::string& value);
 
 bool ParseColorValue(const std::string& value, ColorValue* color) {
   const std::string trimmed = Trim(value);
@@ -217,6 +223,16 @@ std::string FormatColorValue(const ColorValue& color) {
   return stream.str();
 }
 
+// Add RGB components without changing the opacity of the base paint.
+std::string AddColor(const std::string& base, const std::string& delta,
+                     double scale) {
+  ColorValue a, b;
+  if (!ParseColorValue(base, &a) || !ParseColorValue(delta, &b))
+    return "";
+  return FormatColorValue(
+      {a.r + b.r * scale, a.g + b.g * scale, a.b + b.b * scale, a.a});
+}
+
 std::string InterpolateColor(const std::string& from, const std::string& to,
                              double progress) {
   ColorValue from_color;
@@ -231,26 +247,75 @@ std::string InterpolateColor(const std::string& from, const std::string& to,
                  from_color.a + (to_color.a - from_color.a) * progress});
 }
 
+enum class ScalarOperation { kInterpolate, kAdd, kDistance };
+
+// Preserve matching units, including percentages. For mixed lengths use the
+// same coordinate system as rendering. Paced distances across the whole
+// list must share one scale, even when a pair has matching units.
+const char* ParseScalarPair(const std::string& from, const std::string& to,
+                            double* first, double* second,
+                            const SrSVGAnimationContext& context,
+                            ScalarOperation operation) {
+  const char* a = SrSVGParseNumberWithSuffix(from.c_str(), first, nullptr);
+  const char* b = SrSVGParseNumberWithSuffix(to.c_str(), second, nullptr);
+  if (!a || !b)
+    return nullptr;
+  auto unit = [](std::string_view suffix) {
+    return suffix == "px" ? std::string_view{} : suffix;
+  };
+  if (unit(a) == unit(b) && (operation != ScalarOperation::kDistance || !*a))
+    return a;
+  const SrSVGRenderContext numeric{};
+  const auto* lengths = context.lengths ? context.lengths : &numeric;
+  const SrSVGLength left{static_cast<float>(*first),
+                         make_serval_length_unit(a)};
+  const SrSVGLength right{static_cast<float>(*second),
+                          make_serval_length_unit(b)};
+  float x, y;
+  if (!resolve_serval_length(&left, lengths, context.axis, &x) ||
+      !resolve_serval_length(&right, lengths, context.axis, &y))
+    return nullptr;
+  *first = x;
+  *second = y;
+  // Marker reference percentages include the local viewBox origin. An
+  // additive delta is a distance and never includes that origin.
+  if (left.unit == SR_SVG_UNITS_PERCENTAGE)
+    *first += context.percentage_origin;
+  if (right.unit == SR_SVG_UNITS_PERCENTAGE &&
+      operation != ScalarOperation::kAdd)
+    *second += context.percentage_origin;
+  return "";
+}
+
 std::string InterpolateScalar(const std::string& from, const std::string& to,
-                              double progress) {
-  const std::string color = InterpolateColor(from, to, progress);
-  if (!color.empty()) {
-    return color;
-  }
+                              double progress,
+                              const SrSVGAnimationContext& context) {
   double from_number = 0.0;
   double to_number = 0.0;
   const char* from_suffix =
-      SrSVGParseNumberWithSuffix(from.c_str(), &from_number, nullptr);
-  if (!from_suffix || from_suffix != SrSVGParseNumberWithSuffix(
-                                         to.c_str(), &to_number, nullptr)) {
+      ParseScalarPair(from, to, &from_number, &to_number, context,
+                      ScalarOperation::kInterpolate);
+  if (!from_suffix) {
     return progress < 1.0 ? from : to;
   }
   return FormatNumber(from_number + (to_number - from_number) * progress) +
          from_suffix;
 }
 
-std::vector<double> ParseNumberList(const std::string& value) {
+size_t TransformArity(std::string_view type) {
+  if (type == "rotate")
+    return 3;
+  if (type == "skewX" || type == "skewY")
+    return 1;
+  return 2;  // translate (the default) and scale
+}
+
+std::vector<double> ParseNumberList(const std::string& value,
+                                    std::string_view transform = {}) {
   std::vector<double> numbers;
+  const auto arity = transform.empty() ? 0 : TransformArity(transform);
+  if (arity)
+    numbers.reserve(arity);
   const char* cursor = value.c_str();
   SrSVGSkipSpaces(&cursor);
   while (*cursor) {
@@ -269,6 +334,10 @@ std::vector<double> ParseNumberList(const std::string& value) {
       return {};
     }
   }
+  // Normalize only sampled components. A later type edit must still see the
+  // authored argument list. translate and rotate default to zero, scale to sx.
+  if (arity && numbers.size() == 1)
+    numbers.resize(arity, transform == "scale" ? numbers.front() : 0.0);
   return numbers;
 }
 
@@ -287,20 +356,22 @@ std::string FormatNumberList(const std::vector<double>& numbers) {
 
 bool SameSizeNumberLists(const std::string& from, const std::string& to,
                          std::vector<double>* from_numbers,
-                         std::vector<double>* to_numbers) {
+                         std::vector<double>* to_numbers,
+                         std::string_view transform) {
   if (!from_numbers || !to_numbers) {
     return false;
   }
-  *from_numbers = ParseNumberList(from);
-  *to_numbers = ParseNumberList(to);
+  *from_numbers = ParseNumberList(from, transform);
+  *to_numbers = ParseNumberList(to, transform);
   return !from_numbers->empty() && from_numbers->size() == to_numbers->size();
 }
 
 std::string InterpolateNumberList(const std::string& from,
-                                  const std::string& to, double progress) {
+                                  const std::string& to, double progress,
+                                  std::string_view transform) {
   std::vector<double> from_numbers;
   std::vector<double> to_numbers;
-  if (!SameSizeNumberLists(from, to, &from_numbers, &to_numbers)) {
+  if (!SameSizeNumberLists(from, to, &from_numbers, &to_numbers, transform)) {
     return "";
   }
   std::vector<double> result = from_numbers;
@@ -370,58 +441,6 @@ bool FiniteInterpolatedPath(const SrPathData* from, const SrPathData* to,
   return true;
 }
 
-std::string SerializeInterpolatedPath(const SrPathData* from,
-                                      const SrPathData* to, double progress) {
-  if (!CompatiblePathData(from, to) ||
-      !FiniteInterpolatedPath(from, to, progress)) {
-    return "";
-  }
-  std::ostringstream stream;
-  uint32_t arg_index = 0;
-  auto value_at = [&](uint32_t index) {
-    return InterpolatedPathArg(from, to, index, progress);
-  };
-  for (uint32_t i = 0; i < from->n_ops; ++i) {
-    if (i != 0) {
-      stream << " ";
-    }
-    switch (from->ops[i]) {
-      case SPO_MOVE_TO:
-        stream << "M " << value_at(arg_index) << " " << value_at(arg_index + 1);
-        break;
-      case SPO_LINE_TO:
-        stream << "L " << value_at(arg_index) << " " << value_at(arg_index + 1);
-        break;
-      case SPO_CUBIC_BEZ:
-        stream << "C " << value_at(arg_index) << " " << value_at(arg_index + 1)
-               << " " << value_at(arg_index + 2) << " "
-               << value_at(arg_index + 3) << " " << value_at(arg_index + 4)
-               << " " << value_at(arg_index + 5);
-        break;
-      case SPO_QUAD_ARC:
-        stream << "Q " << value_at(arg_index) << " " << value_at(arg_index + 1)
-               << " " << value_at(arg_index + 2) << " "
-               << value_at(arg_index + 3);
-        break;
-      case SPO_ELLIPTICAL_ARC:
-        stream << "A " << value_at(arg_index + 2) << " "
-               << value_at(arg_index + 3) << " " << value_at(arg_index + 4)
-               << " " << static_cast<int>(std::round(from->args[arg_index + 5]))
-               << " " << static_cast<int>(std::round(from->args[arg_index + 6]))
-               << " " << value_at(arg_index + 7) << " "
-               << value_at(arg_index + 8);
-        break;
-      case SPO_CLOSE:
-        stream << "Z";
-        break;
-      default:
-        return "";
-    }
-    arg_index += PathOpArgCount(from->ops[i]);
-  }
-  return stream.str();
-}
-
 bool EnsurePathDataStorage(SrPathData* path, uint32_t n_ops, uint32_t n_args) {
   if (!path) {
     return false;
@@ -475,25 +494,12 @@ bool WriteInterpolatedPathData(const SrPathData* from, const SrPathData* to,
   return true;
 }
 
-std::string InterpolatePathData(const std::string& from, const std::string& to,
-                                double progress,
-                                const SrSVGDiagnosticSink* diagnostic_sink) {
-  std::unique_ptr<SrPathData, decltype(&release_serval_path)> from_path(
-      make_serval_path(from.c_str(), diagnostic_sink), release_serval_path);
-  std::unique_ptr<SrPathData, decltype(&release_serval_path)> to_path(
-      make_serval_path(to.c_str(), diagnostic_sink), release_serval_path);
-  return SerializeInterpolatedPath(from_path.get(), to_path.get(), progress);
-}
-
-bool IsNumberListAttribute(const std::string& attribute) {
-  return attribute == "points" || attribute == "stroke-dasharray" ||
-         attribute == "viewBox";
-}
-
-double NumericDistance(const std::string& from, const std::string& to) {
+double NumericDistance(const std::string& from, const std::string& to,
+                       std::string_view transform,
+                       const SrSVGAnimationContext& context) {
   std::vector<double> from_numbers;
   std::vector<double> to_numbers;
-  if (SameSizeNumberLists(from, to, &from_numbers, &to_numbers)) {
+  if (SameSizeNumberLists(from, to, &from_numbers, &to_numbers, transform)) {
     double total = 0.0;
     for (size_t i = 0; i < from_numbers.size(); ++i) {
       const double delta = to_numbers[i] - from_numbers[i];
@@ -503,51 +509,27 @@ double NumericDistance(const std::string& from, const std::string& to) {
   }
   double from_number = 0.0;
   double to_number = 0.0;
-  const char* from_suffix =
-      SrSVGParseNumberWithSuffix(from.c_str(), &from_number, nullptr);
-  if (from_suffix && from_suffix == SrSVGParseNumberWithSuffix(
-                                        to.c_str(), &to_number, nullptr)) {
+  if (ParseScalarPair(from, to, &from_number, &to_number, context,
+                      ScalarOperation::kDistance)) {
     return std::abs(to_number - from_number);
   }
   return 1.0;
 }
 
-std::vector<double> BuildEvenKeyTimes(size_t value_count, bool discrete_mode) {
-  std::vector<double> times;
-  if (value_count == 0) {
-    return times;
-  }
-  times.resize(value_count);
-  const double divisor =
-      static_cast<double>(discrete_mode ? value_count : value_count - 1);
-  if (divisor <= 0.0) {
-    times.front() = 0.0;
-    return times;
-  }
-  for (size_t i = 0; i < value_count; ++i) {
-    times[i] = discrete_mode ? static_cast<double>(i) / divisor
-                             : static_cast<double>(i) /
-                                   static_cast<double>(value_count - 1);
-  }
-  if (!discrete_mode) {
-    times.back() = 1.0;
-  }
-  return times;
-}
-
-std::vector<double> BuildPacedKeyTimes(const std::vector<std::string>& values) {
+std::vector<double> BuildPacedKeyTimes(const std::vector<std::string>& values,
+                                       std::string_view transform,
+                                       const SrSVGAnimationContext& context) {
   std::vector<double> times(values.size(), 0.0);
   if (values.size() < 2) {
     return times;
   }
   double total = 0.0;
   for (size_t i = 1; i < values.size(); ++i) {
-    total += NumericDistance(values[i - 1], values[i]);
+    total += NumericDistance(values[i - 1], values[i], transform, context);
     times[i] = total;
   }
-  if (total <= 0.0) {
-    return BuildEvenKeyTimes(values.size(), false);
-  }
+  if (total <= 0.0)
+    return {};  // Fall back to evenly spaced keys.
   for (double& time : times) {
     time /= total;
   }
@@ -595,67 +577,77 @@ struct KeyedSegment {
   double local_progress{0.0};
 };
 
-KeyedSegment ResolveKeyedSegment(double progress, size_t value_count,
-                                 std::vector<double> key_times,
-                                 const std::vector<double>& key_splines,
-                                 const std::string& calc_mode) {
-  KeyedSegment segment;
-  if (value_count == 0) {
-    return segment;
-  }
-  const bool discrete = calc_mode == "discrete";
-  if (key_times.size() != value_count) {
-    key_times = BuildEvenKeyTimes(value_count, discrete);
-  }
-  if (discrete) {
-    if (progress >= 1.0) {
-      segment.from_index = value_count - 1;
-      segment.to_index = value_count - 1;
-      return segment;
-    }
-    for (size_t i = 0; i < value_count; ++i) {
-      const double start = i < key_times.size() ? key_times[i] : 0.0;
-      const double end = i + 1 < key_times.size() ? key_times[i + 1] : 1.0;
-      if (progress >= start && progress < end) {
-        segment.from_index = i;
-        segment.to_index = i;
-        return segment;
-      }
-    }
-    segment.from_index = value_count - 1;
-    segment.to_index = value_count - 1;
-    return segment;
+// An empty list describes evenly spaced keys. Compute them on demand so a
+// discrete path does not allocate a time array for every frame.
+struct KeyTimes {
+  const std::vector<double>& times;
+  size_t count;
+  bool discrete;
+
+  double At(size_t index) const {
+    if (times.size() == count)
+      return times[index];
+    return static_cast<double>(index) / (discrete ? count : count - 1);
   }
 
-  if (value_count == 1 || progress >= 1.0) {
-    segment.from_index = value_count - 1;
-    segment.to_index = value_count - 1;
-    segment.local_progress = 1.0;
-    return segment;
-  }
-  for (size_t i = 0; i + 1 < value_count; ++i) {
-    const double start = key_times[i];
-    const double end = key_times[i + 1];
-    if (progress >= start && progress <= end) {
-      segment.from_index = i;
-      segment.to_index = i + 1;
-      segment.local_progress =
-          end > start ? Clamp01((progress - start) / (end - start)) : 0.0;
-      if (calc_mode == "spline") {
-        segment.local_progress =
-            ApplyKeySpline(segment.local_progress, key_splines, i);
-      }
-      return segment;
+  size_t IndexAt(const SrSVGAnimationSample& state) const {
+    // All changes at the same instant take effect together. Use the absolute
+    // clock so a delayed start cannot move a sample across a boundary.
+    size_t first = 0, last = count;
+    while (first + 1 < last) {
+      const size_t mid = first + (last - first) / 2;
+      if (state.ReachedKey(At(mid)))
+        first = mid;
+      else
+        last = mid;
     }
+    return first;
   }
-  return segment;
+};
+
+KeyedSegment ResolveKeyedSegment(const SrSVGAnimationSample& state,
+                                 size_t value_count,
+                                 const std::vector<double>& key_times,
+                                 const std::vector<double>& key_splines,
+                                 std::string_view calc_mode) {
+  if (value_count < 2)
+    return {};
+  const KeyTimes keys{key_times, value_count, calc_mode == "discrete"};
+  const size_t first = keys.IndexAt(state);
+  if (keys.discrete || first + 1 == value_count)
+    return {first, first, keys.discrete ? 0.0 : 1.0};
+  const double start = keys.At(first);
+  const double end = keys.At(first + 1);
+  double local =
+      end > start ? Clamp01((state.progress - start) / (end - start)) : 0;
+  if (calc_mode == "spline")
+    local = ApplyKeySpline(local, key_splines, first);
+  return {first, first + 1, local};
+}
+
+KeyedSegment ResolveValueSegment(const SrSVGAnimationSample& state,
+                                 const std::vector<std::string>& values,
+                                 const std::vector<double>& key_times,
+                                 const std::vector<double>& key_splines,
+                                 std::string_view calc_mode,
+                                 std::string_view transform = {},
+                                 const SrSVGAnimationContext& context = {}) {
+  if (calc_mode == "paced")
+    return ResolveKeyedSegment(state, values.size(),
+                               BuildPacedKeyTimes(values, transform, context),
+                               key_splines, calc_mode);
+  return ResolveKeyedSegment(state, values.size(), key_times, key_splines,
+                             calc_mode);
 }
 
 std::string AddNumericValue(const std::string& base,
-                            const std::string& addition, double scale) {
+                            const std::string& addition, double scale,
+                            const SrSVGAnimationContext& context,
+                            std::string_view transform = {}) {
   std::vector<double> base_numbers;
   std::vector<double> addition_numbers;
-  if (SameSizeNumberLists(base, addition, &base_numbers, &addition_numbers)) {
+  if (SameSizeNumberLists(base, addition, &base_numbers, &addition_numbers,
+                          transform)) {
     std::vector<double> result = base_numbers;
     for (size_t i = 0; i < result.size(); ++i) {
       result[i] += addition_numbers[i] * scale;
@@ -664,42 +656,15 @@ std::string AddNumericValue(const std::string& base,
   }
   double base_number = 0.0;
   double addition_number = 0.0;
-  const char* base_suffix =
-      SrSVGParseNumberWithSuffix(base.c_str(), &base_number, nullptr);
-  if (base_suffix &&
-      base_suffix == SrSVGParseNumberWithSuffix(addition.c_str(),
-                                                &addition_number, nullptr)) {
+  if (const char* base_suffix =
+          ParseScalarPair(base, addition, &base_number, &addition_number,
+                          context, ScalarOperation::kAdd)) {
     return FormatNumber(base_number + addition_number * scale) + base_suffix;
   }
   return "";
 }
 
-std::string DeltaNumericValue(const std::string& from, const std::string& to) {
-  std::vector<double> from_numbers;
-  std::vector<double> to_numbers;
-  if (SameSizeNumberLists(from, to, &from_numbers, &to_numbers)) {
-    std::vector<double> result = to_numbers;
-    for (size_t i = 0; i < result.size(); ++i) {
-      result[i] -= from_numbers[i];
-    }
-    return FormatNumberList(result);
-  }
-  double from_number = 0.0;
-  double to_number = 0.0;
-  const char* from_suffix =
-      SrSVGParseNumberWithSuffix(from.c_str(), &from_number, nullptr);
-  if (from_suffix && from_suffix == SrSVGParseNumberWithSuffix(
-                                        to.c_str(), &to_number, nullptr)) {
-    return FormatNumber(to_number - from_number) + from_suffix;
-  }
-  return "";
-}
-
 std::string ZeroValueFor(const std::string& reference) {
-  ColorValue color;
-  if (ParseColorValue(reference, &color)) {
-    return "#000000";
-  }
   const auto numbers = ParseNumberList(reference);
   if (numbers.size() > 1) {
     return FormatNumberList(std::vector<double>(numbers.size(), 0.0));
@@ -725,22 +690,6 @@ std::string DefaultTransformFromValue(const std::string& type,
   return FormatNumberList(numbers);
 }
 
-std::string AddTransformValue(const std::string& base,
-                              const std::string& delta) {
-  const auto base_numbers = ParseNumberList(base);
-  const auto delta_numbers = ParseNumberList(delta);
-  if (base_numbers.empty() || delta_numbers.empty()) {
-    return "";
-  }
-  std::vector<double> result = base_numbers;
-  for (size_t i = 0; i < result.size(); ++i) {
-    if (i < delta_numbers.size()) {
-      result[i] += delta_numbers[i];
-    }
-  }
-  return FormatNumberList(result);
-}
-
 std::string ResolveUnderlyingTransformValue(const std::string& type,
                                             const std::string& underlying) {
   const std::string prefix = type + "(";
@@ -758,43 +707,6 @@ std::string ResolveUnderlyingTransformValue(const std::string& type,
 
 std::string WrapTransform(const std::string& type, const std::string& value) {
   return value.empty() ? "" : type + "(" + value + ")";
-}
-
-std::string InterpolateTransformRaw(const std::string& from,
-                                    const std::string& to, double progress) {
-  const auto from_numbers = ParseNumberList(from);
-  const auto to_numbers = ParseNumberList(to);
-  if (from_numbers.empty() || from_numbers.size() != to_numbers.size()) {
-    return progress < 1.0 ? from : to;
-  }
-  return InterpolateNumberList(from, to, progress);
-}
-
-std::string TransformDelta(const std::string& from, const std::string& to) {
-  const auto from_numbers = ParseNumberList(from);
-  const auto to_numbers = ParseNumberList(to);
-  if (from_numbers.empty() || from_numbers.size() != to_numbers.size()) {
-    return "";
-  }
-  std::vector<double> delta = to_numbers;
-  for (size_t i = 0; i < delta.size(); ++i) {
-    delta[i] -= from_numbers[i];
-  }
-  return FormatNumberList(delta);
-}
-
-std::string AddTransformRaw(const std::string& base, const std::string& delta,
-                            double scale) {
-  const auto base_numbers = ParseNumberList(base);
-  const auto delta_numbers = ParseNumberList(delta);
-  if (base_numbers.empty() || base_numbers.size() != delta_numbers.size()) {
-    return "";
-  }
-  std::vector<double> result = base_numbers;
-  for (size_t i = 0; i < result.size(); ++i) {
-    result[i] += delta_numbers[i] * scale;
-  }
-  return FormatNumberList(result);
 }
 
 double Distance(const MotionPoint& a, const MotionPoint& b) {
@@ -906,30 +818,44 @@ void AddArcPolyline(std::vector<MotionPoint>* points, MotionPoint p0, double rx,
   }
 }
 
-std::vector<MotionPoint> BuildPolyline(const SrPathData* path) {
-  std::vector<MotionPoint> points;
-  if (!path || !path->ops || !path->args) {
-    return points;
-  }
+// The initial position and the end of each drawing command take a time
+// key. Later moves only change the start of the next segment.
+bool IsMotionVertex(const SrPathData& path, uint32_t index) {
+  return index == 0 || path.ops[index] != SPO_MOVE_TO;
+}
+
+bool BuildPolyline(const SrPathData* path, bool vertices_only,
+                   SrSVGMotionPathCache& cache) {
+  if (!path || !path->ops || !path->args)
+    return false;
+  auto& points = cache.points;
+  points.reserve(path->n_ops);
+  if (!vertices_only)
+    cache.cumulative_lengths.reserve(path->n_ops);
   uint32_t arg_index = 0;
   MotionPoint current;
   MotionPoint sub_path_start;
   bool has_current = false;
   for (uint32_t i = 0; i < path->n_ops; ++i) {
+    const auto first = points.size();
     switch (path->ops[i]) {
       case SPO_MOVE_TO:
         if (arg_index + 1 >= path->n_args) {
-          return points;
+          return false;
         }
         current = MotionPoint{path->args[arg_index], path->args[arg_index + 1]};
         arg_index += 2;
         sub_path_start = current;
-        points.push_back(current);
+        // A run of initial moves establishes a single starting position.
+        if (first == 1)
+          points.front() = current;
+        else if (!vertices_only || IsMotionVertex(*path, i))
+          points.push_back(current);
         has_current = true;
         break;
       case SPO_LINE_TO: {
         if (arg_index + 1 >= path->n_args) {
-          return points;
+          return false;
         }
         current = MotionPoint{path->args[arg_index], path->args[arg_index + 1]};
         arg_index += 2;
@@ -939,38 +865,40 @@ std::vector<MotionPoint> BuildPolyline(const SrPathData* path) {
       }
       case SPO_CUBIC_BEZ: {
         if (!has_current || arg_index + 5 >= path->n_args) {
-          return points;
+          return false;
         }
         MotionPoint p0 = current;
         MotionPoint p1{path->args[arg_index], path->args[arg_index + 1]};
         MotionPoint p2{path->args[arg_index + 2], path->args[arg_index + 3]};
         MotionPoint p3{path->args[arg_index + 4], path->args[arg_index + 5]};
         arg_index += 6;
-        for (int step = 1; step <= 24; ++step) {
+        const int steps = vertices_only ? 1 : 24;
+        for (int step = 1; step <= steps; ++step) {
           points.push_back(
-              CubicPoint(p0, p1, p2, p3, static_cast<double>(step) / 24.0));
+              CubicPoint(p0, p1, p2, p3, static_cast<double>(step) / steps));
         }
         current = p3;
         break;
       }
       case SPO_QUAD_ARC: {
         if (!has_current || arg_index + 3 >= path->n_args) {
-          return points;
+          return false;
         }
         MotionPoint p0 = current;
         MotionPoint p1{path->args[arg_index], path->args[arg_index + 1]};
         MotionPoint p2{path->args[arg_index + 2], path->args[arg_index + 3]};
         arg_index += 4;
-        for (int step = 1; step <= 20; ++step) {
+        const int steps = vertices_only ? 1 : 20;
+        for (int step = 1; step <= steps; ++step) {
           points.push_back(
-              QuadPoint(p0, p1, p2, static_cast<double>(step) / 20.0));
+              QuadPoint(p0, p1, p2, static_cast<double>(step) / steps));
         }
         current = p2;
         break;
       }
       case SPO_ELLIPTICAL_ARC: {
         if (arg_index + 8 >= path->n_args) {
-          return points;
+          return false;
         }
         MotionPoint p0{path->args[arg_index], path->args[arg_index + 1]};
         const double rx = path->args[arg_index + 2];
@@ -980,8 +908,11 @@ std::vector<MotionPoint> BuildPolyline(const SrPathData* path) {
         const bool sweep = path->args[arg_index + 6] != 0.0f;
         MotionPoint p1{path->args[arg_index + 7], path->args[arg_index + 8]};
         arg_index += 9;
-        AddArcPolyline(&points, p0, rx, ry, x_axis_rotation, large_arc, sweep,
-                       p1);
+        if (vertices_only)
+          points.push_back(p1);
+        else
+          AddArcPolyline(&points, p0, rx, ry, x_axis_rotation, large_arc, sweep,
+                         p1);
         current = p1;
         has_current = true;
         break;
@@ -993,52 +924,20 @@ std::vector<MotionPoint> BuildPolyline(const SrPathData* path) {
         }
         break;
       default:
-        break;
+        return false;
     }
-  }
-  return points;
-}
-
-[[maybe_unused]] bool SamplePolyline(const std::vector<MotionPoint>& points,
-                                     double progress, MotionSample* sample) {
-  if (!sample || points.empty()) {
-    return false;
-  }
-  if (points.size() == 1) {
-    sample->point = points.front();
-    sample->angle = 0.0;
-    return true;
-  }
-  double total = 0.0;
-  for (size_t i = 1; i < points.size(); ++i) {
-    total += Distance(points[i - 1], points[i]);
-  }
-  if (total <= 0.0) {
-    sample->point = points.back();
-    sample->angle = 0.0;
-    return true;
-  }
-
-  const double target = std::max(0.0, std::min(1.0, progress)) * total;
-  double walked = 0.0;
-  for (size_t i = 1; i < points.size(); ++i) {
-    const double segment = Distance(points[i - 1], points[i]);
-    if (segment <= 0.0) {
+    if (vertices_only)
       continue;
+    // Keep both sides of a discontinuity at the same distance. lower_bound
+    // selects the previous endpoint exactly at the break and the new
+    // subpath's tangent immediately afterwards.
+    for (size_t j = first; j < points.size(); ++j) {
+      if (j && path->ops[i] != SPO_MOVE_TO)
+        cache.total_length += Distance(points[j - 1], points[j]);
+      cache.cumulative_lengths.push_back(cache.total_length);
     }
-    if (walked + segment >= target || i + 1 == points.size()) {
-      const double local = (target - walked) / segment;
-      sample->point = Lerp(points[i - 1], points[i], local);
-      sample->angle = std::atan2(points[i].y - points[i - 1].y,
-                                 points[i].x - points[i - 1].x) *
-                      180.0 / kPi;
-      return true;
-    }
-    walked += segment;
   }
-  sample->point = points.back();
-  sample->angle = 0.0;
-  return true;
+  return !points.empty();
 }
 
 uint64_t HashBytes(uint64_t seed, const void* data, size_t size) {
@@ -1066,50 +965,13 @@ uint64_t HashPathData(const SrPathData* path) {
   return hash;
 }
 
-std::vector<double> FlattenPolylineCoordinates(
-    const std::vector<MotionPoint>& points) {
-  std::vector<double> coordinates;
-  coordinates.reserve(points.size() * 2);
-  for (const auto& point : points) {
-    coordinates.push_back(point.x);
-    coordinates.push_back(point.y);
-  }
-  return coordinates;
-}
-
-void RebuildMotionPathLengths(SrSVGMotionPathCache* cache) {
-  if (!cache) {
-    return;
-  }
-  cache->cumulative_lengths.clear();
-  cache->total_length = 0.0;
-  const size_t point_count = cache->coordinates.size() / 2;
-  cache->cumulative_lengths.resize(point_count, 0.0);
-  for (size_t i = 1; i < point_count; ++i) {
-    const MotionPoint from{cache->coordinates[(i - 1) * 2],
-                           cache->coordinates[(i - 1) * 2 + 1]};
-    const MotionPoint to{cache->coordinates[i * 2],
-                         cache->coordinates[i * 2 + 1]};
-    cache->total_length += Distance(from, to);
-    cache->cumulative_lengths[i] = cache->total_length;
-  }
-}
-
 bool SampleMotionPathCache(const SrSVGMotionPathCache& cache, double progress,
                            MotionSample* sample) {
-  if (!sample || cache.coordinates.size() < 2) {
+  const auto& points = cache.points;
+  if (!sample || points.empty())
     return false;
-  }
-  const size_t point_count = cache.coordinates.size() / 2;
-  if (point_count == 1) {
-    sample->point = MotionPoint{cache.coordinates[0], cache.coordinates[1]};
-    sample->angle = 0.0;
-    return true;
-  }
-  if (cache.total_length <= 0.0 ||
-      cache.cumulative_lengths.size() != point_count) {
-    sample->point = MotionPoint{cache.coordinates[(point_count - 1) * 2],
-                                cache.coordinates[(point_count - 1) * 2 + 1]};
+  if (cache.total_length <= 0.0) {
+    sample->point = points.back();
     sample->angle = 0.0;
     return true;
   }
@@ -1117,22 +979,15 @@ bool SampleMotionPathCache(const SrSVGMotionPathCache& cache, double progress,
   const double target = Clamp01(progress) * cache.total_length;
   auto it = std::lower_bound(cache.cumulative_lengths.begin() + 1,
                              cache.cumulative_lengths.end(), target);
-  size_t index =
-      static_cast<size_t>(std::distance(cache.cumulative_lengths.begin(), it));
-  if (index == 0) {
-    index = 1;
-  } else if (index >= point_count) {
-    index = point_count - 1;
-  }
+  const size_t index =
+      static_cast<size_t>(it - cache.cumulative_lengths.begin());
   const double previous_length = cache.cumulative_lengths[index - 1];
   const double segment_length =
       cache.cumulative_lengths[index] - previous_length;
   const double local =
       segment_length > 0.0 ? (target - previous_length) / segment_length : 0.0;
-  const MotionPoint from{cache.coordinates[(index - 1) * 2],
-                         cache.coordinates[(index - 1) * 2 + 1]};
-  const MotionPoint to{cache.coordinates[index * 2],
-                       cache.coordinates[index * 2 + 1]};
+  const auto& from = points[index - 1];
+  const auto& to = points[index];
   sample->point = Lerp(from, to, local);
   sample->angle = std::atan2(to.y - from.y, to.x - from.x) * 180.0 / kPi;
   return true;
@@ -1156,13 +1011,21 @@ void SortAndUniqueTimes(std::vector<double>* times) {
                               [](double value) { return std::isnan(value); }),
                times->end());
   std::sort(times->begin(), times->end());
-  constexpr double kEpsilon = 1e-9;
-  times->erase(std::unique(times->begin(), times->end(),
-                           [](double a, double b) {
-                             return std::abs(a - b) < kEpsilon ||
-                                    (std::isinf(a) && std::isinf(b));
-                           }),
-               times->end());
+  times->erase(std::unique(times->begin(), times->end()), times->end());
+}
+
+// Use the same absolute boundary for syncbases, the frame clock and sampling.
+// Remove roundoff such as .1 + .2 only at a representable frame timestamp.
+double ClockSum(double begin, double offset) {
+  const double end = begin + offset;
+  constexpr double kNanosPerSecond = 1e9;
+  // Beyond 2^53 nanoseconds a double cannot distinguish adjacent ticks.
+  if (std::abs(end) >= 0x1p53 / kNanosPerSecond)
+    return end;
+  const double frame = std::round(end * kNanosPerSecond) / kNanosPerSecond;
+  const double tolerance =
+      kClockRoundoff * std::max(std::abs(begin), std::abs(offset));
+  return std::abs(frame - end) <= tolerance ? frame : end;
 }
 
 std::string MotionTransform(const MotionSample& sample,
@@ -1182,11 +1045,14 @@ std::string MotionTransform(const MotionSample& sample,
   return stream.str();
 }
 
-std::string EffectiveCalcMode(SrSVGTag tag, const std::string& calc_mode) {
-  if (!calc_mode.empty()) {
-    return calc_mode;
-  }
-  return tag == SrSVGTag::kAnimateMotion ? "paced" : "linear";
+const SrSVGPath* MotionPathTarget(const IDMapper* ids,
+                                  const std::string& href) {
+  if (!ids || href.empty())
+    return nullptr;
+  auto it = ids->find(NormalizeHref(href));
+  if (it == ids->end() || !it->second || it->second->Tag() != SrSVGTag::kPath)
+    return nullptr;
+  return static_cast<const SrSVGPath*>(it->second);
 }
 
 bool IsAnimationTag(SrSVGTag tag) {
@@ -1195,33 +1061,11 @@ bool IsAnimationTag(SrSVGTag tag) {
          tag == SrSVGTag::kAnimateTransform || tag == SrSVGTag::kSet;
 }
 
-std::vector<std::string> BuildMotionValueCandidates(
-    const std::vector<std::string>& values, const std::string& from,
-    const std::string& to, const std::string& by) {
-  if (!values.empty()) {
-    return values;
-  }
-  if (!from.empty() && !to.empty()) {
-    return {from, to};
-  }
-  if (!from.empty() && !by.empty()) {
-    const std::string resolved_to = AddNumericValue(from, by, 1.0);
-    return resolved_to.empty() ? std::vector<std::string>{}
-                               : std::vector<std::string>{from, resolved_to};
-  }
-  if (!to.empty()) {
-    return {"0 0", to};
-  }
-  if (!by.empty()) {
-    return {"0 0", by};
-  }
-  return {};
-}
-
 bool SampleMotionValues(const std::vector<std::string>& values,
                         const std::vector<double>& key_times,
                         const std::vector<double>& key_splines,
-                        const std::string& calc_mode, double progress,
+                        std::string_view calc_mode,
+                        const SrSVGAnimationSample& state,
                         MotionSample* sample) {
   if (!sample || values.empty()) {
     return false;
@@ -1235,12 +1079,8 @@ bool SampleMotionValues(const std::vector<std::string>& values,
     sample->angle = 0.0;
     return true;
   }
-  std::vector<double> effective_key_times = key_times;
-  if (calc_mode == "paced") {
-    effective_key_times = BuildPacedKeyTimes(values);
-  }
-  const KeyedSegment segment = ResolveKeyedSegment(
-      progress, values.size(), effective_key_times, key_splines, calc_mode);
+  const KeyedSegment segment =
+      ResolveValueSegment(state, values, key_times, key_splines, calc_mode);
   const auto from = ParseNumberList(values[segment.from_index]);
   const auto to = ParseNumberList(values[segment.to_index]);
   if (from.size() < 2 || to.size() < 2) {
@@ -1254,6 +1094,40 @@ bool SampleMotionValues(const std::vector<std::string>& values,
 }
 
 }  // namespace
+
+bool SrSVGAnimationSample::ReachedKey(double key) const {
+  // A completed simple duration contributes its final value. A partial
+  // freeze keeps the key just inside the half-open play interval.
+  if (progress == 1)
+    return true;
+  if (std::isinf(track->dur_))
+    return key == 0;
+  const double boundary = ClockSum(begin, (repeat_index + key) * track->dur_);
+  return frozen ? time > boundary : time >= boundary;
+}
+
+const std::string& SrSVGAnimationContext::ResolveEndpoint(
+    const std::string& value) const {
+  if (current_color && value == "currentColor")
+    return *current_color;
+  if (inherited && value == "inherit")
+    return *inherited;
+  return value;
+}
+
+void SrSVGAnimation::Effect::Compose(const std::string& underlying,
+                                     const SrSVGAnimationContext& context) {
+  if (!additive || underlying.empty())
+    return;
+  if (transform) {
+    value = underlying + " " + value;
+    return;
+  }
+  auto result = color ? AddColor(underlying, value, 1)
+                      : AddNumericValue(underlying, value, 1, context);
+  if (!result.empty())
+    value = std::move(result);
+}
 
 SrSVGAnimation::~SrSVGAnimation() {
   ResetCaches();
@@ -1276,6 +1150,7 @@ void SrSVGAnimation::ResetPathDataCaches() const {
 }
 
 void SrSVGAnimation::ResetCaches() const {
+  source_.reset();
   ResetMotionPathCache();
   ResetPathDataCaches();
 }
@@ -1287,7 +1162,7 @@ bool SrSVGAnimation::EnsureMotionPathCacheForPathString(
   }
   if (motion_path_cache_.source_path == nullptr &&
       motion_path_cache_.source_key == path) {
-    return !motion_path_cache_.coordinates.empty();
+    return !motion_path_cache_.points.empty();
   }
 
   SrSVGMotionPathCache cache;
@@ -1296,13 +1171,7 @@ bool SrSVGAnimation::EnsureMotionPathCacheForPathString(
       make_serval_path(path.c_str(), diagnostic_sink_), release_serval_path);
   if (!path_data)
     return false;
-  cache.coordinates =
-      FlattenPolylineCoordinates(BuildPolyline(path_data.get()));
-  RebuildMotionPathLengths(&cache);
-  if (cache.coordinates.empty())
-    return false;
-  motion_path_cache_ = std::move(cache);
-  return true;
+  return BuildMotionPathCache(std::move(cache), path_data.get());
 }
 
 bool SrSVGAnimation::EnsureMotionPathCacheForPathData(
@@ -1316,7 +1185,7 @@ bool SrSVGAnimation::EnsureMotionPathCacheForPathData(
       motion_path_cache_.n_ops == path_data->n_ops &&
       motion_path_cache_.n_args == path_data->n_args &&
       motion_path_cache_.hash == hash) {
-    return !motion_path_cache_.coordinates.empty();
+    return !motion_path_cache_.points.empty();
   }
 
   SrSVGMotionPathCache cache;
@@ -1325,9 +1194,16 @@ bool SrSVGAnimation::EnsureMotionPathCacheForPathData(
   cache.n_ops = path_data->n_ops;
   cache.n_args = path_data->n_args;
   cache.hash = hash;
-  cache.coordinates = FlattenPolylineCoordinates(BuildPolyline(path_data));
-  RebuildMotionPathLengths(&cache);
-  if (cache.coordinates.empty())
+  return BuildMotionPathCache(std::move(cache), path_data);
+}
+
+bool SrSVGAnimation::BuildMotionPathCache(SrSVGMotionPathCache cache,
+                                          const SrPathData* path_data) const {
+  // Discrete motion visits authored vertices. Flattening curves would
+  // create extra stops whose timing depended on the tessellation density.
+  const bool vertices_only =
+      key_points_.empty() && EffectiveCalcMode() == "discrete";
+  if (!BuildPolyline(path_data, vertices_only, cache))
     return false;
   motion_path_cache_ = std::move(cache);
   return true;
@@ -1340,6 +1216,11 @@ const SrSVGPathPairCache* SrSVGAnimation::EnsurePathPairCache(
       return &cache;
     }
   }
+
+  // A to-only morph takes its start from the editable path. Keep only
+  // the current pair on a cache miss. Explicit keyframes stay reusable.
+  if (ValueSource() == Source::kTo)
+    ResetPathDataCaches();
 
   SrSVGPathPairCache cache;
   cache.from = from;
@@ -1360,8 +1241,11 @@ const SrSVGPathPairCache* SrSVGAnimation::EnsurePathPairCache(
 }
 
 const SrPathData* SrSVGAnimation::InterpolateCachedPathData(
-    const std::string& from, const std::string& to, double progress) const {
-  const auto* cache = EnsurePathPairCache(from, to);
+    const std::string& from, const std::string& to, double progress,
+    const SrPathData* sampled_path) const {
+  // Keep the static endpoint cached. A preceding track supplies geometry
+  // directly, without serializing and reparsing its changing coordinates.
+  const auto* cache = EnsurePathPairCache(sampled_path ? to : from, to);
   if (!cache || !cache->compatible) {
     return nullptr;
   }
@@ -1372,7 +1256,8 @@ const SrPathData* SrSVGAnimation::InterpolateCachedPathData(
       return nullptr;
     }
   }
-  if (!WriteInterpolatedPathData(cache->from_path, cache->to_path, progress,
+  if (!WriteInterpolatedPathData(sampled_path ? sampled_path : cache->from_path,
+                                 cache->to_path, progress,
                                  interpolated_path_cache_)) {
     return nullptr;
   }
@@ -1380,38 +1265,31 @@ const SrPathData* SrSVGAnimation::InterpolateCachedPathData(
 }
 
 const SrPathData* SrSVGAnimation::MakePathDataValue(
-    const ActiveState& state, const std::string& underlying,
-    std::string* fallback_value) const {
+    const SrSVGAnimationSample& state, const std::string& underlying,
+    std::string* fallback_value, const SrPathData* sampled_path) const {
   if (fallback_value) {
     fallback_value->clear();
   }
 
-  std::vector<std::string> candidates = values_;
-  if (candidates.empty()) {
-    if (!from_.empty() && !to_.empty()) {
-      candidates = {from_, to_};
-    } else if (!to_.empty()) {
-      candidates = {underlying.empty() ? to_ : underlying, to_};
-    } else if (!from_.empty()) {
-      if (fallback_value) {
-        *fallback_value = from_;
-      }
-      return InterpolateCachedPathData(from_, from_, 0.0);
-    }
-  }
+  const auto candidates = Keyframes(underlying, {});
   if (candidates.empty()) {
     return nullptr;
   }
 
-  std::vector<double> key_times = key_times_;
-  const std::string calc_mode = EffectiveCalcMode(Tag(), calc_mode_);
-  if (calc_mode == "paced") {
-    key_times = BuildPacedKeyTimes(candidates);
-  }
-  const KeyedSegment segment = ResolveKeyedSegment(
-      state.progress, candidates.size(), key_times, key_splines_, calc_mode);
+  const KeyedSegment segment = ResolveValueSegment(
+      state, candidates, key_times_, key_splines_, EffectiveCalcMode());
   const std::string& from = candidates[segment.from_index];
   const std::string& to = candidates[segment.to_index];
+  if (sampled_path && ValueSource() == Source::kTo && segment.from_index == 0) {
+    if (segment.to_index == 0)
+      return sampled_path;
+    if (auto* path = InterpolateCachedPathData(from, to, segment.local_progress,
+                                               sampled_path))
+      return path;
+    // Incompatible paths stay at the lower track until the endpoint.
+    if (segment.local_progress < 1.0)
+      return sampled_path;
+  }
   const SrPathData* path_data =
       InterpolateCachedPathData(from, to, segment.local_progress);
   if (!path_data && fallback_value) {
@@ -1423,95 +1301,323 @@ const SrPathData* SrSVGAnimation::MakePathDataValue(
 }
 
 bool SrSVGAnimation::ParseAndSetAttribute(const char* name, const char* value) {
+  return ParseAttribute(name, value, ParseMode::kXml);
+}
+
+bool SrSVGAnimation::ValidEndpoint(const std::string& value, bool delta,
+                                   SrSVGParseError* error) const {
+  if (Tag() == SrSVGTag::kAnimateTransform ||
+      Tag() == SrSVGTag::kAnimateMotion) {
+    const size_t count = ParseNumberList(value).size();
+    if (Tag() == SrSVGTag::kAnimateMotion)
+      return count == 2;
+    return count == 1 || count == TransformArity(transform_type_);
+  }
+  if (delta && !attribute_name_.empty() && !CanAdd({}, value))
+    return false;
+  if (value_type_ == AnimationValueType::kColor) {
+    ColorValue color;
+    if (ParseColorValue(value, &color))
+      return true;
+  }
+  return SrSVGNode::ValidAnimationValue(attribute_name_, value.c_str(), delta,
+                                        error);
+}
+
+// An individually valid endpoint may have no zero or addition operation.
+// Validate the effective pair before a batch can replace a working track.
+bool SrSVGAnimation::CanAdd(const std::string& from,
+                            const std::string& by) const {
+  if (Tag() == SrSVGTag::kAnimateTransform || Tag() == SrSVGTag::kAnimateMotion)
+    return true;  // ValidEndpoint checks the component counts.
+  switch (value_type_) {
+    case AnimationValueType::kDiscrete:
+    case AnimationValueType::kPath:
+      return false;
+    case AnimationValueType::kFilterParameters:
+    case AnimationValueType::kNumberList: {
+      const auto count = ParseNumberList(by).size();
+      return count > 0 &&
+             (from.empty() || ParseNumberList(from).size() == count);
+    }
+    case AnimationValueType::kColor: {
+      // ValidEndpoint checks the delta. The start must also resolve to RGB.
+      ColorValue color;
+      return from.empty() || from == "currentColor" || from == "inherit" ||
+             ParseColorValue(from, &color);
+    }
+    case AnimationValueType::kScalar:
+      return !ZeroValueFor(by).empty() &&
+             (from.empty() || from == "inherit" || !ZeroValueFor(from).empty());
+    case AnimationValueType::kFraction:
+      return true;
+  }
+  return false;
+}
+
+void SrSVGAnimation::BindTarget(const SrSVGNodeBase* target) {
+  // Property resolution depends on the target type, never its lifetime.
+  const std::optional<SrSVGTag> tag =
+      target ? std::make_optional(target->Tag()) : std::nullopt;
+  if (target_tag_ != tag) {
+    target_tag_ = tag;
+    source_.reset();
+  }
+}
+
+bool SrSVGAnimation::Stage(const SrSVGAnimation& track,
+                           const Changes& changes) {
+  static_cast<SrSVGAnimationDeclarations&>(*this) = track;
+  authored_parent_ = track.authored_parent_;
+  for (const auto& [key, value] : changes) {
+    if (!ParseAttribute(key.c_str(), value ? value->c_str() : nullptr,
+                        ParseMode::kBatch))
+      return false;
+  }
+  return true;
+}
+
+bool SrSVGAnimation::ValidUpdate(const Changes& changes, bool valid_target,
+                                 const IDMapper* ids) const {
+  // Deletions must work even on a previously malformed XML track.
+  if (std::all_of(changes.begin(), changes.end(),
+                  [](const auto& change) { return !change.second; }))
+    return true;
+  const auto source = PrepareSource();
+  if (!valid_target || !source.valid)
+    return false;
+  // An explicit key edit must fit a bound static path. Missing references
+  // and animated geometry may acquire matching vertices on a later frame.
+  if (source.mode == Source::kMotionReference &&
+      (changes.count("keyTimes") || changes.count("calcMode") ||
+       changes.count("keyPoints"))) {
+    const auto* path = MotionPathTarget(ids, path_href_);
+    if (path && path->path_data() && !MatchesMotionKeys(path->path_data()) &&
+        std::none_of(path->animations_.begin(), path->animations_.end(),
+                     [](const auto* track) {
+                       return track->TargetAttributeName() == "d" &&
+                              track->ValueSource() != Source::kNone;
+                     }))
+      return false;
+  }
+  if (TargetAttributeName().empty())
+    return true;
+  // PrepareSource validates the effective values. Check newly assigned
+  // fallbacks too, without revalidating stale, masked XML declarations.
+  if ((!source.UsesFrom() && changes.count("from") && !from_.empty() &&
+       !ValidEndpoint(from_)) ||
+      (!source.UsesTo() && changes.count("to") && !to_.empty() &&
+       !ValidEndpoint(to_)) ||
+      (!source.UsesBy() && changes.count("by") && !by_.empty() &&
+       !ValidEndpoint(by_, true)))
+    return false;
+  if (source.mode != Source::kValues && changes.count("values")) {
+    for (const auto& value : values_)
+      if (!ValidEndpoint(value))
+        return false;
+  }
+  return true;
+}
+
+void SrSVGAnimation::Commit(SrSVGAnimation&& candidate) {
+  static_cast<SrSVGAnimationDeclarations&>(*this) = std::move(candidate);
   ResetCaches();
-  if (std::strcmp(name, "attributeName") == 0) {
-    attribute_name_ = value;
+  target_tag_ = candidate.target_tag_;
+  source_ = candidate.source_;
+}
+
+bool SrSVGAnimation::ParseAttribute(const char* name, const char* value,
+                                    ParseMode mode) {
+  // A missing value removes the declaration. Empty strings still go through
+  // the ordinary parser and cannot silently clear a working animation.
+  const bool remove = value == nullptr;
+  const bool live_edit = mode != ParseMode::kXml && !remove;
+  if (remove)
+    value = "";
+  if (std::strcmp(name, "id") == 0) {
+    if (remove)
+      return false;
+    id_ = value;
+  } else if (std::strcmp(name, "attributeName") == 0) {
+    // Both XML and live edits must keep identity changes in the DOM's ID map.
+    if ((!remove && !*value) || !std::strcmp(value, "id") ||
+        !std::strcmp(value, "style") ||
+        (live_edit && !SrSVGNode::IsKnownAnimationAttribute(value)))
+      return false;
+    // SVGURIReference has one animated value. Only the base declarations
+    // distinguish href from the deprecated xlink:href spelling.
+    attribute_name_ = !strcmp(value, "xlink:href") ? "href" : value;
+    if (Tag() != SrSVGTag::kAnimateMotion &&
+        Tag() != SrSVGTag::kAnimateTransform)
+      value_type_ = SrSVGNode::AnimationTypeFor(attribute_name_);
   } else if (std::strcmp(name, "href") == 0 ||
              std::strcmp(name, "xlink:href") == 0) {
-    if (Tag() == SrSVGTag::kMPath) {
-      path_href_ = value;
-    } else {
-      target_href_ = value;
-    }
-  } else if (std::strcmp(name, "from") == 0) {
-    from_ = value;
-  } else if (std::strcmp(name, "to") == 0) {
-    to_ = value;
-  } else if (std::strcmp(name, "by") == 0) {
-    by_ = value;
+    SetHref(name, remove ? nullptr : value);
+  } else if (!strcmp(name, "from") || !strcmp(name, "to") ||
+             !strcmp(name, "by")) {
+    const bool delta = !strcmp(name, "by");
+    if (live_edit && !*value)
+      return false;
+    const bool start = !strcmp(name, "from");
+    auto& endpoint = delta ? by_ : start ? from_ : to_;
+    endpoint = value;
   } else if (std::strcmp(name, "values") == 0) {
-    values_ = Split(value, ';');
-  } else if (std::strcmp(name, "keyTimes") == 0) {
-    key_times_ = ParseSemicolonNumberList(value);
-    invalid_key_times_ = key_times_.empty();
-  } else if (std::strcmp(name, "keySplines") == 0) {
-    key_splines_ = ParseNumberList(value);
-    invalid_key_splines_ = key_splines_.empty();
-  } else if (std::strcmp(name, "keyPoints") == 0) {
-    key_points_ = ParseSemicolonNumberList(value);
-    invalid_key_points_ = key_points_.empty();
+    auto parsed = remove ? std::vector<std::string>{} : ParseValues(value);
+    if (live_edit && parsed.empty())
+      return false;
+    invalid_values_ = !remove && parsed.empty();
+    values_ = std::move(parsed);
+  } else if (!std::strcmp(name, "keyTimes") ||
+             !std::strcmp(name, "keyPoints") ||
+             !std::strcmp(name, "keySplines")) {
+    const bool times = !std::strcmp(name, "keyTimes");
+    const bool splines = !std::strcmp(name, "keySplines");
+    auto parsed =
+        remove ? std::vector<double>{} : ParseKeyList(value, splines ? 4 : 1);
+    // XML attribute order is arbitrary. Keep validity with each declaration
+    // until sampling, but never replace an existing list on a failed edit.
+    const bool invalid =
+        !remove && (parsed.empty() ||
+                    (times && (parsed.front() != 0 ||
+                               !std::is_sorted(parsed.begin(), parsed.end()))));
+    if (invalid && live_edit)
+      return false;
+    if (times) {
+      key_times_ = std::move(parsed);
+      invalid_key_times_ = invalid;
+    } else if (splines) {
+      key_splines_ = std::move(parsed);
+      invalid_key_splines_ = invalid;
+    } else {
+      key_points_ = std::move(parsed);
+      invalid_key_points_ = invalid;
+    }
   } else if (std::strcmp(name, "calcMode") == 0) {
+    const std::string_view mode(value);
+    if (live_edit && mode != "discrete" && mode != "linear" &&
+        mode != "paced" && mode != "spline")
+      return false;
     calc_mode_ = value;
   } else if (std::strcmp(name, "type") == 0) {
+    const std::string_view type(value);
+    if (live_edit && type != "translate" && type != "scale" &&
+        type != "rotate" && type != "skewX" && type != "skewY")
+      return false;
     transform_type_ = value;
   } else if (std::strcmp(name, "rotate") == 0) {
+    if (live_edit && std::strcmp(value, "auto") &&
+        std::strcmp(value, "auto-reverse")) {
+      const char* cursor = value;
+      float degrees;
+      if (!SrSVGParseFloat(&cursor, &degrees) || *cursor)
+        return false;
+    }
     rotate_ = value;
   } else if (std::strcmp(name, "path") == 0) {
+    if (live_edit && *value &&
+        !SrSVGNode::ValidAnimationValue("d", value, false))
+      return false;
     path_ = value;
-  } else if (std::strcmp(name, "begin") == 0) {
-    ParseBegin(value);
-  } else if (std::strcmp(name, "dur") == 0) {
-    dur_indefinite_ = std::strcmp(value, "indefinite") == 0;
-    const double parsed = ParseClockValue(value);
-    dur_ = std::isnan(parsed) ? 0.0 : parsed;
-  } else if (std::strcmp(name, "end") == 0) {
-    ParseEnd(value);
-  } else if (std::strcmp(name, "repeatDur") == 0) {
-    repeat_dur_indefinite_ = std::strcmp(value, "indefinite") == 0;
-    const double parsed = ParseClockValue(value);
-    if (!std::isnan(parsed)) {
-      repeat_dur_ = parsed;
-      has_repeat_dur_ = true;
+  } else if (!std::strcmp(name, "begin") || !std::strcmp(name, "end")) {
+    std::vector<BeginSpec> specs;
+    if (!remove && !ParseTimeSpecList(value, specs) && live_edit)
+      return false;
+    if (!std::strcmp(name, "begin")) {
+      has_begin_ = !remove;
+      begin_specs_ = std::move(specs);
+    } else {
+      end_specs_ = std::move(specs);
     }
-  } else if (std::strcmp(name, "min") == 0) {
-    const double parsed = ParseClockValue(value);
-    if (!std::isnan(parsed)) {
+  } else if (!std::strcmp(name, "dur") || !std::strcmp(name, "repeatDur") ||
+             !std::strcmp(name, "min") || !std::strcmp(name, "max")) {
+    const bool indefinite = Trim(value) == "indefinite";
+    const double parsed =
+        remove || indefinite ? 0.0 : ParsePlainClockValue(value);
+    const bool duration = !std::strcmp(name, "dur");
+    if (!std::isfinite(parsed) || parsed < 0.0 ||
+        (duration && !remove && !indefinite && parsed == 0)) {
+      // A malformed XML duration must not become a valid indefinite one.
+      if (duration && mode == ParseMode::kXml)
+        dur_ = 0;
+      return false;
+    }
+    if (duration) {
+      dur_ = remove || indefinite ? kIndefinite : parsed;
+    } else if (!std::strcmp(name, "repeatDur")) {
+      if (remove)
+        repeat_dur_.reset();
+      else
+        repeat_dur_ = indefinite ? kIndefinite : parsed;
+    } else if (!std::strcmp(name, "min")) {
+      if (indefinite)
+        return false;
       min_ = parsed;
-      has_min_ = true;
-    }
-  } else if (std::strcmp(name, "max") == 0) {
-    const double parsed = ParseClockValue(value);
-    if (!std::isnan(parsed)) {
+      has_min_ = !remove;
+    } else {
+      has_max_ = !remove && !indefinite;
       max_ = parsed;
-      has_max_ = true;
     }
   } else if (std::strcmp(name, "repeatCount") == 0) {
-    repeat_indefinite_ = std::strcmp(value, "indefinite") == 0;
-    const char* cursor = value;
-    SrSVGSkipSpaces(&cursor);
+    const bool indefinite = Trim(value) == "indefinite";
     double count = 0.0;
-    if (!repeat_indefinite_ && SrSVGParseNumber(&cursor, &count)) {
+    if (!remove && !indefinite) {
+      const char* cursor = value;
       SrSVGSkipSpaces(&cursor);
-      if (*cursor || count < 0.0)
-        count = 0.0;
+      if (!SrSVGParseNumber(&cursor, &count) || !std::isfinite(count) ||
+          count <= 0.0)
+        return false;
+      SrSVGSkipSpaces(&cursor);
+      if (*cursor)
+        return false;
     }
-    repeat_count_ = count;
+    if (remove)
+      repeat_count_.reset();
+    else
+      repeat_count_ = indefinite ? kIndefinite : count;
   } else if (std::strcmp(name, "fill") == 0) {
+    if (live_edit && std::strcmp(value, "freeze") &&
+        std::strcmp(value, "remove"))
+      return false;
     freeze_ = std::strcmp(value, "freeze") == 0;
   } else if (std::strcmp(name, "restart") == 0) {
     if (std::strcmp(value, "never") == 0) {
       restart_ = Restart::kNever;
     } else if (std::strcmp(value, "whenNotActive") == 0) {
       restart_ = Restart::kWhenNotActive;
-    } else {
+    } else if (!live_edit || !std::strcmp(value, "always")) {
       restart_ = Restart::kAlways;
+    } else {
+      return false;
     }
   } else if (std::strcmp(name, "additive") == 0) {
+    if (live_edit && std::strcmp(value, "sum") && std::strcmp(value, "replace"))
+      return false;
     additive_sum_ = std::strcmp(value, "sum") == 0;
   } else if (std::strcmp(name, "accumulate") == 0) {
+    if (live_edit && std::strcmp(value, "sum") && std::strcmp(value, "none"))
+      return false;
     accumulate_sum_ = std::strcmp(value, "sum") == 0;
+  } else {
+    return false;
   }
+  if (mode != ParseMode::kBatch)
+    ResetCaches();
   return true;
+}
+
+// Unlike graphics nodes, tracks do not have a presentation attribute map.
+// Keep the fallback even when href is explicitly empty. nullptr removes it.
+void SrSVGAnimation::SetHref(const char* name, const char* value) {
+  if (!std::strcmp(name, "href")) {
+    has_href_ = value != nullptr;
+  } else {
+    has_xlink_href_ = value != nullptr;
+    xlink_href_ = value ? value : "";
+    if (has_href_)
+      return;
+  }
+  auto& effective = Tag() == SrSVGTag::kMPath ? path_href_ : target_href_;
+  effective = has_href_ ? value : xlink_href_;
 }
 
 void SrSVGAnimation::AppendChild(SrSVGNodeBase* child) {
@@ -1524,38 +1630,22 @@ void SrSVGAnimation::AppendChild(SrSVGNodeBase* child) {
   path_href_ = mpath->path_href_;
 }
 
-void SrSVGAnimation::ParseBegin(const char* value) {
-  has_begin_ = true;
-  begin_specs_.clear();
-  begin_ = std::numeric_limits<double>::infinity();
-  ParseTimeSpecList(value, &begin_specs_, &begin_);
-}
-
-void SrSVGAnimation::ParseEnd(const char* value) {
-  has_end_ = true;
-  end_specs_.clear();
-  end_ = std::numeric_limits<double>::infinity();
-  ParseTimeSpecList(value, &end_specs_, &end_);
-}
-
-void SrSVGAnimation::ParseTimeSpecList(const char* value,
-                                       std::vector<BeginSpec>* specs,
-                                       double* earliest_static) const {
-  if (!specs || !earliest_static) {
-    return;
-  }
-  if (!value) {
-    return;
-  }
-  for (const auto& raw_part : Split(value, ';')) {
-    const std::string part = RemoveSpaces(raw_part);
-    if (part.empty() || part == "indefinite") {
+bool SrSVGAnimation::ParseTimeSpecList(const char* value,
+                                       std::vector<BeginSpec>& specs) {
+  // Keep usable entries when loading XML, but report any malformed item so
+  // that a live edit can be rejected as a whole. Indefinite is a valid list.
+  std::istringstream stream(value);
+  std::string raw_part;
+  bool valid = *value && value[std::strlen(value) - 1] != ';';
+  while (std::getline(stream, raw_part, ';')) {
+    const std::string part = Trim(raw_part);
+    if (part == "indefinite") {
+      specs.push_back(BeginSpec{BeginType::kStatic, "", kIndefinite});
       continue;
     }
-    const double static_time = ParsePlainClockValue(part);
-    if (!std::isnan(static_time)) {
-      specs->push_back(BeginSpec{BeginType::kStatic, "", static_time});
-      *earliest_static = std::min(*earliest_static, static_time);
+    const double static_time = ParseClockOffset(part);
+    if (std::isfinite(static_time)) {
+      specs.push_back(BeginSpec{BeginType::kStatic, "", static_time});
       continue;
     }
 
@@ -1572,30 +1662,33 @@ void SrSVGAnimation::ParseTimeSpecList(const char* value,
       }
     }
     if (marker == std::string::npos || marker == 0) {
+      valid = false;
       continue;
     }
     BeginSpec spec;
     spec.type = type;
     spec.sync_id = part.substr(0, marker);
-    const std::string offset = part.substr(marker + marker_len);
+    const std::string offset = Trim(part.substr(marker + marker_len));
     if (!offset.empty()) {
       const char sign = offset[0];
       if (sign != '+' && sign != '-') {
+        valid = false;
         continue;
       }
-      const double parsed = ParsePlainClockValue(offset.substr(1));
-      if (std::isnan(parsed)) {
+      spec.offset = ParseClockOffset(offset);
+      if (!std::isfinite(spec.offset)) {
+        valid = false;
         continue;
       }
-      spec.offset = sign == '-' ? -parsed : parsed;
     }
-    specs->push_back(std::move(spec));
+    specs.push_back(std::move(spec));
   }
+  return valid;
 }
 
 bool SrSVGAnimation::Evaluate(double seconds, const IDMapper* id_mapper,
-                              const std::string& underlying,
-                              Effect* effect) const {
+                              const std::string& underlying, Effect* effect,
+                              const SrSVGAnimationContext& context) const {
   if (!effect)
     return false;
   *effect = Effect{};
@@ -1603,7 +1696,7 @@ bool SrSVGAnimation::Evaluate(double seconds, const IDMapper* id_mapper,
   try {
 #endif
     Effect result;
-    if (!EvaluateValue(seconds, id_mapper, underlying, &result))
+    if (!EvaluateValue(seconds, id_mapper, underlying, &result, context))
       return false;
     *effect = std::move(result);
     return true;
@@ -1615,238 +1708,385 @@ bool SrSVGAnimation::Evaluate(double seconds, const IDMapper* id_mapper,
 #endif
 }
 
+// Cache only the effective source and its dependencies. The values of
+// inherited properties and currentColor are resolved separately per instance.
+SrSVGAnimation::PreparedSource SrSVGAnimation::PrepareSource() const {
+  if (source_)
+    return *source_;
+  SrSVGParseError error{};
+  const auto source = ResolveSource(&error);
+  PreparedSource result{source.value_or(Source::kNone), source.has_value()};
+  if (error.code == SR_PARSE_OOM)
+    return result;  // Retry transient geometry allocation failures.
+  // A host can supply required declarations over several flushes. Validate
+  // the available values now, but keep the track dormant until complete.
+  if ((!key_points_.empty() && key_times_.empty()) ||
+      (Tag() != SrSVGTag::kSet &&
+       (dur_ <= 0 ||
+        (EffectiveCalcMode() == "spline" && key_splines_.empty()))))
+    result.mode = Source::kNone;
+  if (target_tag_ && result.mode != Source::kNone)
+    result.instance_dependent =
+        SrSVGNode::IsInstanceProperty(*target_tag_, TargetAttributeName());
+  if (Tag() != SrSVGTag::kSet) {
+    // A to-animation already starts from the underlying value.
+    result.additive = result.mode == Source::kBy ||
+                      (additive_sum_ && result.mode != Source::kTo);
+    auto observe = [&](const std::string& value) {
+      result.needs_inherited |= value == "inherit";
+      result.needs_color |= value == "currentColor";
+    };
+    if (result.mode == Source::kValues) {
+      for (const auto& value : values_)
+        observe(value);
+    } else {
+      if (result.UsesFrom())
+        observe(from_);
+      if (result.UsesTo())
+        observe(to_);
+      if (result.UsesBy())
+        observe(by_);
+    }
+  }
+  source_ = result;
+  return result;
+}
+
+std::optional<SrSVGAnimation::Source> SrSVGAnimation::ResolveSource(
+    SrSVGParseError* error) const {
+  const auto name = TargetAttributeName();
+  if (name.empty())
+    return Source::kNone;
+  if (Tag() == SrSVGTag::kMPath ||
+      (target_tag_ &&
+       !SrSVGNode::IsKnownAnimationAttribute(name, target_tag_)) ||
+      (Tag() == SrSVGTag::kAnimateTransform && name != "transform" &&
+       name != "gradientTransform" && name != "patternTransform") ||
+      !HasValidKeys())
+    return std::nullopt;
+  if (Tag() == SrSVGTag::kAnimateMotion) {
+    if (!path_href_.empty())
+      return Source::kMotionReference;
+    if (!path_.empty()) {
+      SrPathData* path = nullptr;
+      const bool valid =
+          SrSVGParsePath(path_.data(), path_.size(), &path, error) &&
+          MatchesMotionKeys(path);
+      release_serval_path(path);
+      if (!valid)
+        return std::nullopt;
+      return Source::kPath;
+    }
+  }
+  if (Tag() == SrSVGTag::kSet) {
+    if (to_.empty() && values_.empty())
+      return Source::kNone;
+    if (!ValidEndpoint(to_.empty() ? values_.back() : to_, false, error))
+      return std::nullopt;
+    return to_.empty() ? Source::kValues : Source::kTo;
+  }
+  if (!values_.empty()) {
+    for (const auto& v : values_) {
+      if (!ValidEndpoint(v, false, error))
+        return std::nullopt;
+    }
+    return Source::kValues;
+  }
+  // Select the effective mode once. Superseded declarations remain editable
+  // but do not affect validation, composition, timing or interpolation.
+  const bool has_from = !from_.empty();
+  if (has_from && !ValidEndpoint(from_, false, error))
+    return std::nullopt;
+  if (!to_.empty()) {
+    if (!ValidEndpoint(to_, false, error))
+      return std::nullopt;
+    return has_from ? Source::kFromTo : Source::kTo;
+  }
+  if (!by_.empty()) {
+    if (!ValidEndpoint(by_, true, error))
+      return std::nullopt;
+    if (has_from && !CanAdd(from_, by_))
+      return std::nullopt;
+    return has_from ? Source::kFromBy : Source::kBy;
+  }
+  // Preserve the legacy constant from-only animation.
+  return has_from && Tag() != SrSVGTag::kAnimateMotion ? Source::kFrom
+                                                       : Source::kNone;
+}
+
+std::string SrSVGAnimation::TransformType() const {
+  if (Tag() != SrSVGTag::kAnimateTransform)
+    return {};
+  return transform_type_.empty() ? "translate" : transform_type_;
+}
+
+std::string_view SrSVGAnimation::EffectiveCalcMode() const {
+  // Key validation and sampling must agree on discrete timing. Motion and
+  // animateTransform supply their own interpolation for transform values.
+  if (value_type_ == AnimationValueType::kDiscrete &&
+      Tag() != SrSVGTag::kAnimateMotion && Tag() != SrSVGTag::kAnimateTransform)
+    return "discrete";
+  if (!calc_mode_.empty())
+    return calc_mode_;
+  return Tag() == SrSVGTag::kAnimateMotion ? "paced" : "linear";
+}
+
+uint32_t SrSVGAnimation::MotionVertexCount(const SrPathData* path) {
+  if (!path || !path->ops)
+    return 0;
+  uint32_t count = 0;
+  for (uint32_t i = 0; i < path->n_ops; ++i)
+    count += IsMotionVertex(*path, i);
+  return count;
+}
+
+bool SrSVGAnimation::MatchesMotionKeys(const SrPathData* path) const {
+  return path &&
+         (EffectiveCalcMode() != "discrete" || !key_points_.empty() ||
+          key_times_.empty() || key_times_.size() == MotionVertexCount(path));
+}
+
+bool SrSVGAnimation::HasValidKeys() const {
+  // keyPoints always needs a matching time for each point. In particular,
+  // a malformed list must not be mistaken for an absent one in paced mode.
+  const bool has_points = !key_points_.empty();
+  if (invalid_key_points_ ||
+      (has_points &&
+       (key_points_.size() < 2 ||
+        (!key_times_.empty() && key_points_.size() != key_times_.size()))))
+    return false;
+  if (Tag() == SrSVGTag::kSet)
+    return !to_.empty() || !invalid_values_;
+  const auto mode = EffectiveCalcMode();
+  const bool motion_path = Tag() == SrSVGTag::kAnimateMotion &&
+                           (!path_.empty() || !path_href_.empty());
+  if (!motion_path && invalid_values_)
+    return false;
+  // Paced values derive times from distances. Linear paths without
+  // keyPoints sample progress directly.
+  if (!has_points && (mode == "paced" || (motion_path && mode == "linear")))
+    return true;
+  if (invalid_key_times_ ||
+      (!key_times_.empty() && mode != "discrete" && key_times_.back() != 1))
+    return false;
+  // Discrete paths validate the count against the actual path geometry.
+  if (motion_path && !has_points && mode == "discrete")
+    return true;
+  // A host may supply timing before the first value list. Check the size
+  // once there is a value source to match it against.
+  if (!motion_path && values_.empty() && from_.empty() && to_.empty() &&
+      by_.empty())
+    return true;
+  // Without keyPoints the spline intervals select curves on the same path.
+  size_t count = values_.empty() ? 2 : values_.size();
+  if (motion_path)
+    count = has_points ? key_points_.size()
+                       : std::max<size_t>(2, key_times_.size());
+  if (!key_times_.empty() && key_times_.size() != count)
+    return false;
+  return mode != "spline" ||
+         (!invalid_key_splines_ &&
+          (key_splines_.empty() || key_splines_.size() / 4 == count - 1));
+}
+
 bool SrSVGAnimation::EvaluateValue(double seconds, const IDMapper* id_mapper,
                                    const std::string& underlying,
-                                   Effect* effect) const {
-  if (!effect || !std::isfinite(seconds) || invalid_key_times_ ||
-      invalid_key_points_ || invalid_key_splines_ ||
-      Tag() == SrSVGTag::kMPath) {
+                                   Effect* effect,
+                                   const SrSVGAnimationContext& context) const {
+  const auto prepared = PrepareSource();
+  const auto source = prepared.mode;
+  if (!effect || !std::isfinite(seconds) || source == Source::kNone) {
     return false;
   }
-  ActiveState state;
-  if (!ActiveStateAt(seconds, id_mapper, &state)) {
+  SrSVGAnimationSample local;
+  if (!context.timing && !ActiveStateAt(seconds, id_mapper, &local)) {
     return false;
   }
+  const auto& state = context.timing ? *context.timing : local;
 
+  // A to-only animation already interpolates from the underlying value.
+  const double repeats =
+      accumulate_sum_ && source != Source::kTo && source != Source::kFrom
+          ? static_cast<double>(state.repeat_index)
+          : 0;
   if (Tag() == SrSVGTag::kAnimateMotion) {
-    MotionSample sample;
     bool has_cached_path = false;
-    const bool has_mpath = !path_href_.empty();
-    const bool has_path = !path_.empty();
-    if (has_mpath && id_mapper) {
-      const auto it = id_mapper->find(NormalizeHref(path_href_));
-      if (it != id_mapper->end() && it->second &&
-          it->second->Tag() == SrSVGTag::kPath) {
-        const auto* path = static_cast<const SrSVGPath*>(it->second);
+    const bool has_mpath = source == Source::kMotionReference;
+    const bool has_path = source == Source::kPath;
+    if (has_mpath) {
+      if (auto* path = MotionPathTarget(id_mapper, path_href_)) {
         has_cached_path = EnsureMotionPathCacheForPathData(
             NormalizeHref(path_href_), path->path_data());
       }
     } else if (has_path) {
       has_cached_path = EnsureMotionPathCacheForPathString(path_);
     }
-    if (has_cached_path) {
-      double path_progress = state.progress;
-      if (key_points_.size() > 1) {
-        std::vector<std::string> key_point_values;
-        key_point_values.reserve(key_points_.size());
-        for (const double point : key_points_) {
-          key_point_values.push_back(FormatNumber(point));
-        }
-        const KeyedSegment segment = ResolveKeyedSegment(
-            state.progress, key_point_values.size(), key_times_, key_splines_,
-            EffectiveCalcMode(Tag(), calc_mode_));
-        path_progress =
-            std::strtod(key_point_values[segment.from_index].c_str(), nullptr);
-        if (segment.from_index != segment.to_index) {
-          const double from = std::strtod(
-              key_point_values[segment.from_index].c_str(), nullptr);
-          const double to =
-              std::strtod(key_point_values[segment.to_index].c_str(), nullptr);
-          path_progress = from + (to - from) * segment.local_progress;
-        }
-      }
-      if (!SampleMotionPathCache(motion_path_cache_, path_progress, &sample)) {
-        return false;
-      }
-    } else if (has_mpath || has_path) {
+    if ((has_path || has_mpath) && !has_cached_path)
       return false;
-    } else {
-      const auto motion_values =
-          BuildMotionValueCandidates(values_, from_, to_, by_);
-      if (!SampleMotionValues(motion_values, key_times_, key_splines_,
-                              EffectiveCalcMode(Tag(), calc_mode_),
-                              state.progress, &sample)) {
-        return false;
+    const auto mode = EffectiveCalcMode();
+    const auto motion_values = has_cached_path ? std::vector<std::string>{}
+                                               : Keyframes(underlying, context);
+    auto sample_at = [&](const SrSVGAnimationSample& position,
+                         MotionSample* result) {
+      if (!has_cached_path)
+        return SampleMotionValues(motion_values, key_times_, key_splines_, mode,
+                                  position, result);
+      double progress = position.progress;
+      if (!key_points_.empty()) {
+        const auto segment = ResolveKeyedSegment(
+            position, key_points_.size(), key_times_, key_splines_, mode);
+        const double from = key_points_[segment.from_index];
+        const double to = key_points_[segment.to_index];
+        progress = from + (to - from) * segment.local_progress;
+      } else if (mode == "discrete") {
+        const auto& points = motion_path_cache_.points;
+        const KeyTimes keys{key_times_, points.size(), true};
+        // A referenced path may have been edited since validation.
+        if (!key_times_.empty() && key_times_.size() != keys.count)
+          return false;
+        result->point = points[keys.IndexAt(position)];
+        result->angle = 0;
+        return true;
+      } else if (mode == "spline" && !key_times_.empty()) {
+        // Without keyPoints, Chrome uses keyTimes to select the curve and
+        // applies it to progress along the entire path.
+        const KeyTimes keys{key_times_, key_times_.size(), false};
+        progress =
+            ApplyKeySpline(progress, key_splines_, keys.IndexAt(position));
       }
+      return SampleMotionPathCache(motion_path_cache_, progress, result);
+    };
+    MotionSample sample;
+    if (!sample_at(state, &sample))
+      return false;
+    if (repeats > 0) {
+      MotionSample end;
+      auto endpoint = state;
+      endpoint.progress = 1;
+      if (!sample_at(endpoint, &end))
+        return false;
+      sample.point.x += repeats * end.point.x;
+      sample.point.y += repeats * end.point.y;
     }
     effect->attribute = "transform";
     effect->value = MotionTransform(sample, rotate_);
-    effect->additive = true;
-    effect->transform = true;
+    effect->additive = prepared.additive;
     effect->motion = true;
+    effect->transform = true;
     return true;
   }
 
-  effect->attribute =
-      Tag() == SrSVGTag::kAnimateTransform
-          ? (attribute_name_.empty() ? "transform" : attribute_name_)
-          : attribute_name_;
+  effect->attribute = TargetAttributeName();
   if (effect->attribute.empty()) {
     return false;
   }
   if (effect->attribute == "d" && Tag() != SrSVGTag::kSet) {
-    effect->path_data = MakePathDataValue(state, underlying, &effect->value);
+    effect->path_data =
+        MakePathDataValue(state, underlying, &effect->value, context.path);
   } else {
-    effect->value = MakeValue(state, underlying);
-  }
-  effect->additive = additive_sum_ || (!by_.empty() && from_.empty());
-  effect->transform = Tag() == SrSVGTag::kAnimateTransform;
-  effect->motion = false;
-  if (effect->attribute == "d" && !effect->path_data &&
-      !effect->value.empty()) {
-    std::unique_ptr<SrPathData, decltype(&release_serval_path)> path(
-        make_serval_path(effect->value.c_str(), diagnostic_sink_),
-        release_serval_path);
-    if (!path)
-      return false;
-  }
-  if (effect->transform) {
-    float transform[6];
-    if (!SrSVGNode::TryParseTransform(effect->value.c_str(), transform))
-      return false;
-  } else if (effect->attribute == "stroke-dasharray") {
-    if (!serval_svg_valid_dash_array(effect->value.c_str()))
-      return false;
-  } else if (effect->attribute == "stroke-dashoffset") {
-    SrSVGLength offset;
-    if (!parse_serval_length(effect->value.c_str(), &offset))
-      return false;
-  } else if (IsNumberListAttribute(effect->attribute)) {
-    if (ParseNumberList(effect->value).empty())
-      return false;
-    if (effect->attribute == "viewBox") {
-      SrSVGBox box;
-      if (!parse_serval_view_box(effect->value.c_str(), &box))
-        return false;
+    effect->value = MakeValue(state, repeats, underlying, context);
+    // Discrete values, set and the frozen endpoint bypass interpolation.
+    // SMIL has historically accepted mixed-case color literals even though
+    // presentation attributes use the case-sensitive XML paint parser.
+    if (value_type_ == AnimationValueType::kColor &&
+        !IsValidPaintDeclaration(effect->attribute, effect->value.c_str())) {
+      ColorValue color;
+      if (ParseColorValue(effect->value, &color))
+        effect->value = FormatColorValue(color);
     }
   }
+  effect->color = value_type_ == AnimationValueType::kColor;
+  effect->additive = prepared.additive;
+  effect->transform = Tag() == SrSVGTag::kAnimateTransform;
+  if (!effect->path_data &&
+      (effect->attribute == "d" || effect->transform ||
+       effect->attribute == "stroke-dashoffset" ||
+       value_type_ == AnimationValueType::kNumberList) &&
+      !SrSVGNode::ValidAnimationValue(effect->attribute, effect->value.c_str(),
+                                      effect->additive))
+    return false;
   return effect->path_data || !effect->value.empty();
 }
 
-std::string SrSVGAnimation::MakeValue(const ActiveState& state,
-                                      const std::string& underlying) const {
-  if (Tag() == SrSVGTag::kSet) {
-    if (!to_.empty()) {
-      return to_;
-    }
-    if (!values_.empty()) {
-      return values_.back();
-    }
-    return "";
+// Resolve the underlying value and inherited colors per instance.
+std::vector<std::string> SrSVGAnimation::Keyframes(
+    const std::string& underlying, const SrSVGAnimationContext& context) const {
+  const auto mode = ValueSource();
+  const bool motion = Tag() == SrSVGTag::kAnimateMotion;
+  const auto type = TransformType();
+  auto endpoint = [&](const std::string& value) {
+    return context.ResolveEndpoint(value);
+  };
+  if (mode == Source::kValues) {
+    if (!context.current_color && !context.inherited)
+      return values_;
+    std::vector<std::string> frames;
+    frames.reserve(values_.size());
+    for (const auto& value : values_)
+      frames.push_back(endpoint(value));
+    return frames;
   }
+  if (mode == Source::kFromTo)
+    return {endpoint(from_), endpoint(to_)};
+  if (mode == Source::kFrom)
+    return {endpoint(from_)};
+  if (mode == Source::kTo) {
+    if (motion)
+      return {"0 0", to_};
+    auto to = endpoint(to_);
+    if (type.empty())
+      return {underlying.empty() ? to : underlying, to};
+    auto from = ResolveUnderlyingTransformValue(type, underlying);
+    if (from.empty())
+      from = DefaultTransformFromValue(type, ParseNumberList(to));
+    return {from, to};
+  }
+  if (mode != Source::kFromBy && mode != Source::kBy)
+    return {};
+  auto by = endpoint(by_);
+  // Interpolate the delta before adding it. Clamping the summed endpoint
+  // here would slow down any channel that saturates before the final frame.
+  if (value_type_ == AnimationValueType::kColor)
+    return {"black", by};
+  if (mode == Source::kBy) {
+    auto zero = !type.empty()
+                    ? DefaultTransformFromValue(type, ParseNumberList(by))
+                    : ZeroValueFor(by);
+    if (zero.empty())
+      return {};
+    return {zero, by};
+  }
+  auto from = endpoint(from_);
+  auto to = AddNumericValue(from, by, 1, context, type);
+  if (to.empty())
+    return {};
+  return {from, to};
+}
 
-  const std::string calc_mode = EffectiveCalcMode(Tag(), calc_mode_);
-  if (Tag() == SrSVGTag::kAnimateTransform) {
-    const std::string type =
-        transform_type_.empty() ? "translate" : transform_type_;
-    std::vector<std::string> candidates = values_;
-    if (candidates.empty()) {
-      if (!from_.empty() && !to_.empty()) {
-        candidates = {from_, to_};
-      } else if (!from_.empty() && !by_.empty()) {
-        const std::string to = AddTransformValue(from_, by_);
-        if (!to.empty()) {
-          candidates = {from_, to};
-        }
-      } else if (!to_.empty()) {
-        std::string from = ResolveUnderlyingTransformValue(type, underlying);
-        if (from.empty()) {
-          from = DefaultTransformFromValue(type, ParseNumberList(to_));
-        }
-        if (!from.empty()) {
-          candidates = {from, to_};
-        }
-      } else if (!by_.empty()) {
-        const std::string from =
-            DefaultTransformFromValue(type, ParseNumberList(by_));
-        const std::string to = AddTransformValue(from, by_);
-        if (!from.empty() && !to.empty()) {
-          candidates = {from, to};
-        }
-      } else if (!from_.empty()) {
-        return WrapTransform(type, from_);
-      }
-    }
-    if (candidates.empty()) {
-      return "";
-    }
-    std::vector<double> key_times = key_times_;
-    if (calc_mode == "paced") {
-      key_times = BuildPacedKeyTimes(candidates);
-    }
-    const KeyedSegment segment = ResolveKeyedSegment(
-        state.progress, candidates.size(), key_times, key_splines_, calc_mode);
-    std::string raw = candidates[segment.from_index];
-    if (segment.from_index != segment.to_index) {
-      raw = InterpolateTransformRaw(candidates[segment.from_index],
-                                    candidates[segment.to_index],
-                                    segment.local_progress);
-    }
-    if (accumulate_sum_ && state.repeat_index > 0 && candidates.size() > 1) {
-      const std::string delta =
-          TransformDelta(candidates.front(), candidates.back());
-      const std::string accumulated =
-          AddTransformRaw(raw, delta, static_cast<double>(state.repeat_index));
-      if (!accumulated.empty()) {
-        raw = accumulated;
-      }
-    }
-    return WrapTransform(type, raw);
-  }
+std::string SrSVGAnimation::MakeValue(
+    const SrSVGAnimationSample& state, double repeats,
+    const std::string& underlying, const SrSVGAnimationContext& context) const {
+  if (Tag() == SrSVGTag::kSet)
+    return ValueSource() == Source::kTo ? to_ : values_.back();
 
-  std::vector<std::string> candidates = values_;
-  if (candidates.empty()) {
-    if (!from_.empty() && !to_.empty()) {
-      candidates = {from_, to_};
-    } else if (!from_.empty() && !by_.empty()) {
-      const std::string to = AddNumericValue(from_, by_, 1.0);
-      if (!to.empty()) {
-        candidates = {from_, to};
-      }
-    } else if (!to_.empty()) {
-      candidates = {underlying.empty() ? to_ : underlying, to_};
-    } else if (!by_.empty()) {
-      const std::string zero = ZeroValueFor(by_);
-      if (!zero.empty()) {
-        candidates = {zero, by_};
-      }
-    } else if (!from_.empty()) {
-      return from_;
-    }
-  }
-  if (candidates.empty()) {
+  auto candidates = Keyframes(underlying, context);
+  if (candidates.empty())
     return "";
-  }
-  std::vector<double> key_times = key_times_;
-  if (calc_mode == "paced") {
-    key_times = BuildPacedKeyTimes(candidates);
-  }
-  const KeyedSegment segment = ResolveKeyedSegment(
-      state.progress, candidates.size(), key_times, key_splines_, calc_mode);
+  const auto calc_mode = EffectiveCalcMode();
+  const auto transform = TransformType();
+  const bool color = value_type_ == AnimationValueType::kColor;
+  const KeyedSegment segment =
+      ResolveValueSegment(state, candidates, key_times_, key_splines_,
+                          calc_mode, transform, context);
   std::string value = candidates[segment.from_index];
   if (segment.from_index != segment.to_index) {
-    if (attribute_name_ == "d") {
-      value = InterpolatePathData(candidates[segment.from_index],
-                                  candidates[segment.to_index],
-                                  segment.local_progress, diagnostic_sink_);
-      if (value.empty()) {
-        value = segment.local_progress < 1.0 ? candidates[segment.from_index]
-                                             : candidates[segment.to_index];
-      }
-    } else if (IsNumberListAttribute(attribute_name_)) {
-      value = InterpolateNumberList(candidates[segment.from_index],
-                                    candidates[segment.to_index],
-                                    segment.local_progress);
+    if (!transform.empty() || color ||
+        value_type_ == AnimationValueType::kNumberList) {
+      const auto& from = candidates[segment.from_index];
+      const auto& to = candidates[segment.to_index];
+      value = color ? InterpolateColor(from, to, segment.local_progress)
+                    : InterpolateNumberList(from, to, segment.local_progress,
+                                            transform);
       if (value.empty()) {
         value = segment.local_progress < 1.0 ? candidates[segment.from_index]
                                              : candidates[segment.to_index];
@@ -1854,35 +2094,52 @@ std::string SrSVGAnimation::MakeValue(const ActiveState& state,
     } else {
       value = InterpolateScalar(candidates[segment.from_index],
                                 candidates[segment.to_index],
-                                segment.local_progress);
+                                segment.local_progress, context);
     }
   }
-  if (attribute_name_ != "d" && accumulate_sum_ && state.repeat_index > 0 &&
-      candidates.size() > 1) {
-    std::string delta =
-        DeltaNumericValue(candidates.front(), candidates.back());
-    if (delta.empty() && !by_.empty()) {
-      delta = by_;
-    }
-    const std::string accumulated =
-        AddNumericValue(value, delta, static_cast<double>(state.repeat_index));
-    if (!accumulated.empty()) {
-      value = accumulated;
-    }
+  if (color && ValueSource() == Source::kFromBy) {
+    // Color keyframes interpolate the delta to avoid clamping too early.
+    const auto& from = context.ResolveEndpoint(from_);
+    value = AddColor(from, value, 1);
+    if (repeats > 0)
+      candidates.back() = AddColor(from, candidates.back(), 1);
   }
+  if (repeats > 0 &&
+      (value_type_ != AnimationValueType::kDiscrete || !transform.empty())) {
+    // Each completed iteration contributes its final value, including from.
+    auto accumulated = color ? AddColor(value, candidates.back(), repeats)
+                             : AddNumericValue(value, candidates.back(),
+                                               repeats, context, transform);
+    if (!accumulated.empty())
+      value = std::move(accumulated);
+  }
+  if (!transform.empty())
+    return WrapTransform(transform, value);
   return value;
 }
 
 std::vector<double> SrSVGAnimation::ResolvedTimeSpecSeconds(
-    const std::vector<BeginSpec>& specs, const IDMapper* id_mapper,
-    int depth) const {
-  std::vector<double> resolved;
-  if (depth > 8) {
-    return resolved;
+    TimeList list, const IDMapper* id_mapper, const Syncbase* parent) const {
+  if (list == TimeList::kBegin && !has_begin_)
+    return {0.0};
+  const auto& specs = list == TimeList::kBegin ? begin_specs_ : end_specs_;
+  if (specs.empty())
+    return {};
+  // An end can depend on this track's own begin, directly or via another
+  // track. Keep the static constraints while that end is still unresolved.
+  const auto* resolving_end = list == TimeList::kEnd ? this : nullptr;
+  int depth = 0;
+  for (auto* edge = parent; edge; edge = edge->parent) {
+    if (++depth >= kMaxSyncDepth ||
+        (resolving_end && edge->resolving_end == this)) {
+      id_mapper = nullptr;
+      break;
+    }
   }
+  std::vector<double> resolved;
   for (const auto& spec : specs) {
     if (spec.type == BeginType::kStatic) {
-      resolved.push_back(spec.offset);
+      resolved.push_back(ClockSum(0, spec.offset));
       continue;
     }
     if (!id_mapper || spec.sync_id.empty()) {
@@ -1894,258 +2151,249 @@ std::vector<double> SrSVGAnimation::ResolvedTimeSpecSeconds(
       continue;
     }
     const auto* sync_animation = static_cast<const SrSVGAnimation*>(it->second);
-    const auto sync_begins =
-        sync_animation->ResolvedBeginSecondsList(id_mapper, depth + 1);
-    for (const double sync_begin : sync_begins) {
-      if (std::isinf(sync_begin)) {
-        continue;
-      }
-      double sync_time = sync_begin;
-      if (spec.type == BeginType::kSyncEnd) {
-        const double sync_duration =
-            sync_animation->ResolvedActiveDurationForBegin(
-                sync_begin, id_mapper, depth + 1);
-        if (std::isinf(sync_duration)) {
-          continue;
-        }
-        sync_time += sync_duration;
-      }
-      resolved.push_back(sync_time + spec.offset);
-    }
+    // A negative offset can depend on an interval ending after this sample.
+    const Syncbase sync{spec, resolved, parent, resolving_end};
+    sync_animation->ResolveIntervals(id_mapper, kIndefinite, &sync);
   }
   SortAndUniqueTimes(&resolved);
   return resolved;
 }
 
-std::vector<double> SrSVGAnimation::ResolvedBeginSecondsList(
-    const IDMapper* id_mapper, int depth) const {
-  if (depth > 8) {
-    return {};
-  }
-  if (begin_specs_.empty()) {
-    return has_begin_ ? std::vector<double>{} : std::vector<double>{begin_};
-  }
-  return ResolvedTimeSpecSeconds(begin_specs_, id_mapper, depth);
-}
-
-std::vector<double> SrSVGAnimation::ResolvedEndSecondsList(
-    const IDMapper* id_mapper, int depth) const {
-  if (!has_end_ || depth > 8 || end_specs_.empty()) {
-    return {};
-  }
-  return ResolvedTimeSpecSeconds(end_specs_, id_mapper, depth);
-}
-
-double SrSVGAnimation::ResolvedBeginSeconds(const IDMapper* id_mapper,
-                                            int depth) const {
-  const auto begins = ResolvedBeginSecondsList(id_mapper, depth);
-  return begins.empty() ? std::numeric_limits<double>::infinity()
-                        : begins.front();
-}
-
-double SrSVGAnimation::ResolvedActiveDurationForBegin(double begin,
-                                                      const IDMapper* id_mapper,
-                                                      int depth) const {
-  if (dur_indefinite_) {
-    return std::numeric_limits<double>::infinity();
-  }
-  if (dur_ <= 0.0) {
-    return Tag() == SrSVGTag::kSet ? std::numeric_limits<double>::infinity()
-                                   : 0.0;
-  }
-
-  double active_duration = repeat_indefinite_
-                               ? std::numeric_limits<double>::infinity()
-                               : dur_ * std::max(0.0, repeat_count_);
-  if (active_duration <= 0.0) {
-    active_duration = dur_;
-  }
-  if (has_repeat_dur_) {
-    active_duration = std::min(active_duration, repeat_dur_);
-  } else if (repeat_dur_indefinite_) {
-    active_duration = std::numeric_limits<double>::infinity();
-  }
-  if (has_end_) {
-    const auto ends = ResolvedEndSecondsList(id_mapper, depth + 1);
-    constexpr double kEpsilon = 1e-9;
-    for (const double end : ends) {
-      if (end > begin + kEpsilon) {
-        active_duration = std::min(active_duration, end - begin);
-        break;
-      }
-    }
-  }
-  if (has_min_) {
-    active_duration = std::max(active_duration, min_);
-  }
-  if (has_max_) {
-    active_duration = std::min(active_duration, max_);
-  }
-  return active_duration;
-}
-
-double SrSVGAnimation::ResolvedActiveDuration(const IDMapper* id_mapper,
-                                              int depth) const {
-  const double begin = ResolvedBeginSeconds(id_mapper, depth + 1);
-  if (std::isinf(begin)) {
-    return std::numeric_limits<double>::infinity();
-  }
-  return ResolvedActiveDurationForBegin(begin, id_mapper, depth);
+double SrSVGAnimation::RepeatingDuration() const {
+  const double simple = dur_ > 0 ? dur_ : kIndefinite;
+  if (!repeat_count_ && !repeat_dur_)
+    return simple;
+  // With either repeat attribute present, each omitted limit is unbounded.
+  return std::min(simple * repeat_count_.value_or(kIndefinite),
+                  repeat_dur_.value_or(kIndefinite));
 }
 
 double SrSVGAnimation::LastChangeSeconds(const IDMapper* id_mapper) const {
-  return ResolvedLastChangeSeconds(id_mapper, 0);
+  const auto source = ValueSource();
+  if (source == Source::kNone)
+    return 0;
+  const auto intervals = ResolveIntervals(id_mapper, kIndefinite);
+  if (source != Source::kMotionReference)
+    return intervals.last_change;
+  auto* path = MotionPathTarget(id_mapper, path_href_);
+  if (!path)
+    return 0;
+  if (MatchesMotionKeys(path->path_data()))
+    return intervals.last_change;
+
+  // A frozen path can outlive the animation that produced it. A geometry
+  // track can also supply a matching set of discrete vertices later.
+  double available_until = 0;
+  for (const auto* track : path->animations_) {
+    if (track->TargetAttributeName() == "d" &&
+        track->ValueSource() != Source::kNone)
+      available_until = std::max(
+          available_until,
+          track->ResolveIntervals(id_mapper, kIndefinite).available_until);
+  }
+  return std::min(available_until, intervals.last_change);
 }
 
-double SrSVGAnimation::ResolvedLastChangeSeconds(const IDMapper* id_mapper,
-                                                 int depth) const {
-  if (Tag() == SrSVGTag::kMPath || depth > 8) {
-    return 0.0;
-  }
-  auto begins = ResolvedBeginSecondsList(id_mapper, depth + 1);
-  if (begins.empty()) {
-    return 0.0;
-  }
-  SortAndUniqueTimes(&begins);
-
-  bool accepted_once = false;
-  double accepted_end = -std::numeric_limits<double>::infinity();
-  double last_change = 0.0;
-  constexpr double kEpsilon = 1e-9;
-  for (const double candidate_begin : begins) {
-    if (std::isinf(candidate_begin)) {
-      continue;
+SrSVGAnimation::Intervals SrSVGAnimation::ResolveIntervals(
+    const IDMapper* id_mapper, double until, const Syncbase* sync) const {
+  Intervals result;
+  const double repeating = RepeatingDuration();
+  if (repeating <= 0)
+    return result;
+  const auto begins =
+      ResolvedTimeSpecSeconds(TimeList::kBegin, id_mapper, sync);
+  if (begins.empty())
+    return result;
+  const auto ends = ResolvedTimeSpecSeconds(TimeList::kEnd, id_mapper, sync);
+  const bool valid_bounds = !has_min_ || !has_max_ || min_ <= max_;
+  double active_end = 0;
+  // Accept the next interval before publishing the previous end. A restart
+  // can cut a finite or indefinite interval short.
+  auto finish = [&](double next_begin) {
+    if (result.play_duration <= 0)
+      return;
+    const double end = std::min(active_end, next_begin);
+    if (sync) {
+      const double time =
+          sync->spec.type == BeginType::kSyncBegin ? result.begin : end;
+      if (std::isfinite(time))
+        sync->times.push_back(ClockSum(time, sync->spec.offset));
     }
-    if (restart_ == Restart::kNever && accepted_once) {
+    // A constant effect needs a frame at its start and at a finite end.
+    // An indefinitely repeated finite duration still advances every frame.
+    const bool constant =
+        (Tag() == SrSVGTag::kSet || std::isinf(dur_)) && std::isinf(active_end);
+    result.last_change =
+        std::max(result.last_change, constant ? result.begin : end);
+    result.available_until =
+        freeze_ ? kIndefinite : std::min(result.play_end, next_begin);
+  };
+  auto next_end = ends.begin();
+  for (double begin : begins) {
+    if (!std::isfinite(begin) || begin > until)
       break;
-    }
-    if (restart_ == Restart::kWhenNotActive && accepted_once &&
-        candidate_begin < accepted_end - kEpsilon) {
-      continue;
-    }
-
-    double candidate_end = candidate_begin;
-    if (Tag() == SrSVGTag::kSet &&
-        (dur_indefinite_ || (dur_ <= 0.0 && !has_end_))) {
-      candidate_end = candidate_begin;
-    } else if (dur_indefinite_) {
-      return std::numeric_limits<double>::infinity();
-    } else if (dur_ <= 0.0) {
-      continue;
-    } else {
-      const double candidate_duration =
-          ResolvedActiveDurationForBegin(candidate_begin, id_mapper, depth + 1);
-      if (std::isinf(candidate_duration)) {
-        return std::numeric_limits<double>::infinity();
-      }
-      if (candidate_duration <= 0.0) {
+    if (result.play_duration > 0) {
+      if (restart_ == Restart::kNever)
+        break;
+      if (restart_ == Restart::kWhenNotActive && begin < active_end)
         continue;
-      }
-      candidate_end = candidate_begin + candidate_duration;
     }
-
-    accepted_once = true;
-    accepted_end = candidate_end;
-    last_change = std::max(last_change, candidate_end);
+    double duration = repeating;
+    if (!ends.empty()) {
+      // Starts are sorted. Skip expired ends and an end already used by
+      // the previous interval at this exact restart boundary.
+      const bool at_previous_end =
+          result.play_duration > 0 && active_end == begin;
+      while (next_end != ends.end() &&
+             (*next_end < begin || (at_previous_end && *next_end == begin)))
+        ++next_end;
+      if (next_end == ends.end())
+        break;
+      duration = std::min(duration, *next_end - begin);
+    }
+    if (valid_bounds && has_min_)
+      duration = std::max(duration, min_);
+    if (valid_bounds && has_max_)
+      duration = std::min(duration, max_);
+    if (duration <= 0)
+      continue;
+    finish(begin);
+    result.begin = begin;
+    // min extends the active interval for restart and syncbase timing.
+    // After the last repeat, fill determines what remains visible.
+    active_end = ClockSum(begin, duration);
+    result.play_duration = std::min(duration, repeating);
+    result.play_end =
+        duration > repeating ? ClockSum(begin, repeating) : active_end;
   }
-  return last_change > 0.0 ? last_change : 0.0;
+  finish(kIndefinite);
+  return result;
 }
 
 bool SrSVGAnimation::ActiveStateAt(double seconds, const IDMapper* id_mapper,
-                                   ActiveState* state) const {
-  if (!state) {
+                                   SrSVGAnimationSample* state) const {
+  if (!std::isfinite(seconds))
     return false;
-  }
-  auto begins = ResolvedBeginSecondsList(id_mapper, 0);
-  if (begins.empty()) {
+  const auto interval = ResolveIntervals(id_mapper, seconds);
+  if (interval.play_duration <= 0 || seconds < interval.begin)
     return false;
-  }
-  SortAndUniqueTimes(&begins);
-  if (Tag() == SrSVGTag::kSet && dur_ <= 0.0 && !has_end_) {
-    const auto first_begin = begins.front();
-    if (seconds < first_begin) {
-      return false;
-    }
-    state->progress = 1.0;
+  const bool finished = seconds >= interval.play_end;
+  if (finished && !freeze_)
+    return false;
+  state->track = this;
+  state->begin = interval.begin;
+  state->frozen = finished;
+  state->time = finished ? interval.play_end : seconds;
+  if (Tag() == SrSVGTag::kSet) {
+    state->progress = 1;
     return true;
   }
-  if (dur_indefinite_) {
-    const auto first_begin = begins.front();
-    if (seconds < first_begin) {
-      return false;
-    }
-    state->progress = Tag() == SrSVGTag::kSet ? 1.0 : 0.0;
-    return Tag() == SrSVGTag::kSet;
-  }
-  if (dur_ <= 0.0) {
+  if (dur_ <= 0)
     return false;
-  }
-
-  bool has_interval = false;
-  double selected_begin = 0.0;
-  double selected_duration = 0.0;
-  double accepted_end = -std::numeric_limits<double>::infinity();
-  bool accepted_once = false;
-  constexpr double kEpsilon = 1e-9;
-  for (const double candidate_begin : begins) {
-    if (candidate_begin > seconds + kEpsilon) {
-      break;
-    }
-    const double candidate_duration =
-        ResolvedActiveDurationForBegin(candidate_begin, id_mapper, 0);
-    if (candidate_duration <= 0.0) {
-      continue;
-    }
-    if (restart_ == Restart::kNever && accepted_once) {
-      break;
-    }
-    if (restart_ == Restart::kWhenNotActive && accepted_once &&
-        candidate_begin < accepted_end - kEpsilon) {
-      continue;
-    }
-    accepted_once = true;
-    accepted_end = std::isinf(candidate_duration)
-                       ? std::numeric_limits<double>::infinity()
-                       : candidate_begin + candidate_duration;
-    selected_begin = candidate_begin;
-    selected_duration = candidate_duration;
-    has_interval = true;
-    if (restart_ == Restart::kNever) {
-      break;
-    }
-  }
-  if (!has_interval || seconds < selected_begin) {
-    return false;
-  }
-
-  const double elapsed = seconds - selected_begin;
-  if (!std::isfinite(elapsed))
-    return false;
-  const double active_duration = selected_duration;
-  if (elapsed >= active_duration) {
-    if (!freeze_) {
-      return false;
-    }
-    const double frozen_elapsed = std::max(0.0, active_duration);
-    const double repeats =
-        std::max(0.0, std::ceil(frozen_elapsed / dur_) - 1.0);
-    if (!std::isfinite(repeats) || repeats >= std::ldexp(1.0, 64))
-      return false;
-    state->repeat_index = static_cast<uint64_t>(repeats);
-    const double iteration_time = std::fmod(frozen_elapsed, dur_);
-    state->progress =
-        iteration_time == 0.0 ? 1.0 : Clamp01(iteration_time / dur_);
-    state->frozen = true;
+  if (std::isinf(dur_)) {
+    state->progress = 0;
     return true;
   }
-  const double iteration_time = std::fmod(elapsed, dur_);
-  const double repeats = std::max(0.0, std::floor(elapsed / dur_));
-  if (!std::isfinite(repeats) || repeats >= std::ldexp(1.0, 64))
+  const double elapsed =
+      finished ? interval.play_duration : seconds - interval.begin;
+  const double iterations = elapsed / dur_;
+  if (!std::isfinite(iterations) || iterations >= std::ldexp(1.0, 64))
     return false;
-  state->repeat_index = static_cast<uint64_t>(repeats);
-  state->progress = Clamp01(iteration_time / dur_);
-  state->frozen = false;
+  if (finished || interval.play_duration > dur_) {
+    // At a repeat boundary, playback starts the next iteration but a frozen
+    // animation keeps the preceding iteration's last frame. Compare absolute
+    // times because subtracting a delayed begin can lose precision.
+    const double whole = std::round(iterations);
+    const double tolerance = std::min(1e-9, kClockRoundoff * whole);
+    if (whole > 0 &&
+        (state->time == ClockSum(interval.begin, whole * dur_) ||
+         (finished && std::abs(iterations - whole) <= tolerance))) {
+      state->repeat_index = static_cast<uint64_t>(whole) - (finished ? 1 : 0);
+      state->progress = finished ? 1 : 0;
+      return true;
+    }
+  }
+  state->repeat_index = static_cast<uint64_t>(iterations);
+  state->progress = iterations - std::floor(iterations);
   return true;
+}
+
+void SrSVGAnimation::OrderSamples(std::vector<SrSVGAnimationSample>& samples,
+                                  const IDMapper* ids) {
+  // Attribute dependencies come first. Within each pass the most recently
+  // begun interval composes last. Binding already provides document order.
+  auto before = [](const auto& a, const auto& b) {
+    return a.pass != b.pass ? a.pass < b.pass : a.begin < b.begin;
+  };
+  if (!std::is_sorted(samples.begin(), samples.end(), before))
+    std::stable_sort(samples.begin(), samples.end(), before);
+  if (!ids)
+    return;
+
+  // Equal starts have one exception to document order: a syncbase precedes
+  // its dependent. Resolve those edges separately, since a partial order is
+  // not a valid comparator for stable_sort.
+  for (auto first = samples.begin(); first != samples.end();) {
+    auto last = first + 1;
+    while (last != samples.end() && !before(*first, *last))
+      ++last;
+    if (last - first > 1)
+      OrderSimultaneous(&*first, last - first, *ids);
+    first = last;
+  }
+}
+
+void SrSVGAnimation::OrderSimultaneous(SrSVGAnimationSample* group,
+                                       size_t count, const IDMapper& ids) {
+  // A sync chain can cross targets or unbound timing elements. Only order
+  // tracks that actually compete for the same attribute on this target.
+  std::unordered_map<const SrSVGAnimation*, std::vector<size_t>> dependents;
+  for (size_t i = count; i-- > 0;) {
+    const auto* dependent = group[i].track;
+    if (!dependent->has_begin_)
+      continue;
+    std::unordered_set<const SrSVGAnimation*> visited;
+    auto collect = [&](auto&& self, const SrSVGAnimation* track,
+                       int depth) -> void {
+      if (depth >= kMaxSyncDepth)
+        return;
+      for (const auto& spec : track->begin_specs_) {
+        if (spec.type != BeginType::kSyncBegin || spec.offset != 0)
+          continue;
+        auto it = ids.find(spec.sync_id);
+        if (it == ids.end() || !it->second ||
+            !IsAnimationTag(it->second->Tag()))
+          continue;
+        const auto* base = static_cast<const SrSVGAnimation*>(it->second);
+        if (!visited.insert(base).second)
+          continue;
+        if (base->TargetAttributeName() == dependent->TargetAttributeName())
+          dependents[base].push_back(i);
+        self(self, base, depth + 1);
+      }
+    };
+    collect(collect, dependent, 0);
+  }
+  if (dependents.empty())
+    return;
+  // Fill from the highest priority down. Visit each interval once, even
+  // when multiple begin specs form a diamond or a cycle.
+  std::vector<SrSVGAnimationSample> ordered(count);
+  size_t out = count;
+  auto emit = [&](auto&& self, size_t index, int depth) -> void {
+    const auto sample = group[index];
+    if (!sample.track)
+      return;
+    group[index].track = nullptr;
+    auto it = dependents.find(sample.track);
+    if (depth < kMaxSyncDepth && it != dependents.end())
+      for (size_t child : it->second)
+        self(self, child, depth + 1);
+    ordered[--out] = sample;
+  };
+  for (size_t i = count; i-- > 0;)
+    emit(emit, i, 0);
+  std::copy(ordered.begin(), ordered.end(), group);
 }
 
 }  // namespace element

@@ -315,6 +315,46 @@ public class ExampleInstrumentedTest {
   }
 
   @Test
+  public void smilFillRule_switchesAndRestoresWithDefaultFill() {
+    String content =
+        "<svg viewBox='0 0 100 100'>"
+        + "<path d='M5 5H95V95H5ZM20 20H80V80H20Z'>"
+        + "<animate attributeName='fill-rule' values='nonzero;evenodd' "
+        + "dur='2s'/></path></svg>";
+    Rect viewPort = new Rect(0, 0, 100, 100);
+    try (SVGRender.SVGSession session =
+             new SVGRender().createSession(content)) {
+      assertTrue(session.isValid());
+      for (double time : new double[] {0.5, 1.0, 1.5, 2.0, 1.0, 0.0}) {
+        Bitmap frame = renderFrame(session, viewPort, time);
+        assertEquals("outer ring at t=" + time, Color.BLACK,
+                     frame.getPixel(10, 50));
+        assertEquals("center at t=" + time,
+                     time >= 1 && time < 2 ? Color.TRANSPARENT : Color.BLACK,
+                     frame.getPixel(50, 50));
+        frame.recycle();
+      }
+    }
+  }
+
+  @Test
+  public void defaultFill_preservesFillRuleAndOpacity() {
+    String content =
+        "<svg viewBox='0 0 100 100'>"
+        + "<path fill-rule='evenodd' d='M5 5H95V95H5ZM20 20H80V80H20Z'/>"
+        + "<rect x='30' y='30' width='20' height='20' fill-opacity='.5'/>"
+        + "<rect x='50' y='50' width='20' height='20' fill='none'/></svg>";
+    Rect viewPort = new Rect(0, 0, 100, 100);
+    Bitmap output = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888);
+    new Canvas(output).drawPicture(
+        new SVGRender().renderPictureWithResult(content, viewPort).picture);
+    assertEquals(Color.BLACK, output.getPixel(10, 50));
+    assertEquals(Color.TRANSPARENT, output.getPixel(60, 60));
+    assertEquals(Color.argb(128, 0, 0, 0), output.getPixel(40, 40));
+    output.recycle();
+  }
+
+  @Test
   public void smilAttributeMatrix_rendersExpectedSamplesAtFixedTimes()
       throws IOException {
     Context appContext =

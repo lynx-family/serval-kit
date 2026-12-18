@@ -7,7 +7,11 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "element/SrSVGNode.h"
@@ -22,7 +26,11 @@ struct SrSVGMotionPathCache {
   uint32_t n_ops{0};
   uint32_t n_args{0};
   uint64_t hash{0};
-  std::vector<double> coordinates;
+  struct Point {
+    double x{0.0};
+    double y{0.0};
+  };
+  std::vector<Point> points;
   std::vector<double> cumulative_lengths;
   double total_length{0.0};
 };
@@ -35,15 +43,112 @@ struct SrSVGPathPairCache {
   bool compatible{false};
 };
 
-class SrSVGAnimation final : public SrSVGNodeBase {
+// The interval that contributes to one frame, including a frozen interval.
+// Repetitions advance the simple time without changing the interval's begin.
+struct SrSVGAnimationSample {
+  const SrSVGAnimation* track{nullptr};
+  double begin{0};
+  double time{0};
+  double progress{0};
+  uint64_t repeat_index{0};
+  bool frozen{false};
+  int pass{0};
+
+  bool ReachedKey(double key) const;
+};
+
+// Extra inputs for a single sample. None of these pointers are retained.
+struct SrSVGAnimationContext {
+  const SrPathData* path{nullptr};
+  const std::string* current_color{nullptr};
+  const std::string* inherited{nullptr};
+  const SrSVGAnimationSample* timing{nullptr};
+  const SrSVGRenderContext* lengths{nullptr};
+  SrSVGLengthType axis{SR_SVG_LENGTH_TYPE_NUMERIC};
+  float percentage_origin{0};
+
+  const std::string& ResolveEndpoint(const std::string& value) const;
+};
+
+// Only authored parameters are copied when staging an edit. Node identity,
+// document links and the owning path caches always stay with the live track.
+class SrSVGAnimationDeclarations {
+ protected:
+  enum class BeginType {
+    kStatic,
+    kSyncBegin,
+    kSyncEnd,
+  };
+  enum class Restart {
+    kAlways,
+    kWhenNotActive,
+    kNever,
+  };
+  struct BeginSpec {
+    BeginType type{BeginType::kStatic};
+    std::string sync_id;
+    double offset{0.0};
+  };
+
+  std::string attribute_name_;
+  AnimationValueType value_type_{AnimationValueType::kDiscrete};
+  bool has_href_{false};
+  bool has_xlink_href_{false};
+  std::string xlink_href_;
+  std::string target_href_;
+  std::string from_;
+  std::string to_;
+  std::string by_;
+  std::vector<std::string> values_;
+  std::vector<double> key_times_;
+  std::vector<double> key_points_;
+  std::vector<double> key_splines_;
+  bool invalid_values_{false};
+  bool invalid_key_times_{false};
+  bool invalid_key_points_{false};
+  bool invalid_key_splines_{false};
+  std::string transform_type_;
+  std::string path_href_;
+  std::string path_;
+  std::string rotate_;
+  std::string calc_mode_;
+  // Omitted and explicit indefinite durations both hold progress at zero.
+  double dur_{std::numeric_limits<double>::infinity()};
+  std::optional<double> repeat_dur_;
+  std::optional<double> repeat_count_;
+  double min_{0.0};
+  double max_{0.0};
+  std::vector<BeginSpec> begin_specs_;
+  bool has_begin_{false};
+  bool has_min_{false};
+  bool has_max_{false};
+  bool freeze_{false};
+  bool additive_sum_{false};
+  bool accumulate_sum_{false};
+  Restart restart_{Restart::kAlways};
+  std::vector<BeginSpec> end_specs_;
+};
+
+class SrSVGAnimation final : public SrSVGNodeBase,
+                             private SrSVGAnimationDeclarations {
+  friend class parser::SrSVGDOM;
+  friend class SrSVGNode;
+  friend class SrSVGStop;
+  friend struct SrSVGAnimationSample;
+
  public:
   struct Effect {
     std::string attribute;
     std::string value;
     const SrPathData* path_data{nullptr};
     bool additive{false};
+    bool color{false};
     bool transform{false};
     bool motion{false};
+
+    // Graphics and gradient stops share the same additive composition.
+    void Compose(const std::string& underlying,
+                 const SrSVGAnimationContext& context = {});
   };
 
   static SrSVGAnimation* MakeAnimate() {
@@ -71,8 +176,11 @@ class SrSVGAnimation final : public SrSVGNodeBase {
   // Failure clears effect. path_data is borrowed until the next evaluation or
   // attribute update, or until this animation is destroyed.
   bool Evaluate(double seconds, const IDMapper* id_mapper,
-                const std::string& underlying, Effect* effect) const;
+                const std::string& underlying, Effect* effect) const {
+    return Evaluate(seconds, id_mapper, underlying, effect, {});
+  }
   double LastChangeSeconds(const IDMapper* id_mapper) const;
+  bool HasTargetHref() const { return has_href_ || has_xlink_href_; }
   const std::string& TargetHref() const { return target_href_; }
   std::string TargetAttributeName() const {
     if (Tag() == SrSVGTag::kAnimateMotion) {
@@ -87,102 +195,142 @@ class SrSVGAnimation final : public SrSVGNodeBase {
  private:
   explicit SrSVGAnimation(SrSVGTag tag) : SrSVGNodeBase(tag) {}
 
-  struct ActiveState {
-    double progress{0.0};
-    uint64_t repeat_index{0};
-    bool frozen{false};
+  enum class Source {
+    kNone,
+    kValues,
+    kFromTo,
+    kTo,
+    kFromBy,
+    kBy,
+    kFrom,
+    kPath,
+    kMotionReference
   };
-  enum class BeginType {
-    kStatic,
-    kSyncBegin,
-    kSyncEnd,
-  };
-  enum class Restart {
-    kAlways,
-    kWhenNotActive,
-    kNever,
-  };
-  struct BeginSpec {
-    BeginType type{BeginType::kStatic};
-    std::string sync_id;
-    double offset{0.0};
-  };
+  // An absent result rejects the edit. kNone is a valid, incomplete track.
+  std::optional<Source> ResolveSource(SrSVGParseError* error) const;
+  struct PreparedSource {
+    Source mode;
+    bool valid;
+    bool additive{false};
+    bool needs_inherited{false};
+    bool needs_color{false};
+    bool instance_dependent{false};
 
+    bool UsesFrom() const {
+      return mode == Source::kFrom || mode == Source::kFromBy ||
+             mode == Source::kFromTo;
+    }
+    bool UsesTo() const {
+      return mode == Source::kTo || mode == Source::kFromTo;
+    }
+    bool UsesBy() const {
+      return mode == Source::kBy || mode == Source::kFromBy;
+    }
+  };
+  PreparedSource PrepareSource() const;
+  Source ValueSource() const { return PrepareSource().mode; }
+  bool CanAdd(const std::string& from, const std::string& by) const;
+  std::string TransformType() const;
+  std::string_view EffectiveCalcMode() const;
+  bool HasValidKeys() const;
+  static uint32_t MotionVertexCount(const SrPathData* path);
+  bool MatchesMotionKeys(const SrPathData* path) const;
+  void BindTarget(const SrSVGNodeBase* target);
+  std::optional<SrSVGTag> target_tag_;
+  mutable std::optional<PreparedSource> source_;
+
+  bool Evaluate(double seconds, const IDMapper* id_mapper,
+                const std::string& underlying, Effect* effect,
+                const SrSVGAnimationContext& context) const;
   bool EvaluateValue(double seconds, const IDMapper* id_mapper,
-                     const std::string& underlying, Effect* effect) const;
-  std::string MakeValue(const ActiveState& state,
-                        const std::string& underlying) const;
-  const SrPathData* MakePathDataValue(const ActiveState& state,
+                     const std::string& underlying, Effect* effect,
+                     const SrSVGAnimationContext& context) const;
+  std::vector<std::string> Keyframes(
+      const std::string& underlying,
+      const SrSVGAnimationContext& context) const;
+  std::string MakeValue(const SrSVGAnimationSample& state, double repeats,
+                        const std::string& underlying,
+                        const SrSVGAnimationContext& context) const;
+  const SrPathData* MakePathDataValue(const SrSVGAnimationSample& state,
                                       const std::string& underlying,
-                                      std::string* fallback_value) const;
+                                      std::string* fallback_value,
+                                      const SrPathData* sampled_path) const;
   bool ActiveStateAt(double seconds, const IDMapper* id_mapper,
-                     ActiveState* state) const;
+                     SrSVGAnimationSample* state) const;
+  static void OrderSamples(std::vector<SrSVGAnimationSample>& samples,
+                           const IDMapper* ids);
+  static void OrderSimultaneous(SrSVGAnimationSample* group, size_t count,
+                                const IDMapper& ids);
+
+  // Select the properties for this phase before resolving syncbases. Keep
+  // timing and value evaluation separate so a to/by track sees lower layers.
+  template <typename Select, typename Apply>
+  static void ForEachSample(const std::vector<SrSVGAnimation*>& tracks,
+                            double seconds, const IDMapper* ids, Select select,
+                            Apply apply) {
+    std::vector<SrSVGAnimationSample> samples;
+    for (const auto* track : tracks) {
+      SrSVGAnimationSample sample;
+      sample.pass = select(track);
+      if (sample.pass < 0 || track->ValueSource() == Source::kNone ||
+          !track->ActiveStateAt(seconds, ids, &sample))
+        continue;
+      if (tracks.size() == 1)
+        return apply(sample);
+      if (samples.empty())
+        samples.reserve(tracks.size());
+      samples.push_back(sample);
+    }
+    OrderSamples(samples, ids);
+    for (const auto& sample : samples)
+      apply(sample);
+  }
   void ResetCaches() const;
   void ResetMotionPathCache() const;
   void ResetPathDataCaches() const;
+  bool BuildMotionPathCache(SrSVGMotionPathCache cache,
+                            const SrPathData* path_data) const;
   bool EnsureMotionPathCacheForPathString(const std::string& path) const;
   bool EnsureMotionPathCacheForPathData(const std::string& source_key,
                                         const SrPathData* path_data) const;
   const SrSVGPathPairCache* EnsurePathPairCache(const std::string& from,
                                                 const std::string& to) const;
-  const SrPathData* InterpolateCachedPathData(const std::string& from,
-                                              const std::string& to,
-                                              double progress) const;
-  void ParseBegin(const char* value);
-  void ParseEnd(const char* value);
-  void ParseTimeSpecList(const char* value, std::vector<BeginSpec>* specs,
-                         double* earliest_static) const;
-  std::vector<double> ResolvedTimeSpecSeconds(
-      const std::vector<BeginSpec>& specs, const IDMapper* id_mapper,
-      int depth) const;
-  std::vector<double> ResolvedBeginSecondsList(const IDMapper* id_mapper,
-                                               int depth) const;
-  std::vector<double> ResolvedEndSecondsList(const IDMapper* id_mapper,
-                                             int depth) const;
-  double ResolvedBeginSeconds(const IDMapper* id_mapper, int depth) const;
-  double ResolvedActiveDurationForBegin(double begin, const IDMapper* id_mapper,
-                                        int depth) const;
-  double ResolvedActiveDuration(const IDMapper* id_mapper, int depth) const;
-  double ResolvedLastChangeSeconds(const IDMapper* id_mapper, int depth) const;
+  const SrPathData* InterpolateCachedPathData(
+      const std::string& from, const std::string& to, double progress,
+      const SrPathData* sampled_path = nullptr) const;
+  enum class ParseMode { kXml, kBatch };
+  bool ParseAttribute(const char* name, const char* value, ParseMode mode);
+  using Changes = std::unordered_map<std::string, std::optional<std::string>>;
+  bool Stage(const SrSVGAnimation& track, const Changes& changes);
+  bool ValidUpdate(const Changes& changes, bool valid_target,
+                   const IDMapper* ids) const;
+  void Commit(SrSVGAnimation&& candidate);
+  bool ValidEndpoint(const std::string& value, bool delta = false,
+                     SrSVGParseError* error = nullptr) const;
+  static bool ParseTimeSpecList(const char* value,
+                                std::vector<BeginSpec>& specs);
+  enum class TimeList { kBegin, kEnd };
+  struct Syncbase {
+    const BeginSpec& spec;
+    std::vector<double>& times;
+    const Syncbase* parent;
+    const SrSVGAnimation* resolving_end;
+  };
+  std::vector<double> ResolvedTimeSpecSeconds(TimeList list,
+                                              const IDMapper* id_mapper,
+                                              const Syncbase* parent) const;
+  double RepeatingDuration() const;
+  struct Intervals {
+    double begin = 0;
+    double play_duration = 0;
+    double play_end = 0;
+    double last_change = 0;
+    double available_until = 0;
+  };
+  Intervals ResolveIntervals(const IDMapper* id_mapper, double until,
+                             const Syncbase* sync = nullptr) const;
 
-  std::string attribute_name_;
-  std::string target_href_;
-  std::string from_;
-  std::string to_;
-  std::string by_;
-  std::vector<std::string> values_;
-  std::vector<double> key_times_;
-  std::vector<double> key_points_;
-  std::vector<double> key_splines_;
-  bool invalid_key_times_{false};
-  bool invalid_key_points_{false};
-  bool invalid_key_splines_{false};
-  std::string transform_type_;
-  std::string path_href_;
-  std::string path_;
-  std::string rotate_;
-  std::string calc_mode_;
-  double begin_{0.0};
-  double dur_{0.0};
-  double end_{0.0};
-  double repeat_dur_{0.0};
-  double min_{0.0};
-  double max_{0.0};
-  std::vector<BeginSpec> begin_specs_;
-  bool has_begin_{false};
-  bool dur_indefinite_{false};
-  bool repeat_indefinite_{false};
-  bool repeat_dur_indefinite_{false};
-  double repeat_count_{1.0};
-  bool has_end_{false};
-  bool has_repeat_dur_{false};
-  bool has_min_{false};
-  bool has_max_{false};
-  bool freeze_{false};
-  bool additive_sum_{false};
-  bool accumulate_sum_{false};
-  Restart restart_{Restart::kAlways};
-  std::vector<BeginSpec> end_specs_;
+  void SetHref(const char* name, const char* value);
   mutable SrSVGMotionPathCache motion_path_cache_;
   mutable std::vector<SrSVGPathPairCache> path_pair_caches_;
   mutable SrPathData* interpolated_path_cache_{nullptr};

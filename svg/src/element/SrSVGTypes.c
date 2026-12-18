@@ -620,6 +620,8 @@ static float length_size_for_type(const SrSVGRenderContext* render_context,
     }
     case SR_SVG_LENGTH_TYPE_NUMERIC:
       return 1.f;
+    case SR_SVG_LENGTH_TYPE_FONT:
+      return render_context->font_size;
   }
   return .0f;
 }

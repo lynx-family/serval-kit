@@ -23,19 +23,13 @@ class SrSVGLinearGradient : public SrSVGContainer {
   }
 
  private:
-  SrSVGLinearGradient() : SrSVGContainer(SrSVGTag::kLinearGradient) {
-    StoreAttribute("x1", "0");
-    StoreAttribute("y1", "0");
-    StoreAttribute("x2", "1");
-    StoreAttribute("y2", "0");
-    StoreAttribute("gradientTransform", "matrix(1 0 0 1 0 0)");
-  }
+  SrSVGLinearGradient() : SrSVGContainer(SrSVGTag::kLinearGradient) {}
   float gradient_transform_[6]{1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
   SrSVGObjectBoundingBoxUnitType gradient_units_{
       SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX};
   GradientSpread spread_method_{pad};
   SrSVGLength x1_{0};
-  SrSVGLength x2_{1.0};
+  SrSVGLength x2_{100.f, SR_SVG_UNITS_PERCENTAGE};
   SrSVGLength y1_{0};
   SrSVGLength y2_{0};
 };

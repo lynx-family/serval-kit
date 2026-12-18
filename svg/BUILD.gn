@@ -50,7 +50,7 @@ source_set("serval-svg") {
     "include/parser/SrXMLParser.h",
     "include/parser/SrXMLParserError.h",
     "include/renderer/SrSVGAnimatedRenderer.h",
-    "include/renderer/SrSVGAnimationState.h",
+    "include/renderer/SrSVGPlaybackState.h",
     "include/utils/SrSVGArc.h",
     "include/utils/SrSVGMath.h",
     "include/utils/SrSVGNumber.h",

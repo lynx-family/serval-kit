@@ -35,19 +35,9 @@ bool SrSVGMask::ParseAndSetAttribute(const char* name, const char* value) {
     mask_is_luminance_ = strcmp(value, "alpha") != 0;
     return true;
   } else if (strcmp(name, "maskUnits") == 0) {
-    if (strcmp(value, "objectBoundingBox") == 0) {
-      mask_units_ = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
-    } else {
-      mask_units_ = SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE;
-    }
-    return true;
+    return ParseCoordinateUnits(value, mask_units_);
   } else if (strcmp(name, "maskContentUnits") == 0) {
-    if (strcmp(value, "objectBoundingBox") == 0) {
-      mask_content_units_ = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
-    } else {
-      mask_content_units_ = SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE;
-    }
-    return true;
+    return ParseCoordinateUnits(value, mask_content_units_);
   } else if (strcmp(name, "x") == 0) {
     return ParseLengthAttribute(value, x_);
   } else if (strcmp(name, "y") == 0) {

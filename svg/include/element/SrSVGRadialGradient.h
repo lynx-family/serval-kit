@@ -5,6 +5,8 @@
 #ifndef SVG_INCLUDE_ELEMENT_SRSVGRADIALGRADIENT_H_
 #define SVG_INCLUDE_ELEMENT_SRSVGRADIALGRADIENT_H_
 
+#include <string>
+
 #include "element/SrSVGContainer.h"
 #include "element/SrSVGNode.h"
 #include "element/SrSVGShape.h"
@@ -23,16 +25,12 @@ class SrSVGRadialGradient : public SrSVGContainer {
   }
 
  private:
-  SrSVGRadialGradient() : SrSVGContainer(SrSVGTag::kRadialGradient) {
-    StoreAttribute("cx", "0.5");
-    StoreAttribute("cy", "0.5");
-    StoreAttribute("r", "0.5");
-    StoreAttribute("gradientTransform", "matrix(1 0 0 1 0 0)");
-  }
+  void ClearAnimatedAttribute(const std::string& name) override;
+  SrSVGRadialGradient() : SrSVGContainer(SrSVGTag::kRadialGradient) {}
   float gradient_transform_[6]{1.f, 0.f, 0.f, 1.f, 0.f, 0.f};
-  SrSVGLength r_{0.5, SR_SVG_UNITS_NUMBER};
-  SrSVGLength cx_{0.5, SR_SVG_UNITS_NUMBER};
-  SrSVGLength cy_{0.5, SR_SVG_UNITS_NUMBER};
+  SrSVGLength r_{50.f, SR_SVG_UNITS_PERCENTAGE};
+  SrSVGLength cx_{50.f, SR_SVG_UNITS_PERCENTAGE};
+  SrSVGLength cy_{50.f, SR_SVG_UNITS_PERCENTAGE};
   SrSVGLength fx_{0., SR_SVG_UNITS_UNKNOWN};
   SrSVGLength fy_{0., SR_SVG_UNITS_UNKNOWN};
   GradientSpread spread_method_{pad};

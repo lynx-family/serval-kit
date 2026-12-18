@@ -27,6 +27,8 @@ std::vector<SrSVGMarkerPosition> SrMarkerPositions(const SrSVGNodeBase& shape,
                                                    SrSVGRenderContext context);
 
 class SrSVGMarker : public SrSVGContainer {
+  friend class SrSVGNode;
+
  public:
   struct ResolvedMarkers {
     std::array<SrSVGMarker*, 3> nodes{};
@@ -37,6 +39,9 @@ class SrSVGMarker : public SrSVGContainer {
 
   static SrSVGMarker* Make() { return new SrSVGMarker(); }
   bool ParseAndSetAttribute(const char* name, const char* value) override;
+  static bool IsValidMarkerAttribute(const char* name, const char* value) {
+    return SrSVGMarker().ParseAndSetAttribute(name, value);
+  }
   static bool ParseReference(const char* value,
                              std::optional<std::string>* reference);
   static ResolvedMarkers ResolveMarkers(const SrSVGNode& shape,
@@ -53,6 +58,7 @@ class SrSVGMarker : public SrSVGContainer {
   };
 
   SrSVGMarker() : SrSVGContainer(SrSVGTag::kMarker) {}
+  bool ResolveViewport(SrSVGRenderContext& context) const;
   void RenderInstance(canvas::SrCanvas* canvas, SrSVGRenderContext context,
                       const SrSVGMarkerPosition& position, bool is_start,
                       const SrSVGRenderState& state,

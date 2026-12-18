@@ -108,9 +108,9 @@ class SrAndroidCanvas : public canvas::SrCanvas {
   JavaLocalRef<jobject> MakeStopModel(const SrStop& stop);
   void Draw(JavaLocalRef<jobject>& path_ref,
             const SrSVGRenderState& render_state);
-  bool RenderPatternFill(JavaLocalRef<jobject>& path_ref,
+  void RenderPatternFill(JavaLocalRef<jobject>& path_ref,
                          const SrSVGRenderState& render_state, const char* iri);
-  bool RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
+  void RenderPatternStroke(JavaLocalRef<jobject>& path_ref,
                            const SrSVGRenderState& render_state,
                            const char* iri);
   void RenderPatternTiles(JavaLocalRef<jobject>& clip_path_ref,

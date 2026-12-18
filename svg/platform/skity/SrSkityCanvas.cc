@@ -795,21 +795,16 @@ void SrSkityCanvas::RenderPatternTiles(
   active_pattern_ids_.erase(resolved_pattern.id);
 }
 
-bool SrSkityCanvas::RenderPatternFill(const ::skity::Path& path,
+void SrSkityCanvas::RenderPatternFill(const ::skity::Path& path,
                                       const SrSVGRenderState& render_state,
                                       const char* iri) {
-  if (!current_render_context_ || !iri || iri[0] != '#' ||
-      !element::IsPatternIri(iri, *current_render_context_)) {
-    return false;
-  }
-
   ::skity::Rect path_bounds = path.GetBounds();
   SrSVGBox bounds{path_bounds.X(), path_bounds.Y(), path_bounds.Width(),
                   path_bounds.Height()};
   element::ResolvedPattern resolved_pattern;
   if (!element::ResolvePatternFromIri(iri, *current_render_context_, bounds,
                                       active_pattern_ids_, &resolved_pattern)) {
-    return false;
+    return;
   }
 
   Save();
@@ -817,18 +812,13 @@ bool SrSkityCanvas::RenderPatternFill(const ::skity::Path& path,
   ClipPath(&clip_path, render_state.fill_rule);
   RenderPatternTiles(resolved_pattern, bounds);
   Restore();
-  return true;
 }
 
-bool SrSkityCanvas::RenderPatternStroke(const ::skity::Path& path,
+void SrSkityCanvas::RenderPatternStroke(const ::skity::Path& path,
                                         const SrSVGRenderState& render_state,
                                         const char* iri) {
-  if (!current_render_context_ || !iri || iri[0] != '#' ||
-      !render_state.stroke || !FloatsLarger(render_state.stroke_width, 0.f) ||
-      !element::IsPatternIri(iri, *current_render_context_)) {
-    return false;
-  }
-
+  if (!FloatsLarger(render_state.stroke_width, 0.f))
+    return;
   ::skity::Rect path_bounds = path.GetBounds();
   SrSVGBox object_bounds{path_bounds.X(), path_bounds.Y(), path_bounds.Width(),
                          path_bounds.Height()};
@@ -836,7 +826,7 @@ bool SrSkityCanvas::RenderPatternStroke(const ::skity::Path& path,
   if (!element::ResolvePatternFromIri(iri, *current_render_context_,
                                       object_bounds, active_pattern_ids_,
                                       &resolved_pattern)) {
-    return false;
+    return;
   }
 
   SrSVGStrokeCap stroke_line_cap = SR_SVG_STROKE_CAP_BUTT;
@@ -875,7 +865,7 @@ bool SrSkityCanvas::RenderPatternStroke(const ::skity::Path& path,
       stroke_line_join, stroke_miter_limit, stroke_dash_offset, dash_array,
       dash_array_length);
   if (!stroke_clip_path) {
-    return false;
+    return;
   }
 
   SrSVGBox pattern_bounds = stroke_clip_path->GetBounds();
@@ -893,7 +883,6 @@ bool SrSkityCanvas::RenderPatternStroke(const ::skity::Path& path,
   }
   RenderPatternTiles(resolved_pattern, pattern_bounds);
   Restore();
-  return true;
 }
 
 bool SrSkityCanvas::DrawNonScalingStroke(::skity::Path& path,
@@ -966,25 +955,24 @@ void SrSkityCanvas::DrawPathWithRenderState(
 
   if (render_state.fill &&
       render_state.fill->type != SrSVGPaintType::SERVAL_PAINT_NONE) {
-    const bool rendered_pattern_fill =
-        render_state.fill->type == SrSVGPaintType::SERVAL_PAINT_IRI &&
-        RenderPatternFill(path, render_state, render_state.fill->content.iri);
-    const bool has_gradient_fill =
-        render_state.fill->type == SrSVGPaintType::SERVAL_PAINT_IRI &&
-        (lg_models_.find(render_state.fill->content.iri) != lg_models_.end() ||
-         rg_models_.find(render_state.fill->content.iri) != rg_models_.end());
-    if (!rendered_pattern_fill) {
-      if (render_state.fill->type != SrSVGPaintType::SERVAL_PAINT_IRI ||
-          has_gradient_fill) {
-        ::skity::Path clipped_path;
-        const auto& fill_path =
-            !active_pattern_ids_.empty() &&
-                    ClipOversizedPatternFill(canvas_, path, &clipped_path)
-                ? clipped_path
-                : path;
-        canvas_->DrawPath(
-            fill_path, ConvertToPaint(render_state, path.GetBounds(), false));
-      }
+    const char* iri = render_state.fill->type == SERVAL_PAINT_IRI
+                          ? render_state.fill->content.iri
+                          : nullptr;
+    // Resolve the current resource type before consulting the gradient cache.
+    // A pattern with an empty tile still owns its ID.
+    if (iri && current_render_context_ &&
+        element::IsPatternIri(iri, *current_render_context_)) {
+      RenderPatternFill(path, render_state, iri);
+    } else if (render_state.fill->type != SERVAL_PAINT_IRI ||
+               (iri && (lg_models_.count(iri) || rg_models_.count(iri)))) {
+      ::skity::Path clipped_path;
+      const auto& fill_path =
+          !active_pattern_ids_.empty() &&
+                  ClipOversizedPatternFill(canvas_, path, &clipped_path)
+              ? clipped_path
+              : path;
+      canvas_->DrawPath(fill_path,
+                        ConvertToPaint(render_state, path.GetBounds(), false));
     }
   }
   if (render_state.stroke &&
@@ -995,10 +983,7 @@ void SrSkityCanvas::DrawPathWithRenderState(
         element::IsPatternIri(render_state.stroke->content.iri,
                               *current_render_context_);
     if (is_pattern_stroke) {
-      if (RenderPatternStroke(path, render_state,
-                              render_state.stroke->content.iri)) {
-        return;
-      }
+      RenderPatternStroke(path, render_state, render_state.stroke->content.iri);
       return;
     }
     if (DrawNonScalingStroke(path, render_state)) {
@@ -1125,7 +1110,9 @@ void SrSkityCanvas::UpdateLinearGradient(
     const std::vector<SrStop>& stops,
     SrSVGObjectBoundingBoxUnitType bounding_box_type) {
   if (strlen(id)) {
-    lg_models_[std::string("#") + id] = canvas::LinearGradientModel(
+    const auto key = std::string("#") + id;
+    rg_models_.erase(key);
+    lg_models_[key] = canvas::LinearGradientModel(
         spread, x1, x2, y1, y2, gradient_transform, stops, bounding_box_type);
   }
 }
@@ -1136,9 +1123,11 @@ void SrSkityCanvas::UpdateRadialGradient(
     float fy, const std::vector<SrStop>& stops,
     SrSVGObjectBoundingBoxUnitType bounding_box_type) {
   if (strlen(id)) {
-    rg_models_[std::string("#") + id] = canvas::RadialGradientModel(
-        spread, cx, cy, fr, fx, fy, gradient_transform, stops,
-        bounding_box_type);
+    const auto key = std::string("#") + id;
+    lg_models_.erase(key);
+    rg_models_[key] = canvas::RadialGradientModel(spread, cx, cy, fr, fx, fy,
+                                                  gradient_transform, stops,
+                                                  bounding_box_type);
   }
 }
 
@@ -1290,49 +1279,47 @@ std::shared_ptr<::skity::Shader> ConvertToRadialGradientShader(
     paint.SetStrokeWidth(render_state.stroke_width);
   }
 
-  auto do_paint = [&](SrSVGPaint* sr_paint) {
-    if (sr_paint) {
-      if (sr_paint->type == SrSVGPaintType::SERVAL_PAINT_COLOR) {
-        uint32_t color = sr_paint->content.color.color;
-        uint32_t color_alpha = (color >> 24) & 0xFF;
-        color_alpha = static_cast<uint32_t>(color_alpha * alpha);
-        color = (color & 0x00FFFFFF) | (color_alpha << 24);
-
-        if (is_stroke) {
-          paint.SetStrokeColor(color);
-        } else {
-          paint.SetFillColor(color);
-        }
-      } else if (sr_paint->type == SrSVGPaintType::SERVAL_PAINT_IRI) {
-        do {
-          auto ret_l = lg_models_.find(sr_paint->content.iri);
-          if (ret_l != lg_models_.end()) {
-            auto shader = ConvertToLinearGradientShader(ret_l->second, bound);
-            if (shader && shader_transform) {
-              shader->SetLocalMatrix(CreateAffineMatrix(shader_transform) *
-                                     shader->GetLocalMatrix());
-            }
-            paint.SetShader(shader);
-            break;
-          }
-
-          auto ret_r = rg_models_.find(sr_paint->content.iri);
-          if (ret_r != rg_models_.end()) {
-            auto shader = ConvertToRadialGradientShader(ret_r->second, bound);
-            if (shader && shader_transform) {
-              shader->SetLocalMatrix(CreateAffineMatrix(shader_transform) *
-                                     shader->GetLocalMatrix());
-            }
-            paint.SetShader(shader);
-            break;
-          }
-        } while (false);
-      }
-    }
+  auto set_color = [&](uint32_t color, float opacity) {
+    uint32_t a = static_cast<uint32_t>((color >> 24) * opacity);
+    color = (color & 0x00FFFFFF) | (a << 24);
+    if (is_stroke)
+      paint.SetStrokeColor(color);
+    else
+      paint.SetFillColor(color);
   };
+  const auto* source = is_stroke ? render_state.stroke : render_state.fill;
+  if (source && source->type == SERVAL_PAINT_COLOR) {
+    set_color(source->content.color.color, alpha);
+  } else if (source && source->type == SERVAL_PAINT_IRI &&
+             source->content.iri) {
+    const char* iri = source->content.iri;
+    const canvas::GradientModel* gradient = nullptr;
+    std::shared_ptr<::skity::Shader> shader;
+    if (auto it = lg_models_.find(iri); it != lg_models_.end()) {
+      gradient = &it->second;
+      if (gradient->stop_size() >= 2)
+        shader = ConvertToLinearGradientShader(it->second, bound);
+    } else if (auto it = rg_models_.find(iri); it != rg_models_.end()) {
+      gradient = &it->second;
+      if (gradient->stop_size() >= 2)
+        shader = ConvertToRadialGradientShader(it->second, bound);
+    }
+    if (shader) {
+      if (shader_transform)
+        shader->SetLocalMatrix(CreateAffineMatrix(shader_transform) *
+                               shader->GetLocalMatrix());
+      paint.SetShader(shader);
+    } else if (gradient && gradient->stop_size() == 1) {
+      const auto& stop = gradient->stops_.front();
+      set_color(stop.stopColor.color,
+                alpha * ClampUnitFloat(stop.stopOpacity.value));
+    } else {
+      // A null shader otherwise leaves Skity's default black paint active.
+      set_color(::skity::Color_TRANSPARENT, 0.f);
+    }
+  }
 
   if (is_stroke) {
-    do_paint(render_state.stroke);
     if (render_state.stroke_state) {
       paint.SetStrokeCap(
           ConvertStrokeCap(render_state.stroke_state->stroke_line_cap));
@@ -1351,8 +1338,6 @@ std::shared_ptr<::skity::Shader> ConvertToRadialGradientShader(
             render_state.stroke_state->stroke_dash_offset));
       }
     }
-  } else {
-    do_paint(render_state.fill);
   }
 
   if (blend_mode_override_) {

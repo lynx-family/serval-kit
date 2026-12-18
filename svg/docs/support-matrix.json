@@ -57,8 +57,8 @@
         "preserveAspectRatio"
       ],
       "partially_supported_attributes": {
-        "width": "Root width is commonly present in input SVG, but the renderer uses the external viewport context instead of parsing svg@width.",
-        "height": "Root height is commonly present in input SVG, but the renderer uses the external viewport context instead of parsing svg@height.",
+        "width": "The host controls root output size. Nested svg width resolves against the parent user space and defaults to 100%.",
+        "height": "The host controls root output size. Nested svg height resolves against the parent user space and defaults to 100%.",
         "opacity": "Container opacity is inherited into children instead of using isolated group compositing."
       },
       "unsupported_attributes": {},
@@ -630,6 +630,8 @@
       },
       "supported_attributes": [
         "id",
+        "color",
+        "stop-color",
         "gradientTransform",
         "spreadMethod",
         "x1",
@@ -654,6 +656,8 @@
       },
       "supported_attributes": [
         "id",
+        "color",
+        "stop-color",
         "gradientTransform",
         "gradientUnits",
         "spreadMethod",
@@ -711,13 +715,16 @@
       },
       "supported_attributes": [
         "offset",
+        "color",
         "stop-color",
         "stop-opacity",
         "style"
       ],
       "partially_supported_attributes": {},
       "unsupported_attributes": {},
-      "caveats": []
+      "caveats": [
+        "Stops default to black. currentColor uses the stop's effective color. Explicit inherit reads the gradient's stop-color."
+      ]
     },
     "clipPath": {
       "support": "supported",
@@ -944,7 +951,7 @@
       "supported_attributes": [],
       "partially_supported_attributes": {},
       "unsupported_attributes": {
-        "flood-color": "Flood color is captured in the shared FilterModel but no backend executes feFlood yet.",
+        "flood-color": "The shared filter model resolves flood-color including currentColor. No backend executes feFlood.",
         "flood-opacity": "Flood opacity is captured in the shared FilterModel but no backend executes feFlood yet.",
         "in": "Filter input graph selection is captured in the shared FilterModel but no backend executes feFlood yet.",
         "result": "Filter result chaining is captured in the shared FilterModel but no backend executes feFlood yet.",

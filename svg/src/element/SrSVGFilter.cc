@@ -131,29 +131,20 @@ std::string ResolveResultName(const SrSVGFilterPrimitive& primitive,
 
 bool SrSVGFilter::ParseAndSetAttribute(const char* name, const char* value) {
   if (strcmp(name, "x") == 0) {
-    parse_serval_length(value, &x_);
+    return ParseLengthAttribute(value, x_);
   } else if (strcmp(name, "y") == 0) {
-    parse_serval_length(value, &y_);
+    return ParseLengthAttribute(value, y_);
   } else if (strcmp(name, "width") == 0) {
     return ParseLengthAttribute(value, width_);
   } else if (strcmp(name, "height") == 0) {
     return ParseLengthAttribute(value, height_);
   } else if (strcmp(name, "filterUnits") == 0) {
-    if (strcmp(value, "userSpaceOnUse") == 0) {
-      filter_units_ = SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE;
-    } else if (strcmp(value, "objectBoundingBox") == 0) {
-      filter_units_ = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
-    }
+    return ParseCoordinateUnits(value, filter_units_);
   } else if (strcmp(name, "primitiveUnits") == 0) {
-    if (strcmp(value, "userSpaceOnUse") == 0) {
-      primitive_units_ = SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE;
-    } else if (strcmp(value, "objectBoundingBox") == 0) {
-      primitive_units_ = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
-    }
+    return ParseCoordinateUnits(value, primitive_units_);
   } else {
     return SrSVGContainer::ParseAndSetAttribute(name, value);
   }
-  return true;
 }
 
 SrSVGBox SrSVGFilter::ResolveFilterRegion(
@@ -296,11 +287,17 @@ bool SrSVGFilter::BuildFilterModel(const SrSVGBox& object_bounds,
         auto* flood = static_cast<SrSVGFeFlood*>(child);
         primitive_model.type = canvas::SrFilterPrimitiveType::kFlood;
         primitive_model.flood_opacity = flood->flood_opacity();
-        if (flood->flood_color() &&
-            flood->flood_color()->type == SERVAL_PAINT_COLOR &&
-            flood->flood_color()->content.color.type == SERVAL_COLOR) {
-          primitive_model.flood_color =
-              flood->flood_color()->content.color.color;
+        const auto* paint = flood->flood_color();
+        if (paint && paint->type == SERVAL_PAINT_COLOR) {
+          const auto& color = paint->content.color;
+          if (color.type == SERVAL_CURRENT_COLOR) {
+            const auto fallback = context.has_default_color
+                                      ? context.default_color
+                                      : NSVG_RGB(0, 0, 0);
+            primitive_model.flood_color = DefinitionColor(flood, fallback);
+          } else if (color.type == SERVAL_COLOR) {
+            primitive_model.flood_color = color.color;
+          }
         }
         break;
       }

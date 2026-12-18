@@ -17,6 +17,8 @@ namespace svg {
 namespace element {
 
 class SrSVGStop : public SrSVGNodeBase {
+  friend class parser::SrSVGDOM;
+
  public:
   static SrSVGStop* Make() { return new SrSVGStop(); }
   bool ParseAndSetAttribute(const char* name, const char* value) override;
@@ -25,6 +27,7 @@ class SrSVGStop : public SrSVGNodeBase {
   bool HasAnimations() const override { return !animations_.empty(); }
   void ApplyAnimations(double seconds, const IDMapper* id_mapper) override;
   void RestoreAnimatedAttributes() override;
+  SrStop Resolve(SrSVGRenderContext& context) const;
   float offset(SrSVGRenderContext& context) const;
   float opacity(SrSVGRenderContext& context) const;
 
@@ -37,17 +40,23 @@ class SrSVGStop : public SrSVGNodeBase {
     stop_.offset = (SrSVGLength){.value = 0.f, .unit = SR_SVG_UNITS_NUMBER};
     stop_.stopColor = make_serval_color("black");
   }
-  void RestoreAnimatedAttribute(const std::string& name,
-                                const std::optional<std::string>& base_value);
   void ClearAnimatedAttribute(const std::string& name);
+  void ApplyAnimationTracks(double seconds, const IDMapper* id_mapper,
+                            uint32_t default_color);
+  uint32_t ResolveStopColor(bool inherited, uint32_t default_color) const;
 
  public:
   SrStop stop_;
 
  private:
   std::unordered_map<std::string, std::string> base_attributes_;
-  std::unordered_map<std::string, std::optional<std::string>>
-      animated_attributes_;
+  bool inherit_stop_color_{false};
+  struct SavedStop {
+    SrStop stop;
+    bool inherit_stop_color;
+    std::optional<SrSVGColor> color;
+  };
+  std::optional<SavedStop> saved_stop_;
   std::vector<SrSVGAnimation*> animations_;
 };
 

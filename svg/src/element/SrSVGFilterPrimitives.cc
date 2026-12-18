@@ -13,16 +13,23 @@ namespace serval {
 namespace svg {
 namespace element {
 
-namespace {
-bool ParseUnitless(const char* value, float* out) {
-  SrSVGLength length;
-  if (!parse_serval_length(value, &length) ||
-      length.unit != SR_SVG_UNITS_NUMBER)
-    return false;
-  *out = length.value;
-  return true;
+void SrSVGFilterPrimitive::ClearAnimatedAttribute(const std::string& name) {
+  // Unset bounds use the primitive's default region. Zero clips it away.
+  if (name == "x")
+    x_.reset();
+  else if (name == "y")
+    y_.reset();
+  else if (name == "width")
+    width_.reset();
+  else if (name == "height")
+    height_.reset();
+  else if (name == "in")
+    in_.clear();
+  else if (name == "result")
+    result_.clear();
+  else
+    SrSVGNode::ClearAnimatedAttribute(name);
 }
-}  // namespace
 
 bool SrSVGFilterPrimitive::ParseAndSetAttribute(const char* name,
                                                 const char* value) {
@@ -44,43 +51,75 @@ bool SrSVGFilterPrimitive::ParseAndSetAttribute(const char* name,
   return true;
 }
 
+bool SrSVGFeGaussianBlur::ParseDeviation(const char* value, float& out_x,
+                                         float& out_y) {
+  auto cursor = SrSVGCursor(value, strlen(value));
+  SrSVGCursorSpaces(&cursor);
+  float x, y;
+  if (!SrSVGParseCoordinate(&cursor, &x, nullptr) || x < 0.f)
+    return false;
+  const char* end = cursor.pos;
+  SrSVGCursorSpaces(&cursor);
+  const bool comma = SrSVGCursorConsume(&cursor, ',');
+  SrSVGCursorSpaces(&cursor);
+  y = x;
+  if (comma || !SrSVGCursorEnd(&cursor)) {
+    if (cursor.pos == end || !SrSVGParseCoordinate(&cursor, &y, nullptr) ||
+        y < 0.f)
+      return false;
+    SrSVGCursorSpaces(&cursor);
+    if (!SrSVGCursorEnd(&cursor))
+      return false;
+  }
+  out_x = x;
+  out_y = y;
+  return true;
+}
+
 bool SrSVGFeGaussianBlur::ParseAndSetAttribute(const char* name,
                                                const char* value) {
-  if (strcmp(name, "stdDeviation") == 0) {
-    auto cursor = SrSVGCursor(value, strlen(value));
-    SrSVGCursorSpaces(&cursor);
-    float x, y;
-    if (!SrSVGParseCoordinate(&cursor, &x, nullptr) || x < 0.f)
-      return false;
-    const char* end = cursor.pos;
-    SrSVGCursorSpaces(&cursor);
-    const bool comma = SrSVGCursorConsume(&cursor, ',');
-    SrSVGCursorSpaces(&cursor);
-    y = x;
-    if (comma || !SrSVGCursorEnd(&cursor)) {
-      if (cursor.pos == end || !SrSVGParseCoordinate(&cursor, &y, nullptr) ||
-          y < 0.f)
-        return false;
-      SrSVGCursorSpaces(&cursor);
-      if (!SrSVGCursorEnd(&cursor))
-        return false;
-    }
-    std_deviation_x_ = x;
-    std_deviation_y_ = y;
+  if (!strcmp(name, "stdDeviation"))
+    return ParseDeviation(value, std_deviation_x_, std_deviation_y_);
+  return SrSVGFilterPrimitive::ParseAndSetAttribute(name, value);
+}
+
+bool SrSVGFeOffset::ParseAndSetAttribute(const char* name, const char* value) {
+  if (strcmp(name, "dx") == 0) {
+    return ParseNumberAttribute(value, &dx_);
+  } else if (strcmp(name, "dy") == 0) {
+    return ParseNumberAttribute(value, &dy_);
   } else {
     return SrSVGFilterPrimitive::ParseAndSetAttribute(name, value);
   }
   return true;
 }
 
-bool SrSVGFeOffset::ParseAndSetAttribute(const char* name, const char* value) {
-  if (strcmp(name, "dx") == 0) {
-    return ParseUnitless(value, &dx_);
-  } else if (strcmp(name, "dy") == 0) {
-    return ParseUnitless(value, &dy_);
-  } else {
-    return SrSVGFilterPrimitive::ParseAndSetAttribute(name, value);
+bool SrSVGFeColorMatrix::ParseValues(const char* value,
+                                     std::vector<float>* out) {
+  float values[20];
+  size_t count = 0;
+  auto cursor = SrSVGCursor(value, strlen(value));
+  SrSVGCursorSpaces(&cursor);
+  while (!SrSVGCursorEnd(&cursor)) {
+    if (count == 20 || !SrSVGParseCoordinate(&cursor, &values[count], nullptr))
+      return false;
+    ++count;
+    const char* end = cursor.pos;
+    SrSVGCursorSpaces(&cursor);
+    if (SrSVGCursorEnd(&cursor))
+      break;
+    if (SrSVGCursorConsume(&cursor, ',')) {
+      SrSVGCursorSpaces(&cursor);
+      if (SrSVGCursorEnd(&cursor))
+        return false;
+    } else if (end == cursor.pos) {
+      return false;
+    }
   }
+  if (count != 0 && count != 1 && count != 20)
+    return false;
+  if (out)
+    out->assign(values, values + count);
   return true;
 }
 
@@ -89,30 +128,7 @@ bool SrSVGFeColorMatrix::ParseAndSetAttribute(const char* name,
   if (strcmp(name, "type") == 0) {
     type_ = value;
   } else if (strcmp(name, "values") == 0) {
-    float values[20];
-    size_t count = 0;
-    auto cursor = SrSVGCursor(value, strlen(value));
-    SrSVGCursorSpaces(&cursor);
-    while (!SrSVGCursorEnd(&cursor)) {
-      if (count == 20 ||
-          !SrSVGParseCoordinate(&cursor, &values[count], nullptr))
-        return false;
-      ++count;
-      const char* end = cursor.pos;
-      SrSVGCursorSpaces(&cursor);
-      if (SrSVGCursorEnd(&cursor))
-        break;
-      if (SrSVGCursorConsume(&cursor, ',')) {
-        SrSVGCursorSpaces(&cursor);
-        if (SrSVGCursorEnd(&cursor))
-          return false;
-      } else if (end == cursor.pos) {
-        return false;
-      }
-    }
-    if (count != 0 && count != 1 && count != 20)
-      return false;
-    values_.assign(values, values + count);
+    return ParseValues(value, &values_);
   } else {
     return SrSVGFilterPrimitive::ParseAndSetAttribute(name, value);
   }
@@ -126,13 +142,13 @@ bool SrSVGFeComposite::ParseAndSetAttribute(const char* name,
   } else if (strcmp(name, "operator") == 0) {
     operator_ = value;
   } else if (strcmp(name, "k1") == 0) {
-    return ParseUnitless(value, &k1_);
+    return ParseNumberAttribute(value, &k1_);
   } else if (strcmp(name, "k2") == 0) {
-    return ParseUnitless(value, &k2_);
+    return ParseNumberAttribute(value, &k2_);
   } else if (strcmp(name, "k3") == 0) {
-    return ParseUnitless(value, &k3_);
+    return ParseNumberAttribute(value, &k3_);
   } else if (strcmp(name, "k4") == 0) {
-    return ParseUnitless(value, &k4_);
+    return ParseNumberAttribute(value, &k4_);
   } else {
     return SrSVGFilterPrimitive::ParseAndSetAttribute(name, value);
   }
@@ -150,6 +166,15 @@ bool SrSVGFeBlend::ParseAndSetAttribute(const char* name, const char* value) {
   return true;
 }
 
+void SrSVGFeFlood::ClearAnimatedAttribute(const std::string& name) {
+  if (name == "flood-color") {
+    release_serval_paint(flood_color_);
+    flood_color_ = nullptr;
+  } else {
+    SrSVGFilterPrimitive::ClearAnimatedAttribute(name);
+  }
+}
+
 bool SrSVGFeFlood::ParseAndSetAttribute(const char* name, const char* value) {
   if (strcmp(name, "flood-color") == 0) {
     auto* paint = make_serval_paint(value);
@@ -158,14 +183,10 @@ bool SrSVGFeFlood::ParseAndSetAttribute(const char* name, const char* value) {
     release_serval_paint(flood_color_);
     flood_color_ = paint;
   } else if (strcmp(name, "flood-opacity") == 0) {
-    SrSVGLength opacity;
-    if (!parse_serval_length(value, &opacity))
+    float opacity;
+    if (!ParseNumberAttribute(value, &opacity, true))
       return false;
-    if (opacity.unit == SR_SVG_UNITS_PERCENTAGE)
-      opacity.value /= 100.f;
-    else if (opacity.unit != SR_SVG_UNITS_NUMBER)
-      return false;
-    flood_opacity_ = std::clamp(opacity.value, 0.f, 1.f);
+    flood_opacity_ = std::clamp(opacity, 0.f, 1.f);
   } else {
     return SrSVGFilterPrimitive::ParseAndSetAttribute(name, value);
   }

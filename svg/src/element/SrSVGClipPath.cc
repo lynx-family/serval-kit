@@ -14,18 +14,14 @@ void SrSVGClipPath::OnRender(canvas::SrCanvas*, SrSVGRenderContext&) {
 
 bool SrSVGClipPath::ParseAndSetAttribute(const char* name, const char* value) {
   if (strcmp(name, "clipPathUnits") == 0) {
-    if (strcmp(value, "objectBoundingBox") == 0) {
-      clip_path_units_ = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
-    } else {
-      clip_path_units_ = SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE;
-    }
-    return true;
+    return ParseCoordinateUnits(value, clip_path_units_);
   } else if (strcmp(name, "clip-rule") == 0) {
     if (strcmp(value, "evenodd") == 0) {
       clip_rule_ = SR_SVG_EO_FILL;
     } else {
       clip_rule_ = SR_SVG_FILL;
     }
+    return true;
   }
   return SrSVGContainer::ParseAndSetAttribute(name, value);
 }

@@ -24,6 +24,7 @@ class SrSVGFilterPrimitive : public SrSVGNode {
   const std::optional<SrSVGLength>& height() const { return height_; }
 
  protected:
+  void ClearAnimatedAttribute(const std::string& name) override;
   explicit SrSVGFilterPrimitive(SrSVGTag t) : SrSVGNode(t) {}
   std::string result_;
   std::string in_;
@@ -37,6 +38,7 @@ class SrSVGFeGaussianBlur : public SrSVGFilterPrimitive {
  public:
   static SrSVGFeGaussianBlur* Make() { return new SrSVGFeGaussianBlur(); }
   bool ParseAndSetAttribute(const char* name, const char* value) override;
+  static bool ParseDeviation(const char* value, float& x, float& y);
   float std_deviation_x() const { return std_deviation_x_; }
   float std_deviation_y() const { return std_deviation_y_; }
 
@@ -63,6 +65,7 @@ class SrSVGFeColorMatrix : public SrSVGFilterPrimitive {
  public:
   static SrSVGFeColorMatrix* Make() { return new SrSVGFeColorMatrix(); }
   bool ParseAndSetAttribute(const char* name, const char* value) override;
+  static bool ParseValues(const char* value, std::vector<float>* out);
   const std::vector<float>& values() const { return values_; }
   const std::string& type() const { return type_; }
 
@@ -116,6 +119,7 @@ class SrSVGFeFlood : public SrSVGFilterPrimitive {
   float flood_opacity() const { return flood_opacity_; }
 
  private:
+  void ClearAnimatedAttribute(const std::string& name) override;
   SrSVGFeFlood() : SrSVGFilterPrimitive(SrSVGTag::kFeFlood) {}
   SrSVGPaint* flood_color_{nullptr};
   float flood_opacity_{1.f};

@@ -11,13 +11,22 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
 #include "SrSVGTypes.h"
 #include "canvas/SrCanvas.h"
 
+struct SrSVGParseError;
+
 namespace serval::svg {
+
+namespace parser {
+class SrSVGDOM;
+struct SrSVGXmlAttributes;
+struct SrSVGTraversalState;
+}  // namespace parser
 
 namespace canvas {
 class SrCanvas;
@@ -26,6 +35,8 @@ class SrCanvas;
 namespace element {
 
 class SrSVGAnimation;
+struct SrSVGAnimationContext;
+class SrSVGContainer;
 class SrSVGNodeBase;
 
 using IDMapper = std::unordered_map<std::string, SrSVGNodeBase*>;
@@ -69,6 +80,9 @@ enum class SrSVGTag {
 };
 
 class SrSVGNodeBase {
+  friend class parser::SrSVGDOM;
+  friend struct parser::SrSVGXmlAttributes;
+
  public:
   virtual ~SrSVGNodeBase() = default;
   void Render(canvas::SrCanvas* canvas, SrSVGRenderContext& context);
@@ -80,6 +94,7 @@ class SrSVGNodeBase {
     diagnostic_sink_ = diagnostic_sink;
   }
   virtual void AppendChild(SrSVGNodeBase*) {}
+  SrSVGContainer* AsContainer();
   virtual std::unique_ptr<canvas::Path> AsPath(
       canvas::PathFactory* path_factory, SrSVGRenderContext* context,
       bool include_transform = true) const {
@@ -88,8 +103,6 @@ class SrSVGNodeBase {
   virtual bool IsSVGNode() const { return false; }
   SrSVGTag Tag() const { return tag_; }
   const std::string& Id() const { return id_; }
-  bool HasClickEvent() const { return !click_event_.empty(); }
-  const std::string& ClickEvent() const { return click_event_; }
   virtual void StoreAttribute(const char* name, const char* value) {}
   virtual void AddAnimation(SrSVGAnimation*) {}
   virtual bool HasAnimations() const { return false; }
@@ -103,7 +116,7 @@ class SrSVGNodeBase {
   }
   virtual bool OnPrepareToRender(canvas::SrCanvas* canvas,
                                  SrSVGRenderContext& context) const {
-    return false;
+    return true;
   }
   // Attribute setters retain their default or current value if parsing fails.
   enum class LengthRange { kAny, kNonNegative };
@@ -117,20 +130,47 @@ class SrSVGNodeBase {
     out = length;
     return true;
   }
+  static bool ParseNumberAttribute(const char* value, float* out,
+                                   bool allow_percent = false);
+  static bool ParseCoordinateUnits(const char* value,
+                                   SrSVGObjectBoundingBoxUnitType& units);
+  static bool ParseFillRule(const char* value, SrSVGFillRule& out);
+  static uint32_t DefinitionColor(const SrSVGNodeBase* node, uint32_t fallback);
+  static const char* InitialValue(SrSVGTag tag, std::string_view name);
+  static bool IsValidPaintDeclaration(std::string_view name, const char* value);
   void ParseStyle(const char* str);
   bool ParseNameValue(const char* start, const char* end);
 
  public:
+  // The document parent also exists for definitions, stops and SMIL tracks
+  // that do not occur in their parent's paint list.
+  SrSVGNodeBase* authored_parent_{nullptr};
   std::optional<SrSVGColor> color_;
   std::optional<SrSVGColor> inherit_color_;
   const SrSVGDiagnosticSink* diagnostic_sink_{nullptr};
 
  protected:
   std::string id_;
-  std::string click_event_;
 
  private:
+  // Only the parser and DOM commit base values. Samples and restoration
+  // use the typed setter without replacing a declaration.
+  enum class AttributeSource { kXml, kInlineStyle, kDynamic };
+  bool SetBaseAttribute(const char* name, const char* value,
+                        AttributeSource source);
   SrSVGTag tag_;
+};
+
+// Composition supported by a presentation attribute. Motion and typed
+// transform animations supply their own vector operations.
+enum class AnimationValueType {
+  kDiscrete,
+  kScalar,
+  kFraction,
+  kColor,
+  kFilterParameters,
+  kNumberList,
+  kPath
 };
 
 enum class SrSVGTransformBox {
@@ -140,34 +180,123 @@ enum class SrSVGTransformBox {
 };
 
 class SrSVGNode : public SrSVGNodeBase {
+  friend class parser::SrSVGDOM;
+  friend class SrSVGAnimation;
+  friend class SrSVGStop;
+  friend class SrSVGNodeBase;
   using MarkerReferences = std::array<std::optional<std::string>, 3>;
+
+  // A sample keeps the parsed base of the first write, even when multiple
+  // tracks compose on one field. Resource snapshots own the displaced data.
+  template <typename T>
+  struct SavedField {
+    T* field;
+    T base;
+    void Swap() { std::swap(*field, base); }
+  };
+  template <typename T, void (*Release)(T*)>
+  struct SavedResource {
+    T** field;
+    std::unique_ptr<T, decltype(Release)> base;
+    explicit SavedResource(T*& slot)
+        : field(&slot), base(std::exchange(slot, nullptr), Release) {}
+    void Swap() { base.reset(std::exchange(*field, base.release())); }
+  };
+  struct SavedTransform {
+    float* field;
+    std::array<float, 6> base;
+    void Swap();
+  };
+  struct SavedDashes {
+    SrSVGNode* node;
+    bool present;
+    std::vector<float> base;
+    void Swap();
+  };
+  // Keep the sampled text and the original field to restore after rendering.
+  struct AnimatedAttributeState {
+    std::string text;
+    std::variant<std::monostate, SavedField<SrSVGLength>,
+                 SavedField<std::optional<SrSVGLength>>,
+                 SavedField<std::optional<SrSVGColor>>,
+                 SavedField<std::optional<float>>,
+                 SavedField<std::optional<bool>>,
+                 SavedField<std::optional<SrSVGStrokeCap>>,
+                 SavedField<std::optional<SrSVGStrokeJoin>>,
+                 SavedField<SrSVGTransformBox>, SavedTransform, SavedDashes,
+                 SavedResource<SrSVGPaint, release_serval_paint>,
+                 SavedResource<SrPathData, release_serval_path>>
+        original;
+    bool Swap();
+  };
+
+  using AnimatedAttribute =
+      std::variant<AnimatedAttributeState, MarkerReferences, std::monostate>;
+  // Only animated targets need this storage. Motion is supplemental to
+  // the element transform and never changes its underlying value.
+  struct AnimationFrameState {
+    std::unordered_map<std::string, AnimatedAttribute> attributes;
+    std::optional<std::array<float, 6>> motion;
+  };
+
+  // Resource references can change the percentage basis without changing
+  // the definition's inheritance parent.
+  class ScopedInstanceResampling {
+   public:
+    ScopedInstanceResampling(SrSVGNode& node,
+                             const SrSVGRenderContext& context);
+    ~ScopedInstanceResampling();
+    ScopedInstanceResampling(const ScopedInstanceResampling&) = delete;
+    ScopedInstanceResampling& operator=(const ScopedInstanceResampling&) =
+        delete;
+
+   private:
+    struct SavedSample {
+      std::string name;
+      std::optional<AnimatedAttributeState> value;
+    };
+    SrSVGNode& node_;
+    std::vector<SavedSample> samples_;
+  };
 
  public:
   // Leave xform unchanged on failure. The legacy wrapper uses identity.
   static bool TryParseTransform(const char* str, float* xform);
+  struct StrokeStyle {
+    SrSVGStrokeCap cap{SR_SVG_STROKE_CAP_BUTT};
+    SrSVGStrokeJoin join{SR_SVG_STROKE_JOIN_MITER};
+    float miter_limit{s_stroke_miter_limit};
+    SrSVGLength offset{0.f, SR_SVG_UNITS_NUMBER};
+    const std::vector<float>* dashes{nullptr};
+  };
   // Temporarily apply parent inheritance to a child or a use reference.
   // Nested rendering restores each node's previous state on scope exit.
-  class ScopedInheritance {
+  class ScopedRenderInheritance {
    public:
-    ScopedInheritance(SrSVGNode& node, const SrSVGNode& parent);
-    ~ScopedInheritance();
-    ScopedInheritance(const ScopedInheritance&) = delete;
-    ScopedInheritance& operator=(const ScopedInheritance&) = delete;
+    ScopedRenderInheritance(SrSVGNode& node, const SrSVGNode& parent,
+                            const SrSVGRenderContext& context);
+    ~ScopedRenderInheritance();
+    ScopedRenderInheritance(const ScopedRenderInheritance&) = delete;
+    ScopedRenderInheritance& operator=(const ScopedRenderInheritance&) = delete;
 
    private:
+    friend class SrSVGNode;
     struct InheritedState {
       SrSVGPaint* fill_paint;
       SrSVGPaint* stroke_paint;
-      SrSVGPaint* clip_path;
-      SrSVGPaint* mask;
       std::optional<SrSVGLength> stroke_width;
       std::optional<float> fill_opacity;
       std::optional<float> stroke_opacity;
       std::optional<SrSVGColor> color;
       MarkerReferences markers;
+      const ScopedRenderInheritance* scope;
     };
     SrSVGNode& node_;
+    const StrokeStyle parent_stroke_;
+    const SrSVGPaint* parent_clip_;
+    const SrSVGPaint* parent_mask_;
     InheritedState state_;
+    ScopedInstanceResampling resampling_;
   };
 
   static void ParseTransform(const char* str, float* xform);
@@ -182,6 +311,9 @@ class SrSVGNode : public SrSVGNodeBase {
   static const char* ParseNumber(const char* s, char* it, int size);
   static double Atof(const char* s);
   static float ClampOpacity(float opacity);
+
+  // Resolve user-space percentages before applying a reference's transform.
+  SrSVGRenderContext DefinitionContext(const SrSVGRenderContext& context) const;
 
  public:
   ~SrSVGNode() override;
@@ -206,22 +338,78 @@ class SrSVGNode : public SrSVGNodeBase {
  protected:
   explicit SrSVGNode(SrSVGTag tag) : SrSVGNodeBase(tag) {}
 
+  // Called only for persistent node fields. During XML loading or ordinary
+  // DOM edits there is no active sample and no extra storage is allocated.
+  template <typename T>
+  void SaveField(T& field) {
+    if (sampling_)
+      sampling_->original = SavedField<T>{&field, field};
+  }
+  template <typename Length>
+  bool ParseLengthAttribute(const char* value, Length& out,
+                            LengthRange range = LengthRange::kAny) {
+    SrSVGLength parsed;
+    if (!SrSVGNodeBase::ParseLengthAttribute(value, parsed, range))
+      return false;
+    SaveField(out);
+    out = parsed;
+    return true;
+  }
+  void SavePath(SrPathData*& path);
+  StrokeStyle ResolveStrokeStyle() const;
+  static SrSVGNode* ResolvePaintServer(const SrSVGPaint* paint,
+                                       const SrSVGRenderContext& context);
+  SrSVGPaint PaintFallback(const char* name,
+                           const SrSVGRenderContext& context) const;
+  std::unique_ptr<canvas::Path> ChildPath(SrSVGNodeBase* child,
+                                          canvas::PathFactory* factory,
+                                          SrSVGRenderContext* context) const;
+
+  void PreparePaintServers(canvas::SrCanvas* canvas,
+                           SrSVGRenderContext& context) const;
+  SrSVGLengthType LengthAxis(SrSVGLengthType axis,
+                             const IDMapper* ids = nullptr) const;
   bool OnPrepareToRender(canvas::SrCanvas* canvas,
                          SrSVGRenderContext& context) const override;
   virtual void ClearAnimatedAttribute(const std::string& name);
 
  private:
-  using SavedAttribute =
-      std::variant<std::optional<std::string>, std::optional<SrSVGLength>,
-                   MarkerReferences>;
+  const ScopedRenderInheritance* render_inheritance_{nullptr};
+  const SrSVGPaint* EffectPaint(SrSVGPaint* SrSVGNode::*field) const;
+  void ApplyClip(canvas::SrCanvas* canvas, SrSVGRenderContext& context) const;
+  AnimatedAttributeState* sampling_{nullptr};
+  static bool ParseOpacityAttribute(const char* value,
+                                    std::optional<float>& out);
+  struct AttributeRule;
+  static AttributeRule AttributeRuleFor(std::optional<SrSVGTag> tag,
+                                        std::string_view name);
+  static bool IsInstanceProperty(SrSVGTag tag, std::string_view name);
+  static bool IsKnownAnimationAttribute(
+      std::string_view name, std::optional<SrSVGTag> target = std::nullopt);
+  static AnimationValueType AnimationTypeFor(std::string_view name);
+  static bool ValidAnimationValue(const std::string& name, const char* value,
+                                  bool delta, SrSVGParseError* error = nullptr);
   bool ParseStrokeDashArray(const char* value);
   void ParseTransformOrigin(const char* value);
-  void ParseTransformBox(const char* value);
+  bool ParseTransformBox(const char* value);
+  static std::string CssColorValue(uint32_t argb);
+  const std::string* PresentationValue(const std::string& name) const;
+  std::string AnimationBaseValue(const std::string& name, const IDMapper* ids,
+                                 std::optional<uint32_t> default_color,
+                                 const parser::SrSVGTraversalState* instance,
+                                 bool inherited = false) const;
+  bool UsesBoundingBoxUnits(const IDMapper* ids) const;
+  enum class SamplePhase { kPath, kProperties, kPattern, kInstance };
+  void ApplyAnimationTracks(
+      double seconds, const IDMapper* id_mapper, SamplePhase phase,
+      std::optional<uint32_t> default_color = std::nullopt,
+      const SrSVGRenderContext* context = nullptr);
+  bool ApplyAnimatedValue(const std::string& name, std::string value,
+                          const SrPathData* path = nullptr);
   void ApplyMarkerAnimation(const SrSVGAnimation& animation,
                             std::string_view attribute, double seconds,
-                            const IDMapper* id_mapper);
-  void RestoreAnimatedAttribute(const std::string& name,
-                                const std::optional<std::string>& base_value);
+                            const IDMapper* id_mapper,
+                            const SrSVGAnimationContext& sample);
 
  public:
   static const float s_stroke_miter_limit;
@@ -240,15 +428,12 @@ class SrSVGNode : public SrSVGNodeBase {
   std::optional<SrSVGLength>
       stroke_width_;  //{.value = 1.0f, .unit = SR_SVG_UNITS_PX}
 
-  SrSVGStrokeJoin stroke_join_{SR_SVG_STROKE_JOIN_MITER};
-
-  SrSVGStrokeCap stroke_cap_{SR_SVG_STROKE_CAP_BUTT};
-
-  float stoke_miter_limit_{s_stroke_miter_limit};
-
+  std::optional<SrSVGStrokeJoin> stroke_join_;
+  std::optional<SrSVGStrokeCap> stroke_cap_;
+  std::optional<float> stroke_miter_limit_;
   std::optional<SrSVGLength> stroke_dash_offset_;
-
-  std::vector<float> stroke_dash_array_{};
+  bool has_stroke_dash_array_{false};
+  std::vector<float> stroke_dash_array_;
 
   SrSVGVectorEffect vector_effect_{SR_SVG_VECTOR_EFFECT_NONE};
   bool has_transform_origin_{false};
@@ -259,15 +444,17 @@ class SrSVGNode : public SrSVGNodeBase {
   SrSVGTransformBox transform_box_{SrSVGTransformBox::kViewBox};
 
   // Resolve authored inheritance from the live parent during rendering.
-  const SrSVGNode* authored_parent_{nullptr};
+  const SrSVGNode* InheritanceParent() const {
+    return authored_parent_ && authored_parent_->IsSVGNode()
+               ? static_cast<const SrSVGNode*>(authored_parent_)
+               : nullptr;
+  }
   SrSVGPaint* ResolvePaint(SrSVGPaint* SrSVGNode::*local,
                            SrSVGPaint* SrSVGNode::*inherited) const;
 
   //inherit
   SrSVGPaint* inherit_fill_paint_{nullptr};
   SrSVGPaint* inherit_stroke_paint_{nullptr};
-  SrSVGPaint* inherit_clip_path_{nullptr};
-  SrSVGPaint* inherit_mask_{nullptr};
   std::optional<float> inherit_fill_opacity_;
   std::optional<float> inherit_stroke_opacity_;
   std::optional<SrSVGLength> inherit_stroke_width_;
@@ -275,7 +462,7 @@ class SrSVGNode : public SrSVGNodeBase {
 
  private:
   std::unordered_map<std::string, std::string> base_attributes_;
-  std::unordered_map<std::string, SavedAttribute> animated_attributes_;
+  std::unique_ptr<AnimationFrameState> animation_frame_;
   std::vector<SrSVGAnimation*> animations_;
 };
 

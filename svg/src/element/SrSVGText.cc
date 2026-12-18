@@ -25,7 +25,7 @@ static inline uint32_t ResolveEffectiveColor(
 }
 
 bool PreserveInheritedSpace(const SrSVGNode* parent) {
-  for (; parent; parent = parent->authored_parent_) {
+  for (; parent; parent = parent->InheritanceParent()) {
     if (parent->preserve_xml_space_) {
       return *parent->preserve_xml_space_;
     }
@@ -136,6 +136,13 @@ bool SrSVGTextContainer::ParseAndSetAttribute(const char* name,
   return SrSVGBaseText::ParseAndSetAttribute(name, value);
 }
 
+void SrSVGTextContainer::ClearAnimatedAttribute(const std::string& name) {
+  if (name == "font-size")
+    font_size_.reset();
+  else
+    SrSVGBaseText::ClearAnimatedAttribute(name);
+}
+
 void SrSVGTextContainer::AppendChild(SrSVGNodeBase* node) {
   if (node->Tag() == SrSVGTag::kTextLiteral ||
       node->Tag() == SrSVGTag::kTSpan) {
@@ -154,6 +161,23 @@ void SrSVGTextContainer::AppendToParagraph(
   if (ResolveTextStyle(context, style)) {
     AppendChildrenToParagraph(paragraph, context, style);
   }
+}
+
+bool SrSVGTextContainer::ResolveComputedFontSize(const SrSVGNodeBase* node,
+                                                 SrSVGRenderContext& context) {
+  // Walk the same text runs and apply each relative size once, as in layout.
+  SrSVGTextStyle style;
+  if (node &&
+      (node->Tag() == SrSVGTag::kText || node->Tag() == SrSVGTag::kTSpan)) {
+    if (!ResolveComputedFontSize(node->authored_parent_, context))
+      return false;
+    style.font_size = context.font_size;
+    if (!static_cast<const SrSVGTextContainer*>(node)->ResolveTextStyle(context,
+                                                                        style))
+      return false;
+  }
+  context.font_size = style.font_size;
+  return true;
 }
 
 bool SrSVGTextContainer::ResolveTextStyle(const SrSVGRenderContext& context,
@@ -187,8 +211,17 @@ bool SrSVGTextContainer::ResolveTextStyle(const SrSVGRenderContext& context,
 void SrSVGTextContainer::AppendChildrenToParagraph(
     SrSVGTextParagraph& paragraph, const SrSVGRenderContext& context,
     const SrSVGTextStyle& style) const {
-  for (const auto* child : children_) {
-    child->AppendToParagraph(paragraph, context, style);
+  const auto* state =
+      static_cast<const parser::SrSVGTraversalState*>(context.traversal_state);
+  for (auto* child : children_) {
+    // Text runs bypass RenderChild. Sample animated spans in the same
+    // instance scope as regular children before resolving their run style.
+    if (state && state->use_depth && child->HasAnimations()) {
+      ScopedRenderInheritance inheritance(*child, *this, context);
+      child->AppendToParagraph(paragraph, context, style);
+    } else {
+      child->AppendToParagraph(paragraph, context, style);
+    }
   }
 }
 
@@ -204,7 +237,7 @@ void SrSVGText::OnRender(canvas::SrCanvas* canvas,
   SrSVGTextStyle style;
   style.color = ResolveEffectiveColor(*this, context);
   style.fill_opacity = ClampOpacity(inherit_fill_opacity_.value_or(1.f));
-  style.preserve_space = PreserveInheritedSpace(authored_parent_);
+  style.preserve_space = PreserveInheritedSpace(InheritanceParent());
   if (!ResolveTextStyle(context, style)) {
     return;
   }
@@ -256,24 +289,27 @@ bool SrSVGText::OnPrepareToRender(canvas::SrCanvas* canvas,
   return true;
 }
 
+bool SrSVGText::ParseTextAnchor(const char* value, SrTextAnchor& out) {
+  if (!strcmp(value, "start"))
+    out = SR_SVG_TEXT_ANCHOR_START;
+  else if (!strcmp(value, "middle"))
+    out = SR_SVG_TEXT_ANCHOR_MIDDLE;
+  else if (!strcmp(value, "end"))
+    out = SR_SVG_TEXT_ANCHOR_END;
+  else
+    return false;
+  return true;
+}
+
 bool SrSVGText::ParseAndSetAttribute(const char* name, const char* value) {
   if (strcmp("x", name) == 0) {
-    parse_serval_length(value, &x_);
+    return ParseLengthAttribute(value, x_);
   } else if (strcmp("y", name) == 0) {
-    parse_serval_length(value, &y_);
+    return ParseLengthAttribute(value, y_);
   } else if (strcmp("text-anchor", name) == 0) {
-    if (strcmp(value, "start") == 0) {
-      text_anchor_ = SR_SVG_TEXT_ANCHOR_START;
-    } else if (strcmp(value, "middle") == 0) {
-      text_anchor_ = SR_SVG_TEXT_ANCHOR_MIDDLE;
-    } else if (strcmp(value, "end") == 0) {
-      text_anchor_ = SR_SVG_TEXT_ANCHOR_END;
-    }
-    return true;
-  } else {
-    return SrSVGTextContainer::ParseAndSetAttribute(name, value);
+    return ParseTextAnchor(value, text_anchor_);
   }
-  return true;
+  return SrSVGTextContainer::ParseAndSetAttribute(name, value);
 }
 
 }  // namespace serval::svg::element
