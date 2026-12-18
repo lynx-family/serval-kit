@@ -3773,5 +3773,87 @@ TEST(MarkdownRenderTreeTest, UpdatesBlockBackgroundAndMarkerBounds) {
   EXPECT_EQ(marker->bounds_, RectF(-12, 11, 12, 20));
 }
 
+void ExpectRegionRange(Range range, int32_t first, int32_t last) {
+  EXPECT_EQ(range.start_, first);
+  EXPECT_EQ(range.end_, last);
+}
+
+TEST(MarkdownRenderTreeTest, RegionsUseRootChildrenAndKeepTableTogether) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("甲\n\n|a|b|\n|-|-|\n|文|x|\n\n乙", context.get());
+  const auto* root = tree->GetRoot();
+  ASSERT_EQ(tree->GetRegionCount(), 3);
+  EXPECT_EQ(&tree->GetRegions(), &root->GetChildren());
+  EXPECT_EQ(tree->GetRegionIndexByNode(*root), -1);
+  const auto* table = tree->GetRegion(1);
+  ASSERT_EQ(table->GetChildCount(), 2);
+  EXPECT_EQ(tree->GetRegionIndexByNode(*table), 1);
+  const auto* cell = table->GetLastChild()->GetLastChild();
+  ASSERT_NE(cell, nullptr);
+  EXPECT_EQ(tree->GetRegionIndexByNode(*cell), 1);
+  EXPECT_EQ(tree->GetRegionIndexByNode(*cell->GetFirstChild()), 1);
+  EXPECT_EQ(tree->GetRegion(2), root->GetLastChild());
+  EXPECT_GT(tree->GetRegion(2)->GetId(), 3u);
+  EXPECT_EQ(tree->GetRegionIndexByCharIndex(-1), -1);
+  EXPECT_EQ(tree->GetRegionIndexByCharIndex(0), 0);
+  for (int i = 1; i < 5; ++i) {
+    EXPECT_EQ(tree->GetRegionIndexByCharIndex(i), 1);
+  }
+  EXPECT_EQ(tree->GetRegionIndexByCharIndex(5), 2);
+  EXPECT_EQ(tree->GetRegionIndexByCharIndex(6), -1);
+}
+
+TEST(MarkdownRenderTreeTest, FindsRegionsInPageCoordinatesAcrossGaps) {
+  MarkdownRenderTree tree(RectF(5, 7, 80, 80), {0, 4});
+  auto* root = tree.GetRoot();
+  root->scroll_x_ = true;
+  root->content_width_ = 150;
+  auto* region =
+      tree.AppendChild<RenderBlock>(root, {3, 2, 90, 10}, Range{0, 2});
+  region->scroll_x_ = true;
+  region->content_width_ = 130;
+  tree.AppendChild<RenderBlock>(root, {3, 20, 30, 2}, Range{2, 2});
+  tree.AppendChild<RenderBlock>(root, {3, 30, 50, 10}, Range{2, 4});
+  EXPECT_EQ(tree.GetRegionRect(0), RectF(8, 9, 90, 10));
+  ASSERT_TRUE(region->SetScrollXOffset(-10));
+  ASSERT_TRUE(root->SetScrollXOffset(-20));
+  EXPECT_EQ(tree.GetRegionRect(0), RectF(-12, 9, 90, 10));
+  EXPECT_EQ(tree.GetRegionIndexByCharIndex(2), 2);
+  ExpectRegionRange(tree.GetShowedRegions(10, 19), 0, 0);
+  ExpectRegionRange(tree.GetShowedRegions(20, 25), 0, 1);
+  ExpectRegionRange(tree.GetShowedRegions(27, 29), 1, 1);
+  ExpectRegionRange(tree.GetShowedRegions(35, 21), 0, 2);
+  ExpectRegionRange(tree.GetShowedRegions(31, 43), 1, 2);
+  ExpectRegionRange(tree.GetShowedRegions(-20, 0), 0, 0);
+  ExpectRegionRange(tree.GetShowedRegions(60, 90), 2, 2);
+}
+
+TEST(MarkdownRenderTreeTest,
+     ChangedRegionsFollowAnimationAndRelativeAttachments) {
+  auto context = CreateTestMarkdownSharedContext();
+  auto tree = RenderSource("甲乙\n\n丙丁\n\n戊己\n\n庚辛", context.get());
+  ASSERT_EQ(tree->GetRegionCount(), 4);
+  ExpectRegionRange(tree->GetChangedRegionsWhenAnimationUpdated(1, 4), 0, 2);
+  ExpectRegionRange(tree->GetChangedRegionsWhenAnimationUpdated(8, 5), 2, 3);
+  ExpectRegionRange(tree->GetChangedRegionsWhenAnimationUpdated(5, 5), 2, 2);
+  std::vector<std::unique_ptr<MarkdownTextAttachment>> marks;
+  auto& mark = marks.emplace_back(std::make_unique<MarkdownTextAttachment>());
+  mark->start_index_ = -3;
+  mark->end_index_ = -1;
+  tree->AddTextAttachments(std::move(marks));
+  ExpectRegionRange(tree->GetChangedRegionsWhenAnimationUpdated(8, 5), 1, 3);
+  ExpectRegionRange(tree->GetChangedRegionsWhenAnimationUpdated(2, 4), 0, 2);
+  tree->ClearAttachments();
+  ExpectRegionRange(tree->GetChangedRegionsWhenAnimationUpdated(5, 8), 2, 3);
+}
+
+TEST(MarkdownRenderTreeTest, EmptyTreeHasNoRegions) {
+  MarkdownRenderTree tree;
+  EXPECT_EQ(tree.GetRegionCount(), 0);
+  EXPECT_EQ(tree.GetRegionIndexByCharIndex(0), -1);
+  ExpectRegionRange(tree.GetShowedRegions(0, 100), -1, -1);
+  ExpectRegionRange(tree.GetChangedRegionsWhenAnimationUpdated(0, 1), -1, -1);
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing

@@ -556,4 +556,74 @@ MarkdownRenderTree::TypewriterFrame MarkdownRenderTree::PrepareTypewriterFrame(
   return frame;
 }
 
+RectF MarkdownRenderTree::GetRegionRect(size_t index) const {
+  const auto* region = GetRegion(index);
+  const auto offset = region->GetGlobalOffset();
+  auto rect = region->GetRect();
+  rect.OffsetTo(offset.x_, offset.y_);
+  return rect;
+}
+
+int32_t MarkdownRenderTree::GetRegionIndexByNode(const RenderNode& node) const {
+  for (auto* child = &node; child->GetParent(); child = child->GetParent()) {
+    if (child->GetParent() == GetRoot()) {
+      return child->index_in_parent_;
+    }
+  }
+  return -1;
+}
+
+int32_t MarkdownRenderTree::GetRegionIndexByCharIndex(
+    int32_t char_index) const {
+  const auto it = GetRoot()->FirstChildAtOrAfter(char_index);
+  if (it == GetRegions().end() || char_index < (*it)->GetCharRange().start_) {
+    return -1;
+  }
+  return (*it)->index_in_parent_;
+}
+
+Range MarkdownRenderTree::GetShowedRegions(float top, float bottom) const {
+  const auto& regions = GetRegions();
+  if (regions.empty()) {
+    return {-1, -1};
+  }
+  if (top > bottom) {
+    std::swap(top, bottom);
+  }
+  const float root_y = GetRoot()->GetGlobalOffset().y_;
+  top -= root_y;
+  bottom -= root_y;
+  const auto at = [&](float y) {
+    const auto it = std::lower_bound(regions.begin(), regions.end(), y,
+                                     [](const RenderNode* node, float y) {
+                                       return node->GetRect().GetBottom() < y;
+                                     });
+    return it == regions.end() ? GetRegionCount() - 1 : (*it)->index_in_parent_;
+  };
+  auto first = at(top);
+  if (first > 0 && GetRegion(first)->GetRect().GetTop() > top) {
+    --first;
+  }
+  return {first, at(bottom)};
+}
+
+Range MarkdownRenderTree::GetChangedRegionsWhenAnimationUpdated(
+    int32_t from_step, int32_t to_step) const {
+  const auto end = GetRoot()->GetCharRange().end_;
+  if (end == 0) {
+    return {-1, -1};
+  }
+  if (from_step > to_step) {
+    std::swap(from_step, to_step);
+  }
+  // Relative attachments move with the visible prefix, including on rewind.
+  int32_t offset = 0;
+  for (const auto index : relative_attachment_indices_) {
+    const auto& attachment = *attachments_[index];
+    offset = std::min({offset, attachment.start_index_, attachment.end_index_});
+  }
+  return {GetRegionIndexByCharIndex(std::clamp(from_step + offset, 0, end - 1)),
+          GetRegionIndexByCharIndex(std::clamp(to_step, 0, end - 1))};
+}
+
 }  // namespace serval::markdown

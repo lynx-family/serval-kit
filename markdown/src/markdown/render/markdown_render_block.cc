@@ -161,13 +161,18 @@ Range RenderBlock::HitTestPagePoint(PointF point, CharRangeType type) const {
   return closest ? closest->HitTestPagePoint(point, type) : Range{};
 }
 
+std::vector<const RenderNode*>::const_iterator RenderBlock::FirstChildAtOrAfter(
+    int32_t char_index) const {
+  // Sibling character ranges stay ordered even when their boxes overlap.
+  return std::upper_bound(children_.begin(), children_.end(), char_index,
+                          [](int32_t pos, const RenderNode* child) {
+                            return pos < child->GetCharRange().end_;
+                          });
+}
+
 template <typename Visitor>
 void RenderBlock::VisitChildrenInRange(Range range, Visitor visit) const {
-  // Sibling character ranges stay ordered even when their boxes overlap.
-  auto it = std::upper_bound(children_.begin(), children_.end(), range.start_,
-                             [](int32_t pos, const RenderNode* child) {
-                               return pos < child->GetCharRange().end_;
-                             });
+  auto it = FirstChildAtOrAfter(range.start_);
   for (; it != children_.end(); ++it) {
     const auto chars = (*it)->GetCharRange();
     if (chars.start_ >= range.end_) {

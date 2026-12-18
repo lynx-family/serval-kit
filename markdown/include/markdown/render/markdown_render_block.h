@@ -111,6 +111,8 @@ class RenderBlock final : public RenderNode {
   bool IsPointInViewport(PointF point) const;
   const RenderParagraph* FindParagraph(int32_t index,
                                        TextViewport& viewport) const;
+  std::vector<const RenderNode*>::const_iterator FirstChildAtOrAfter(
+      int32_t char_index) const;
   template <typename Visitor>
   void VisitChildrenInRange(Range range, Visitor visit) const;
   void AppendText(Range range, std::string& text,

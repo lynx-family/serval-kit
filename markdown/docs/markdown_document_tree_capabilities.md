@@ -1,18 +1,18 @@
 # Markdown DOM Tree、Layout Tree、Render Tree 与 MarkdownDocument 能力对照
 
-基于 `p/ktz/markdown_new_dom_capi` 的 `9a2ba53` 及本次 drawable 边界更新改动，2026-12-18。
+基于 `p/ktz/markdown_new_dom_capi` 的 `cf9fe3f` 及本次分片查询改动，2026-12-18。
 
 **新树可以独立完成 Markdown 和纯文本解析、在给定宽高和行数限制下排版、整页绘制和按字符数绘制前缀。当前 View 仍使用 Document，直接切换会丢失文档查询和交互能力。** 最先要定的是字符编号规则。即使列表画面相同，链接起点、复制结果和动画步数也可能不同。
 
-在 321 项原有行为中，**🟢 223 项具备，🟡 56 项行为有差异，🟡 16 项部分具备，🔴 26 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 32 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
+在 321 项原有行为中，**🟢 226 项具备，🟡 56 项行为有差异，🟡 16 项部分具备，🔴 23 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 32 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
 
 | 范围 | 合计 | 🟢 具备 | 🟡 差异 | 🟡 部分 | 🔴 缺失 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 解析、样式、布局和资源（A–I） | 197 | 153 | 40 | 3 | 1 |
 | 文档查询与内容提取（J–L） | 49 | 35 | 7 | 5 | 2 |
 | 绘制、附件和动画度量（M–N） | 29 | 18 | 9 | 2 | 0 |
-| 滚动、视图和事件接入（O–R） | 46 | 17 | 0 | 6 | 23 |
-| **合计** | 321 | 223 | 56 | 16 | 26 |
+| 滚动、视图和事件接入（O–R） | 46 | 20 | 0 | 6 | 20 |
+| **合计** | 321 | 226 | 56 | 16 | 23 |
 
 ## 比较范围
 
@@ -27,7 +27,7 @@
 | --- | --- | --- |
 | DOM Tree | 纯文本逐行建段、块和行内语法树、源区间、链接标题、图片元数据、含定界符的公式原文 | — |
 | Layout Tree | 构建时按原文码点区间切片、嵌套布局盒、块节点对齐后的绝对坐标、已排版的字符范围、行数和逐行文本、溢出时末元素的处理策略、按渲染字符数或打字机帧查询动态高度、段内源码映射、链接和块视图矩形 | 全文解析字符范围、按 ID 查询宿主对象 |
-| Render Tree | 整页绘制、按字符显示前缀、默认和自定义打字机光标、当前版本的原文和内容 ID、按全局或段内区间取文并展开替代文本、按全局区间修改文字颜色和背景色、按页面坐标查询字符下标和区间、源码与排版字符区间双向换算、全局链接与已加载图片的登记和视口查询、行内视图与块级视图及替换视图的登记、链接和图片及全局文字附件的点击查询、全局和段内文字附件、按区间查询字符框、选区行框和可见行框的外接矩形、节点实时全局偏移、绝对原点和块视图矩形快照、可横滚区域列表、视口裁剪、按点定位、横滚方向判断、偏移限幅、惯性滚动、重排时的偏移继承、首次挂载和横滚时的 drawable 边界更新 | 选区交互与点击事件回调、逐行动画所需的几何数据、RegionView 分片接入 |
+| Render Tree | 整页绘制、按字符显示前缀、默认和自定义打字机光标、当前版本的原文和内容 ID、按全局或段内区间取文并展开替代文本、按全局区间修改文字颜色和背景色、按页面坐标查询字符下标和区间、源码与排版字符区间双向换算、全局链接与已加载图片的登记和视口查询、行内视图与块级视图及替换视图的登记、链接和图片及全局文字附件的点击查询、全局和段内文字附件、按区间查询字符框、选区行框和可见行框的外接矩形、节点实时全局偏移、绝对原点和块视图矩形快照、可横滚区域列表、视口裁剪、按点定位、横滚方向判断、偏移限幅、惯性滚动、重排时的偏移继承、首次挂载和横滚时的 drawable 边界更新、按根节点的直接子节点分片并按字符、节点、视口和动画步查询分片 | 选区交互与点击事件回调、逐行动画所需的几何数据、RegionView 分片接入 |
 
 ## 同输入实测
 
@@ -199,7 +199,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 
 ### 验证范围
 
-执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 465 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 81、LayoutTree 20、LayoutBlock 27、LayoutTable 10、RenderTree 107，共 261 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
+执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 469 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 81、LayoutTree 20、LayoutBlock 27、LayoutTable 10、RenderTree 111，共 265 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
 
 ## 分项统计与索引
 
@@ -221,7 +221,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | [N 前缀绘制与动画度量](#group-n) | 18 | 11 | 6 | 1 | 0 |
 | [O 横向滚动](#group-o) | 10 | 8 | 0 | 1 | 1 |
 | [P 子视图与手势](#group-p) | 16 | 9 | 0 | 1 | 6 |
-| [Q RegionView 分片](#group-q) | 10 | 0 | 0 | 2 | 8 |
+| [Q RegionView 分片](#group-q) | 10 | 3 | 0 | 2 | 5 |
 | [R View 接入与事件](#group-r) | 10 | 0 | 0 | 2 | 8 |
 
 另见 [S 旧类另有的方法](#group-s) 和 [T 新树独有或增强的能力](#group-t)。逐项的「旧」「新」链接指向当前工作区的实现、接口或测试。缺失项的新侧链接用于定位最近的数据结构或接入位置。
@@ -691,16 +691,20 @@ tree->Draw(canvas, context, frame);
 
 ## Q RegionView 分片
 
+[分片接口](../include/markdown/render/markdown_render_tree.h#L196)直接复用 Render 根节点的子节点数组，按绘制顺序从 0 编号。`GetRegions()` 返回全部分片，`GetRegionCount()` 和 `GetRegion(i)` 返回数量和指定节点。整张表格作为根的直接子节点时，表格内的行、单元格和段落都归入同一分片。用 `GetRegionIndexByNode()` 可从任意后代回查分片，根节点本身返回 `-1`。
+
+[`GetRegionRect(i)`](../src/markdown/render/markdown_render_tree.cc#L559) 返回页面坐标下的完整矩形，计入根节点的横滚偏移，分片自身滚动只移动内部内容。视口和动画查询沿用旧版的分片编号闭区间，首尾都包含，空结果为 `{-1, -1}`。字符区间仍为左闭右开。
+
 | 编号 | 最小能力 | 结论 | Document 链路 | 三树链路 | 依据 |
 | --- | --- | --- | --- | --- | --- |
-| Q01 | 字符定位分片 | 🔴 缺失 | GetRegionIndexByCharIndex | 节点 ID 不对应扁平 Region 序号 | [旧](../src/markdown/element/markdown_document.cc#L635) [新](../include/markdown/render/markdown_render_tree.h#L40) |
-| Q02 | 视口定位分片 | 🔴 缺失 | GetShowedRegions 包含临近区域 | 无纵向范围索引 | [旧](../src/markdown/element/markdown_document.cc#L712) [新](../include/markdown/render/markdown_render_tree.h#L35) |
+| Q01 | 字符定位分片 | 🟢 具备 | GetRegionIndexByCharIndex | 按直接子节点的全局字符终点二分查找，跳过无字符分片，未命中返回 `-1` | [旧](../src/markdown/element/markdown_document.cc#L620) [新](../src/markdown/render/markdown_render_tree.cc#L576) [表格测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3781) |
+| Q02 | 视口定位分片 | 🟢 具备 | GetShowedRegions 包含临近区域 | 按页面纵坐标二分查找，要求分片从上到下排列且互不重叠。视口边缘落在间距内时包含两侧分片 | [旧](../src/markdown/element/markdown_document.cc#L697) [新](../src/markdown/render/markdown_render_tree.cc#L585) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3806) |
 | Q03 | 视口定位额外引用线 | 🔴 缺失 | GetShowedExtraContents | 引用线归块，未提供独立可见范围 | [旧](../src/markdown/element/markdown_document.cc#L737) [新](../src/markdown/layout/markdown_layout_quote.cc#L23) |
-| Q04 | 分片绘制 | 🟡 部分 | 按 Region 取矩形、裁剪、平移并画附件 | 可在父坐标画子树，缺分片和祖先裁剪上下文 | [旧](../src/markdown/draw/markdown_drawer.cc#L65) [新](../include/markdown/render/markdown_render_node.h#L51) |
+| Q04 | 分片绘制 | 🟡 部分 | 按 Region 取矩形、裁剪、平移并画附件 | 可按分片取节点和页面矩形，在父坐标画子树，尚未接入分片画布的裁剪、平移和附件绘制 | [旧](../src/markdown/draw/markdown_drawer.cc#L65) [新](../include/markdown/render/markdown_render_node.h#L51) |
 | Q05 | 引用线分片绘制 | 🟡 部分 | 独立的额外边线 Drawable | 块内能画，未接独立边线视图 | [旧](../src/markdown/draw/markdown_drawer.cc#L109) [新](../src/markdown/render/markdown_render_block.cc#L307) |
-| Q06 | 按前后动画步找变化区域 | 🔴 缺失 | 含负索引附件扩展和反向步进 | 无变化分片范围 | [旧](../src/markdown/element/markdown_document.cc#L683) [新](../include/markdown/render/markdown_render_tree.h#L35) |
-| Q07 | 动画局部重绘 | 🔴 缺失 | 仅请求受影响的可见分片 | 未将 RenderNode 对接分片刷新 | [旧](../src/markdown/view/markdown_view_renderer.cc#L581) [新](../include/markdown/render/markdown_render_tree.h#L35) |
-| Q08 | 滚动局部重绘 | 🔴 缺失 | 按 Region 请求重绘或整页回退 | 未将滚动块映射到视图 | [旧](../src/markdown/view/markdown_view_renderer.cc#L259) [新](../include/markdown/render/markdown_render_block.h#L71) |
+| Q06 | 按前后动画步找变化区域 | 🟢 具备 | 含负索引附件扩展和反向步进 | 按前后步数定位首尾分片，支持回退，并按负索引附件的最小端点向前扩展 | [旧](../src/markdown/element/markdown_document.cc#L668) [新](../src/markdown/render/markdown_render_tree.cc#L610) [测试](../testing/markdown/single_point_tests/markdown_render_tree_tests.cc#L3831) |
+| Q07 | 动画局部重绘 | 🔴 缺失 | 仅请求受影响的可见分片 | 可查到变化分片范围，尚未接入可见分片刷新 | [旧](../src/markdown/view/markdown_view_renderer.cc#L581) [新](../src/markdown/render/markdown_render_tree.cc#L610) |
+| Q08 | 滚动局部重绘 | 🔴 缺失 | 按 Region 请求重绘或整页回退 | 可由滚动块回查所属分片，尚未请求宿主局部或整页重绘 | [旧](../src/markdown/view/markdown_view_renderer.cc#L259) [新](../src/markdown/render/markdown_render_tree.cc#L567) |
 | Q09 | 视口创建和回收分片 | 🔴 缺失 | 裁剪范围驱动可见项及普通、横滚视图池 | 现有池绑定 Page 区域 | [旧](../src/markdown/view/markdown_view_renderer.cc#L440) [新](../include/markdown/render/markdown_render_tree.h#L35) |
 | Q10 | 换文档重绑分片 | 🔴 缺失 | 重新绑定持有 Document 的 Drawable | 无 RenderTree 绑定路径 | [旧](../src/markdown/view/markdown_view_renderer.cc#L322) [新](../include/markdown/render/markdown_render_tree.h#L35) |
 

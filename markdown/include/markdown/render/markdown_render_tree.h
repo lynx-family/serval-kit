@@ -193,6 +193,26 @@ class L_EXPORT MarkdownRenderTree {
   void Draw(tttext::ICanvasHelper* canvas, MarkdownContext* context,
             const TypewriterFrame& frame) const;
 
+  // Each direct child of the render root is one region, in paint order.
+  const std::vector<const RenderNode*>& GetRegions() const {
+    return GetRoot()->GetChildren();
+  }
+  int32_t GetRegionCount() const { return GetRoot()->GetChildCount(); }
+  const RenderNode* GetRegion(size_t index) const {
+    return GetRegions()[index];
+  }
+  // Full region bounds in page coordinates, including the root's scroll.
+  RectF GetRegionRect(size_t index) const;
+  // Return -1 for the root itself or a character outside the laid-out text.
+  int32_t GetRegionIndexByNode(const RenderNode& node) const;
+  int32_t GetRegionIndexByCharIndex(int32_t char_index) const;
+  // Region ranges include both endpoints, as in MarkdownDocument. An empty
+  // result is {-1, -1}. The viewport lookup assumes non-overlapping regions
+  // in vertical order and includes both neighbors at a gap.
+  Range GetShowedRegions(float top, float bottom) const;
+  Range GetChangedRegionsWhenAnimationUpdated(int32_t from_step,
+                                              int32_t to_step) const;
+
   // Only blocks can contain children. Paragraphs own their inline runs.
   template <typename T, typename... Args>
   T* AppendChild(RenderBlock* parent, const RectF& rect, Args&&... args) {
