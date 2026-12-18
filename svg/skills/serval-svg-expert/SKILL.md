@@ -43,6 +43,13 @@ The audit source of truth is:
 - `deepwiki.md` for engineering context
 - source files for verification
 
+For direct element updates, compare `SrSVGDOM::ElementTag`, `MakeSvgElement`,
+`Attach` and `BindAnimation` across the XML and `MakeEmpty` paths. Check
+`EnsureEditIndex` for traversal of anonymous resources and tracks. Verify
+ownership, subtree moves, ID references, inheritance and animation base
+restoration in `SVGDOMUpdates` and `SvgNodeLifecycle`. The public matrix
+describes XML rendering support.
+
 ### 2. Public Contract Maintenance
 
 This skill owns the publication flow from internal facts to external support
@@ -96,6 +103,13 @@ Always evaluate all layers:
 - Use `audit-matrix.json` as the structured internal source of truth.
 - Use `support-matrix.json` to verify what the public skill is allowed to say.
 - Use `deepwiki.md` for architecture and historical caveats.
+- For nested SVGs, compare explicit and missing viewBox, sampled sizes,
+  sibling coordinates and a resource referenced outside the defining SVG.
+  Check background preservation in the nested viewport pixel fixture.
+- For motion paths, check successive moves, subpath breaks and live mpath
+  geometry alongside explicit key edits in the same batch.
+- For gradient stops, check both gradient builders, the stop's own color,
+  explicit inheritance from the gradient and restoration after sampling.
 - Be explicit when a tag is parsed but not rendered.
 - Be explicit when something only works on one backend.
 - If you infer behavior from code rather than from a sample, say so.

@@ -72,6 +72,9 @@ bool SrSVGPath::ParseAndSetAttribute(const char* name, const char* value) {
   if (strcmp(name, "d") == 0) {
     auto* replacement =
         value && value[0] ? make_serval_path(value, diagnostic_sink_) : nullptr;
+    if (value && value[0] && !replacement)
+      return false;
+    SavePath(path_);
     release_serval_path(path_);
     path_ = replacement;
     return true;
@@ -84,6 +87,7 @@ bool SrSVGPath::SetAnimatedPathData(const SrPathData* path_data) {
   if (!cloned && path_data) {
     return false;
   }
+  SavePath(path_);
   release_serval_path(path_);
   path_ = cloned;
   return true;

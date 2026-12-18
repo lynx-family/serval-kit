@@ -71,9 +71,18 @@ void SrSVGShape::OnRender(canvas::SrCanvas* canvas,
     // Solid colors and none are supported until that backend bridge exists.
     return paint && paint->type != SERVAL_PAINT_IRI ? paint : &no_paint;
   };
-  auto resolve_context_paint = [&](SrSVGPaint* paint) -> SrSVGPaint* {
+  SrSVGPaint fill_fallback{}, stroke_fallback{};
+  auto resolve_paint = [&](SrSVGPaint* paint, const char* name,
+                           SrSVGPaint& fallback) -> SrSVGPaint* {
     if (!paint) {
       return nullptr;
+    }
+    // Backends can cache paint servers across frames. Never submit a stale
+    // local key after its definition was removed, renamed or replaced.
+    if (paint->type == SERVAL_PAINT_IRI && paint->content.iri &&
+        paint->content.iri[0] == '#' && !ResolvePaintServer(paint, context)) {
+      fallback = PaintFallback(name, context);
+      return &fallback;
     }
     if (paint->type == SERVAL_PAINT_CONTEXT_FILL) {
       return context_paint(context.context_fill);
@@ -83,8 +92,9 @@ void SrSVGShape::OnRender(canvas::SrCanvas* canvas,
     }
     return paint;
   };
-  render_state_.fill = resolve_context_paint(render_state_.fill);
-  render_state_.stroke = resolve_context_paint(render_state_.stroke);
+  render_state_.fill = resolve_paint(render_state_.fill, "fill", fill_fallback);
+  render_state_.stroke =
+      resolve_paint(render_state_.stroke, "stroke", stroke_fallback);
 
   if (render_state_.fill && render_state_.fill->type == SERVAL_PAINT_COLOR) {
     SrSVGColor& svgColor = render_state_.fill->content.color;
@@ -153,20 +163,19 @@ void SrSVGShape::OnRender(canvas::SrCanvas* canvas,
   render_state_.fill_rule = fill_rule_;
   render_state_.vector_effect = vector_effect_;
 
-  size_t dash_array_length = stroke_dash_array_.size();
-  float* dash_array = stroke_dash_array_.data();
+  const auto stroke = ResolveStrokeStyle();
   float dash_offset = 0.f;
-  if (stroke_dash_offset_) {
-    resolve_serval_length(&*stroke_dash_offset_, &context,
-                          SR_SVG_LENGTH_TYPE_OTHER, &dash_offset);
-  }
-
-  SRSVGStrokeState stroke_state = {.stroke_line_join = stroke_join_,
-                                   .stroke_line_cap = stroke_cap_,
-                                   .stroke_miter_limit = stoke_miter_limit_,
-                                   .stroke_dash_offset = dash_offset,
-                                   .dash_array = dash_array,
-                                   .dash_array_length = dash_array_length};
+  resolve_serval_length(&stroke.offset, &context, SR_SVG_LENGTH_TYPE_OTHER,
+                        &dash_offset);
+  // Canvas borrows the dash list read-only for this draw.
+  SRSVGStrokeState stroke_state = {
+      .stroke_line_join = stroke.join,
+      .stroke_line_cap = stroke.cap,
+      .stroke_miter_limit = stroke.miter_limit,
+      .stroke_dash_offset = dash_offset,
+      .dash_array =
+          stroke.dashes ? const_cast<float*>(stroke.dashes->data()) : nullptr,
+      .dash_array_length = stroke.dashes ? stroke.dashes->size() : 0};
 
   render_state_.stroke_state = &stroke_state;
 
@@ -190,16 +199,8 @@ void SrSVGShape::OnRender(canvas::SrCanvas* canvas,
 }
 
 bool SrSVGShape::ParseAndSetAttribute(const char* name, const char* value) {
-  if (strcmp(name, "fill-rule") == 0) {
-    if (strcmp(value, "evenodd") == 0) {
-      fill_rule_ = SR_SVG_EO_FILL;
-    } else if (strcmp(value, "nonzero") == 0) {
-      fill_rule_ = SR_SVG_FILL;
-    } else {
-      return false;
-    }
-    return true;
-  }
+  if (strcmp(name, "fill-rule") == 0)
+    return ParseFillRule(value, fill_rule_);
   return SrSVGNode::ParseAndSetAttribute(name, value);
 }
 

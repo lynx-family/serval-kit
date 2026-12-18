@@ -470,7 +470,9 @@ void SrIOSCanvas::FillPath(CGMutablePathRef cgPath,
       CGContextRestoreGState(_context);
       return;
     }
-    if (RenderPatternFill(cgPath, renderState, iri)) {
+    if (current_render_context_ &&
+        element::IsPatternIri(iri, *current_render_context_)) {
+      RenderPatternFill(cgPath, renderState, iri);
       CGContextRestoreGState(_context);
       return;
     }
@@ -584,22 +586,17 @@ void SrIOSCanvas::RenderPatternTiles(
   active_pattern_ids_.erase(resolved_pattern.id);
 }
 
-bool SrIOSCanvas::RenderPatternFill(CGPathRef cgPath,
+void SrIOSCanvas::RenderPatternFill(CGPathRef cgPath,
                                     const SrSVGRenderState& render_state,
                                     const char* iri) {
-  if (!current_render_context_ || !cgPath || !iri || iri[0] != '#' ||
-      !element::IsPatternIri(iri, *current_render_context_)) {
-    return false;
-  }
-
   SrSVGBox bounds{0.f, 0.f, 0.f, 0.f};
   if (!CalculatePathBounds(cgPath, &bounds)) {
-    return false;
+    return;
   }
   element::ResolvedPattern resolved_pattern;
   if (!element::ResolvePatternFromIri(iri, *current_render_context_, bounds,
                                       active_pattern_ids_, &resolved_pattern)) {
-    return false;
+    return;
   }
 
   Save();
@@ -611,7 +608,6 @@ bool SrIOSCanvas::RenderPatternFill(CGPathRef cgPath,
   }
   RenderPatternTiles(resolved_pattern, bounds);
   Restore();
-  return true;
 }
 
 CGPathRef SrIOSCanvas::CreateStrokeClipPath(
@@ -673,24 +669,20 @@ CGPathRef SrIOSCanvas::CreateStrokeClipPath(
   return stroked_path;
 }
 
-bool SrIOSCanvas::RenderPatternStroke(CGPathRef cgPath,
+void SrIOSCanvas::RenderPatternStroke(CGPathRef cgPath,
                                       const SrSVGRenderState& render_state,
                                       const char* iri) {
-  if (!current_render_context_ || !cgPath || !iri || iri[0] != '#' ||
-      !render_state.stroke || !FloatsLarger(render_state.stroke_width, 0.f) ||
-      !element::IsPatternIri(iri, *current_render_context_)) {
-    return false;
-  }
-
+  if (!FloatsLarger(render_state.stroke_width, 0.f))
+    return;
   SrSVGBox object_bounds{0.f, 0.f, 0.f, 0.f};
   if (!CalculatePathBounds(cgPath, &object_bounds)) {
-    return false;
+    return;
   }
   element::ResolvedPattern resolved_pattern;
   if (!element::ResolvePatternFromIri(iri, *current_render_context_,
                                       object_bounds, active_pattern_ids_,
                                       &resolved_pattern)) {
-    return false;
+    return;
   }
 
   CGAffineTransform ctm = CGContextGetCTM(_context);
@@ -715,7 +707,7 @@ bool SrIOSCanvas::RenderPatternStroke(CGPathRef cgPath,
     CGPathRelease(transformed_path);
   }
   if (!stroked_path) {
-    return false;
+    return;
   }
 
   CGRect stroke_box = CGPathGetBoundingBox(stroked_path);
@@ -744,7 +736,6 @@ bool SrIOSCanvas::RenderPatternStroke(CGPathRef cgPath,
   RenderPatternTiles(resolved_pattern, pattern_bounds);
   Restore();
   CGPathRelease(stroked_path);
-  return true;
 }
 
 void SrIOSCanvas::StrokePath(CGMutablePathRef cgPath,
@@ -820,7 +811,9 @@ void SrIOSCanvas::StrokePath(CGMutablePathRef cgPath,
       CGContextRestoreGState(_context);
       return;
     }
-    if (RenderPatternStroke(cgPath, renderState, iri)) {
+    if (current_render_context_ &&
+        element::IsPatternIri(iri, *current_render_context_)) {
+      RenderPatternStroke(cgPath, renderState, iri);
       CGContextRestoreGState(_context);
       return;
     }
@@ -1043,7 +1036,9 @@ void SrIOSCanvas::UpdateLinearGradient(
     const GradientSpread spread, float x1, float x2, float y1, float y2,
     const std::vector<SrStop>& stops, SrSVGObjectBoundingBoxUnitType obb_type) {
   if (strlen(id)) {
-    lg_models_[std::string("#") + id] = canvas::LinearGradientModel(
+    const auto key = std::string("#") + id;
+    rg_models_.erase(key);
+    lg_models_[key] = canvas::LinearGradientModel(
         spread, x1, x2, y1, y2, gradient_transform, stops, obb_type);
   }
 }
@@ -1054,7 +1049,9 @@ void SrIOSCanvas::UpdateRadialGradient(
     float fy, const std::vector<SrStop>& stops,
     SrSVGObjectBoundingBoxUnitType obb_type) {
   if (strlen(id)) {
-    rg_models_[std::string("#") + id] = canvas::RadialGradientModel(
+    const auto key = std::string("#") + id;
+    lg_models_.erase(key);
+    rg_models_[key] = canvas::RadialGradientModel(
         spread, cx, cy, r, fx, fy, gradient_transform, stops, obb_type);
   }
 }

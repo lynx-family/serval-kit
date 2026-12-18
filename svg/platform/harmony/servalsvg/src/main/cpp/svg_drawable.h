@@ -7,7 +7,7 @@
 
 #include "parser/SrSVGDOM.h"
 #include "platform/harmony/sr_harmony_canvas.h"
-#include "renderer/SrSVGAnimationState.h"
+#include "renderer/SrSVGPlaybackState.h"
 
 #include <cstdint>
 #include <memory>
@@ -113,8 +113,8 @@ private:
     std::string color_;
     SvgRenderResult last_result_{};
     std::unique_ptr<SrHarmonyCanvas> sr_canvas_{nullptr};
+    renderer::SrSVGPlaybackState playback_state_{};
     std::unique_ptr<parser::SrSVGDOM> svg_dom_{nullptr};
-    renderer::SrSVGAnimationState animation_state_{};
     std::unordered_map<std::string, CachedImage> image_cache_{};
 };
 }  // namespace harmony

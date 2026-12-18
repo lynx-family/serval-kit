@@ -5,6 +5,7 @@
 #include "element/SrSVGPattern.h"
 
 #include <cstring>
+#include <limits>
 
 namespace serval {
 namespace svg {
@@ -20,19 +21,13 @@ bool SrSVGPattern::ParseAndSetAttribute(const char* name, const char* value) {
   } else if (strcmp(name, "height") == 0) {
     return ParseLengthAttribute(value, height_, LengthRange::kNonNegative);
   } else if (strcmp(name, "patternUnits") == 0) {
-    if (strcmp(value, "userSpaceOnUse") == 0) {
-      pattern_units_ = SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE;
-    } else {
-      pattern_units_ = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
-    }
+    if (!ParseCoordinateUnits(value, pattern_units_))
+      return false;
     has_pattern_units_ = true;
     return true;
   } else if (strcmp(name, "patternContentUnits") == 0) {
-    if (strcmp(value, "objectBoundingBox") == 0) {
-      pattern_content_units_ = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
-    } else {
-      pattern_content_units_ = SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE;
-    }
+    if (!ParseCoordinateUnits(value, pattern_content_units_))
+      return false;
     has_pattern_content_units_ = true;
     return true;
   } else if (strcmp(name, "patternTransform") == 0) {
@@ -59,6 +54,30 @@ bool SrSVGPattern::ParseAndSetAttribute(const char* name, const char* value) {
     return true;
   }
   return SrSVGContainer::ParseAndSetAttribute(name, value);
+}
+
+void SrSVGPattern::ClearAnimatedAttribute(const std::string& name) {
+  // Missing declarations fall back to the referenced pattern.
+  if (name == "x")
+    x_.reset();
+  else if (name == "y")
+    y_.reset();
+  else if (name == "width")
+    width_.reset();
+  else if (name == "height")
+    height_.reset();
+  else if (name == "patternUnits")
+    has_pattern_units_ = false;
+  else if (name == "patternContentUnits")
+    has_pattern_content_units_ = false;
+  else if (name == "patternTransform")
+    has_pattern_transform_ = false;
+  else if (name == "viewBox")
+    has_view_box_ = false;
+  else if (name == "preserveAspectRatio")
+    has_preserve_aspect_ratio_ = false;
+  else
+    SrSVGContainer::ClearAnimatedAttribute(name);
 }
 
 void SrSVGPattern::OnRender(canvas::SrCanvas* canvas,

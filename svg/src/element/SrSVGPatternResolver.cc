@@ -140,10 +140,11 @@ bool ResolvePatternFromIri(const char* iri, const SrSVGRenderContext& context,
     return false;
   }
 
+  const auto* pattern = static_cast<const SrSVGPattern*>(it->second);
   PatternCascadeState cascade;
   std::unordered_set<std::string> visited_ids;
-  if (!ResolvePatternCascade(static_cast<SrSVGPattern*>(it->second), id, mapper,
-                             active_ids, &visited_ids, &cascade)) {
+  if (!ResolvePatternCascade(pattern, id, mapper, active_ids, &visited_ids,
+                             &cascade)) {
     return false;
   }
   if (!cascade.content_pattern) {
@@ -163,7 +164,7 @@ bool ResolvePatternFromIri(const char* iri, const SrSVGRenderContext& context,
   SrSVGLength pattern_width = cascade.width.value_or(SrSVGLength{0});
   SrSVGLength pattern_height = cascade.height.value_or(SrSVGLength{0});
 
-  SrSVGRenderContext mutable_context = context;
+  auto mutable_context = pattern->DefinitionContext(context);
   if (cascade.pattern_units == SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX) {
     mutable_context.view_port = SrSVGBox{0.f, 0.f, 1.f, 1.f};
     mutable_context.view_box = mutable_context.view_port;

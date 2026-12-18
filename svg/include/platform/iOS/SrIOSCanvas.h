@@ -178,9 +178,9 @@ class SrIOSCanvas : public canvas::SrCanvas {
   bool CalculatePathBounds(CGPathRef cgPath, SrSVGBox* bounds);
   void RenderPatternTiles(const element::ResolvedPattern& resolved_pattern,
                           const SrSVGBox& target_bounds);
-  bool RenderPatternFill(CGPathRef cgPath, const SrSVGRenderState& render_state,
+  void RenderPatternFill(CGPathRef cgPath, const SrSVGRenderState& render_state,
                          const char* iri);
-  bool RenderPatternStroke(CGPathRef cgPath,
+  void RenderPatternStroke(CGPathRef cgPath,
                            const SrSVGRenderState& render_state,
                            const char* iri);
   CGPathRef CreateStrokeClipPath(CGPathRef cgPath,

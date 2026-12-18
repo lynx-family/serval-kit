@@ -12,14 +12,19 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cinttypes>
 #include <climits>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include "utils/SrSVGNumber.h"
@@ -27,11 +32,19 @@
 #include "canvas/SrCanvas.h"
 #include "element/SrSVGAnimation.h"
 #include "element/SrSVGClipPath.h"
+#include "element/SrSVGContainer.h"
 #include "element/SrSVGFilter.h"
 #include "element/SrSVGFilterPrimitives.h"
+#include "element/SrSVGLinearGradient.h"
 #include "element/SrSVGMarker.h"
 #include "element/SrSVGMask.h"
+#include "element/SrSVGPattern.h"
+#include "element/SrSVGRadialGradient.h"
+#include "element/SrSVGSVG.h"
+#include "element/SrSVGText.h"
 #include "element/SrSVGTypes.h"
+#include "element/SrSVGUse.h"
+#include "parser/SrSVGParseLimits.h"
 #include "utils/SrFloatComparison.h"
 
 namespace serval {
@@ -43,14 +56,32 @@ const float SrSVGNode::s_stroke_miter_limit = 4.f;
 float SrSVGNode::ClampOpacity(float opacity) {
   return ClampUnitFloat(opacity);
 }
-bool SrPreparePattern(canvas::SrCanvas* canvas, SrSVGNodeBase* node,
-                      SrSVGRenderContext& context);
 
 namespace {
 
+constexpr char kXlinkHref[] = "xlink:href";
 constexpr std::string_view kMarkerShorthand = "marker";
 constexpr std::array<std::string_view, 3> kMarkerLonghands{
     "marker-start", "marker-mid", "marker-end"};
+
+// Keep the previous valid layer if composing two finite transforms overflows.
+bool PrependTransform(float* transform, const float* before) {
+  float result[6];
+  std::copy_n(transform, 6, result);
+  xform_pre_multiply(result, before);
+  for (float component : result)
+    if (!std::isfinite(component))
+      return false;
+  std::copy_n(result, 6, transform);
+  return true;
+}
+
+bool IsPatternValue(std::string_view name) {
+  return name == "x" || name == "y" || name == "width" || name == "height" ||
+         name == "patternUnits" || name == "patternContentUnits" ||
+         name == "patternTransform" || name == "viewBox" ||
+         name == "preserveAspectRatio";
+}
 
 bool IsMarkerProperty(std::string_view name) {
   return name == kMarkerShorthand ||
@@ -76,7 +107,8 @@ void InheritProperty(T& inherited, const T& local, const T& parent_local,
     inherited = local;
   } else if (parent_local) {
     inherited = parent_local;
-  } else if (parent_inherited) {
+  } else {
+    // An empty parent value also replaces any inheritance cached at mount.
     inherited = parent_inherited;
   }
 }
@@ -148,40 +180,23 @@ float ResolveOriginLength(const SrSVGLength& length,
   return convert_serval_length_to_float(&length, &mutable_context, length_type);
 }
 
-void PrepareIRIResource(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
-                        SrSVGPaint* paint) {
-  if (!canvas || !paint || paint->type != SERVAL_PAINT_IRI ||
-      !paint->content.iri || paint->content.iri[0] != '#') {
-    return;
-  }
-  std::string id{paint->content.iri + 1};
-  IDMapper* nodes = static_cast<IDMapper*>(context.id_mapper);
-  if (!nodes) {
-    return;
-  }
-  auto it = nodes->find(id);
-  if (it != nodes->end() && it->second) {
-    SrPreparePattern(canvas, it->second, context);
-  }
+constexpr uint64_t Tags(std::initializer_list<SrSVGTag> tags) {
+  static_assert(static_cast<unsigned>(SrSVGTag::kUse) < 64);
+  uint64_t result = 0;
+  for (auto tag : tags)
+    result |= uint64_t{1} << static_cast<unsigned>(tag);
+  return result;
 }
 
-std::string AddAnimatedScalarValue(const std::string& base,
-                                   const std::string& addition) {
-  double base_number = 0.0;
-  double addition_number = 0.0;
-  const char* base_suffix =
-      SrSVGParseNumberWithSuffix(base.c_str(), &base_number, nullptr);
-  if (!base_suffix ||
-      base_suffix != SrSVGParseNumberWithSuffix(addition.c_str(),
-                                                &addition_number, nullptr)) {
-    return "";
-  }
-  std::ostringstream stream;
-  stream << base_number + addition_number << base_suffix;
-  return stream.str();
-}
+constexpr auto kPrimitives =
+    Tags({SrSVGTag::kFeBlend, SrSVGTag::kFeColorMatrix, SrSVGTag::kFeComposite,
+          SrSVGTag::kFeFlood, SrSVGTag::kFeGaussianBlur, SrSVGTag::kFeOffset});
 
 void ReplacePaint(SrSVGPaint*& paint, const char* value) {
+  if (!strcmp(value, "inherit")) {
+    release_serval_paint(std::exchange(paint, nullptr));
+    return;
+  }
   auto* replacement = make_serval_paint(value);
   if (replacement) {
     release_serval_paint(paint);
@@ -189,16 +204,355 @@ void ReplacePaint(SrSVGPaint*& paint, const char* value) {
   }
 }
 
-bool HasZeroDefaultAnimatedAttribute(const std::string& name) {
-  return name == "x" || name == "y" || name == "x1" || name == "y1" ||
-         name == "x2" || name == "y2" || name == "cx" || name == "cy" ||
-         name == "r" || name == "rx" || name == "ry" || name == "width" ||
-         name == "height" || name == "dx" || name == "dy" ||
-         name == "stdDeviation" || name == "offset";
+static int IsSpace(char c) {
+  if (c == 0)
+    return 0;
+  return strchr(" \t\n\v\f\r", c) != 0;
 }
 
-bool ParseNumberAttribute(const char* value, float* out,
-                          bool allow_percent = false) {
+// A paint server may be followed by a fallback color or "none". Keep the
+// declaration intact so a live change of the referenced id can switch paints.
+static const char* PaintServerSuffix(const char* value) {
+  if (strncmp(value, "url(", 4))
+    return nullptr;
+  const char* iri = value + 4;
+  while (IsSpace(*iri))
+    ++iri;
+  const char* end = strchr(iri, ')');
+  if (!end || end == iri)
+    return nullptr;
+  ++end;
+  while (IsSpace(*end))
+    ++end;
+  return end;
+}
+
+constexpr char kIdentityTransform[] = "matrix(1 0 0 1 0 0)";
+
+// Several legacy XML setters deliberately fall back on unknown keywords.
+// Check the domain before a live edit or track can replace a working value.
+bool ValidDiscreteValue(std::string_view name, const char* value) {
+  const std::string_view token(value);
+  auto one_of = [token](std::initializer_list<std::string_view> choices) {
+    return std::find(choices.begin(), choices.end(), token) != choices.end();
+  };
+  if (name == "vector-effect")
+    return one_of({"none", "non-scaling-stroke"});
+  if (name == "mask-type")
+    return one_of({"alpha", "luminance"});
+  if (name == "spreadMethod")
+    return one_of({"pad", "reflect", "repeat"});
+  if (name == "overflow")
+    return one_of({"visible", "hidden", "scroll", "auto", "clip"});
+  if (name == "type")
+    return one_of({"matrix", "saturate", "hueRotate", "luminanceToAlpha"});
+  if (name == "operator")
+    return one_of(
+        {"over", "in", "out", "atop", "xor", "arithmetic", "lighter"});
+  if (name == "mode")
+    return one_of({"normal", "multiply", "screen", "darken", "lighten",
+                   "overlay", "color-dodge", "color-burn", "hard-light",
+                   "soft-light", "difference", "exclusion", "hue", "saturation",
+                   "color", "luminosity"});
+  if (name == "filter" || name == "clip-path" || name == "mask") {
+    const auto* suffix = PaintServerSuffix(value);
+    return one_of({"none", "inherit"}) || (suffix && !*suffix);
+  }
+  if (name == "transform-origin") {
+    const auto tokens = SplitCssTokens(value);
+    if (tokens.empty() || tokens.size() > 2)
+      return false;
+    bool horizontal = false, vertical = false;
+    for (const auto& part : tokens) {
+      SrSVGLength length;
+      if (IsHorizontalOriginKeyword(part)) {
+        if (std::exchange(horizontal, true))
+          return false;
+      } else if (IsVerticalOriginKeyword(part)) {
+        if (std::exchange(vertical, true))
+          return false;
+      } else if (part != "center" &&
+                 !parse_serval_length(part.c_str(), &length)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+enum class ValueKind {
+  kString,
+  kDiscrete,
+  kPaint,
+  kUnits,
+  kLength,
+  kNonNegativeLength,
+  kFraction,
+  kNumber,
+  kFillRule,
+  kTextAnchor,
+  kAspectRatio,
+  kDeviation,
+  kColorMatrix,
+  kMarker,
+  kMarkerUnits,
+  kMiterLimit,
+  kPath,
+  kPoints,
+  kViewBox,
+  kTransform,
+  kDashArray,
+  kPresentation
+};
+enum class FieldAction { kSave, kUnset };
+
+}  // namespace
+
+// The same field supplies the animated base, explicit inheritance and
+// removal. Capture it only on the first contributing track in a frame.
+struct SrSVGNode::AttributeRule {
+  const char* initial = nullptr;
+  bool inherited = false;
+  void (*field)(SrSVGNode&, FieldAction) = nullptr;
+  ValueKind kind = ValueKind::kString;
+  SrSVGLengthType axis = SR_SVG_LENGTH_TYPE_NUMERIC;
+
+  template <auto Member>
+  static void Optional(SrSVGNode& node, FieldAction action) {
+    if (action == FieldAction::kSave)
+      node.SaveField(node.*Member);
+    else
+      (node.*Member).reset();
+  }
+
+  template <SrSVGPaint* SrSVGNode::*Member>
+  static void Paint(SrSVGNode& node, FieldAction action) {
+    auto& paint = node.*Member;
+    if (action == FieldAction::kSave)
+      node.sampling_->original
+          .emplace<SavedResource<SrSVGPaint, release_serval_paint>>(paint);
+    else
+      release_serval_paint(std::exchange(paint, nullptr));
+  }
+
+  static void Dashes(SrSVGNode& node, FieldAction action) {
+    if (action == FieldAction::kSave) {
+      node.sampling_->original =
+          SavedDashes{&node, node.has_stroke_dash_array_,
+                      std::move(node.stroke_dash_array_)};
+    } else {
+      node.stroke_dash_array_.clear();
+      node.has_stroke_dash_array_ = false;
+    }
+  }
+};
+
+SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
+    std::optional<SrSVGTag> target, std::string_view name) {
+  using Tag = SrSVGTag;
+  using Kind = ValueKind;
+  constexpr auto length = Kind::kLength;
+  constexpr auto size = Kind::kNonNegativeLength;
+  constexpr auto horizontal = SR_SVG_LENGTH_TYPE_HORIZONTAL;
+  constexpr auto vertical = SR_SVG_LENGTH_TYPE_VERTICAL;
+  constexpr auto diagonal = SR_SVG_LENGTH_TYPE_OTHER;
+  constexpr auto box = Tags({Tag::kRect, Tag::kImage, Tag::kUse});
+  constexpr auto center = Tags({Tag::kCircle, Tag::kEllipse});
+  constexpr auto shapes =
+      center | Tags({Tag::kRect, Tag::kLine, Tag::kImage, Tag::kPath,
+                     Tag::kPolygon, Tag::kPolyline});
+  constexpr auto gradients = Tags({Tag::kLinearGradient, Tag::kRadialGradient});
+  constexpr auto region = Tags({Tag::kMask, Tag::kFilter});
+  constexpr auto tile = Tags({Tag::kPattern});
+  constexpr auto references = Tags({Tag::kUse, Tag::kImage, Tag::kPattern});
+  constexpr auto stop = Tags({Tag::kStop});
+  constexpr auto marker = Tags({Tag::kMarker});
+
+  // Keep applicability, initial value and validation together.
+  // An absent target means the host is still assembling the declarations.
+  // An empty initial value represents a property with no local default.
+  static constexpr struct {
+    std::string_view name;
+    uint64_t targets;
+    const char* initial;
+    ValueKind kind = Kind::kString;
+    SrSVGLengthType axis = SR_SVG_LENGTH_TYPE_NUMERIC;
+  } properties[] = {
+      {"x", box | Tags({Tag::kText}), "0", length, horizontal},
+      {"y", box | Tags({Tag::kText}), "0", length, vertical},
+      {"width", box, "0", size, horizontal},
+      {"height", box, "0", size, vertical},
+      {"cx", center, "0", length, horizontal},
+      {"cy", center, "0", length, vertical},
+      {"r", Tags({Tag::kCircle}), "0", size, diagonal},
+      {"rx", Tags({Tag::kRect}), "0", size, horizontal},
+      {"ry", Tags({Tag::kRect}), "0", size, vertical},
+      {"rx", Tags({Tag::kEllipse}), "0", size, horizontal},
+      {"ry", Tags({Tag::kEllipse}), "0", size, vertical},
+      {"x1", Tags({Tag::kLine}), "0", length, horizontal},
+      {"x2", Tags({Tag::kLine}), "0", length, horizontal},
+      {"y1", Tags({Tag::kLine}), "0", length, vertical},
+      {"y2", Tags({Tag::kLine}), "0", length, vertical},
+      {"d", Tags({Tag::kPath}), "", Kind::kPath},
+      {"points", Tags({Tag::kPolygon, Tag::kPolyline}), "", Kind::kPoints},
+      {"fill-rule", shapes, "nonzero", Kind::kFillRule},
+      {"text-anchor", Tags({Tag::kText}), "start", Kind::kTextAnchor},
+      {"href", references, ""},
+      {kXlinkHref, references, ""},
+      {"viewBox", marker | Tags({Tag::kSvg, Tag::kPattern}), "",
+       Kind::kViewBox},
+      {"preserveAspectRatio",
+       marker | Tags({Tag::kSvg, Tag::kImage, Tag::kPattern}), "xMidYMid meet",
+       Kind::kAspectRatio},
+      {"width", Tags({Tag::kSvg}), "0", size, horizontal},
+      {"height", Tags({Tag::kSvg}), "0", size, vertical},
+      {"width", tile, "0", size, horizontal},
+      {"height", tile, "0", size, vertical},
+      {"x", tile, "0", length, horizontal},
+      {"y", tile, "0", length, vertical},
+      {"x", region, "-10%", length, horizontal},
+      {"x", kPrimitives, "0", length, horizontal},
+      {"y", region, "-10%", length, vertical},
+      {"y", kPrimitives, "0", length, vertical},
+      {"width", region, "120%", size, horizontal},
+      {"width", kPrimitives, "0", size, horizontal},
+      {"height", region, "120%", size, vertical},
+      {"height", kPrimitives, "0", size, vertical},
+      {"maskUnits", Tags({Tag::kMask}), "objectBoundingBox", Kind::kUnits},
+      {"maskContentUnits", Tags({Tag::kMask}), "userSpaceOnUse", Kind::kUnits},
+      {"mask-type", Tags({Tag::kMask}), "luminance", Kind::kDiscrete},
+      {"filterUnits", Tags({Tag::kFilter}), "objectBoundingBox", Kind::kUnits},
+      {"primitiveUnits", Tags({Tag::kFilter}), "userSpaceOnUse", Kind::kUnits},
+      {"gradientUnits", gradients, "objectBoundingBox", Kind::kUnits},
+      {"spreadMethod", gradients, "pad", Kind::kDiscrete},
+      {"gradientTransform", gradients, kIdentityTransform, Kind::kTransform},
+      {"x1", Tags({Tag::kLinearGradient}), "0", length, horizontal},
+      {"y1", Tags({Tag::kLinearGradient}), "0", length, vertical},
+      {"x2", Tags({Tag::kLinearGradient}), "100%", length, horizontal},
+      {"y2", Tags({Tag::kLinearGradient}), "0", length, vertical},
+      {"cx", Tags({Tag::kRadialGradient}), "50%", length, horizontal},
+      {"cy", Tags({Tag::kRadialGradient}), "50%", length, vertical},
+      {"r", Tags({Tag::kRadialGradient}), "50%", size, diagonal},
+      {"fx", Tags({Tag::kRadialGradient}), "", length, horizontal},
+      {"fy", Tags({Tag::kRadialGradient}), "", length, vertical},
+      {"offset", stop, "0", Kind::kFraction},
+      {"stop-opacity", stop, "1", Kind::kFraction},
+      {"stop-color", stop | gradients, "black", Kind::kPaint},
+      {"color", stop, "black", Kind::kPaint},
+      {"clip-rule", Tags({Tag::kClipPath}), "nonzero", Kind::kFillRule},
+      {"clipPathUnits", Tags({Tag::kClipPath}), "userSpaceOnUse", Kind::kUnits},
+      {"refX", marker, "0", Kind::kMarker, horizontal},
+      {"refY", marker, "0", Kind::kMarker, vertical},
+      {"orient", marker, "0", Kind::kMarker},
+      {"markerWidth", marker, "3", length, horizontal},
+      {"markerHeight", marker, "3", length, vertical},
+      {"markerUnits", marker, "strokeWidth", Kind::kMarkerUnits},
+      {"overflow", marker, "hidden", Kind::kDiscrete},
+      {"patternUnits", Tags({Tag::kPattern}), "objectBoundingBox",
+       Kind::kUnits},
+      {"patternContentUnits", Tags({Tag::kPattern}), "userSpaceOnUse",
+       Kind::kUnits},
+      {"patternTransform", Tags({Tag::kPattern}), kIdentityTransform,
+       Kind::kTransform},
+      {"in", kPrimitives, ""},
+      {"result", kPrimitives, ""},
+      {"in2", Tags({Tag::kFeBlend, Tag::kFeComposite}), ""},
+      {"dx", Tags({Tag::kFeOffset}), "0", Kind::kNumber},
+      {"dy", Tags({Tag::kFeOffset}), "0", Kind::kNumber},
+      {"stdDeviation", Tags({Tag::kFeGaussianBlur}), "0", Kind::kDeviation},
+      {"type", Tags({Tag::kFeColorMatrix}), "matrix", Kind::kDiscrete},
+      {"values", Tags({Tag::kFeColorMatrix}), "", Kind::kColorMatrix},
+      {"operator", Tags({Tag::kFeComposite}), "over", Kind::kDiscrete},
+      {"k1", Tags({Tag::kFeComposite}), "0", Kind::kNumber},
+      {"k2", Tags({Tag::kFeComposite}), "0", Kind::kNumber},
+      {"k3", Tags({Tag::kFeComposite}), "0", Kind::kNumber},
+      {"k4", Tags({Tag::kFeComposite}), "0", Kind::kNumber},
+      {"mode", Tags({Tag::kFeBlend}), "normal", Kind::kDiscrete},
+      {"flood-color", Tags({Tag::kFeFlood}), "black", Kind::kPaint},
+      {"flood-opacity", Tags({Tag::kFeFlood}), "1", Kind::kFraction},
+  };
+  const auto owners = target ? Tags({*target}) : ~uint64_t{0};
+  using Node = SrSVGNode;
+  static constexpr struct {
+    std::string_view name;
+    AttributeRule rule;
+  } rules[] = {
+      {"fill",
+       {"black", true, AttributeRule::Paint<&Node::fill_>, Kind::kPaint}},
+      {"stroke",
+       {"none", true, AttributeRule::Paint<&Node::stroke_>, Kind::kPaint}},
+      {"color",
+       {"black", true, AttributeRule::Optional<&Node::color_>, Kind::kPaint}},
+      {"stroke-width",
+       {"1", true, AttributeRule::Optional<&Node::stroke_width_>,
+        Kind::kNonNegativeLength, diagonal}},
+      {"fill-opacity",
+       {"1", true, AttributeRule::Optional<&Node::fill_opacity_>,
+        Kind::kFraction}},
+      {"stroke-opacity",
+       {"1", true, AttributeRule::Optional<&Node::stroke_opacity_>,
+        Kind::kFraction}},
+      {"opacity",
+       {"1", false, AttributeRule::Optional<&Node::opacity_>, Kind::kFraction}},
+      {"stroke-dashoffset",
+       {"0", true, AttributeRule::Optional<&Node::stroke_dash_offset_>,
+        Kind::kLength, diagonal}},
+      {"stroke-dasharray",
+       {"none", true, AttributeRule::Dashes, Kind::kDashArray}},
+      {"stroke-linecap",
+       {"butt", true, AttributeRule::Optional<&Node::stroke_cap_>,
+        Kind::kPresentation}},
+      {"stroke-linejoin",
+       {"miter", true, AttributeRule::Optional<&Node::stroke_join_>,
+        Kind::kPresentation}},
+      {"stroke-miterlimit",
+       {"4", true, AttributeRule::Optional<&Node::stroke_miter_limit_>,
+        Kind::kMiterLimit}},
+      {"vector-effect", {"none", false, nullptr, Kind::kDiscrete}},
+      {"clip-path",
+       {"none", false, AttributeRule::Paint<&Node::clip_path_>,
+        Kind::kDiscrete}},
+      {"mask",
+       {"none", false, AttributeRule::Paint<&Node::mask_>, Kind::kDiscrete}},
+      {"filter",
+       {"none", false, AttributeRule::Paint<&Node::filter_>, Kind::kDiscrete}},
+      {"xml:space",
+       {"default", true, AttributeRule::Optional<&Node::preserve_xml_space_>,
+        Kind::kPresentation}},
+      {"transform", {kIdentityTransform, false, nullptr, Kind::kTransform}},
+      {"transform-box", {"view-box", false, nullptr, Kind::kPresentation}},
+  };
+  if (target != Tag::kStop) {
+    if (name == "font-size" && (owners & Tags({Tag::kText, Tag::kTSpan})))
+      return {"100%", true, nullptr, size, SR_SVG_LENGTH_TYPE_FONT};
+    if (name == "transform-origin")
+      return {target == Tag::kSvg ? "50% 50%" : "0 0", false, nullptr,
+              Kind::kDiscrete};
+    if (IsMarkerProperty(name))
+      return {"inherit", false, nullptr, Kind::kPresentation};
+    for (const auto& entry : rules)
+      if (entry.name == name)
+        return entry.rule;
+  }
+  for (const auto& property : properties)
+    if ((property.targets & owners) && property.name == name)
+      return {property.initial, false, nullptr, property.kind, property.axis};
+  return {};
+}
+
+bool SrSVGNode::IsInstanceProperty(SrSVGTag tag, std::string_view name) {
+  const auto rule = AttributeRuleFor(tag, name);
+  // A mixed-unit length may have been sampled in a different viewport,
+  // for example before entering a marker's viewBox.
+  return (rule.inherited && rule.field && name != "xml:space") ||
+         ((rule.kind == ValueKind::kLength ||
+           rule.kind == ValueKind::kNonNegativeLength) &&
+          rule.axis != SR_SVG_LENGTH_TYPE_NUMERIC);
+}
+
+bool SrSVGNodeBase::ParseNumberAttribute(const char* value, float* out,
+                                         bool allow_percent) {
   SrSVGLength length;
   if (!parse_serval_length(value, &length))
     return false;
@@ -212,7 +566,29 @@ bool ParseNumberAttribute(const char* value, float* out,
   return true;
 }
 
-bool ParseOpacityAttribute(const char* value, std::optional<float>& out) {
+bool SrSVGNodeBase::ParseCoordinateUnits(
+    const char* value, SrSVGObjectBoundingBoxUnitType& units) {
+  if (!strcmp(value, "objectBoundingBox"))
+    units = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
+  else if (!strcmp(value, "userSpaceOnUse"))
+    units = SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE;
+  else
+    return false;
+  return true;
+}
+
+bool SrSVGNodeBase::ParseFillRule(const char* value, SrSVGFillRule& out) {
+  if (!strcmp(value, "evenodd"))
+    out = SR_SVG_EO_FILL;
+  else if (!strcmp(value, "nonzero"))
+    out = SR_SVG_FILL;
+  else
+    return false;
+  return true;
+}
+
+bool SrSVGNode::ParseOpacityAttribute(const char* value,
+                                      std::optional<float>& out) {
   float opacity;
   if (!ParseNumberAttribute(value, &opacity, true))
     return false;
@@ -220,23 +596,148 @@ bool ParseOpacityAttribute(const char* value, std::optional<float>& out) {
   return true;
 }
 
-}  // namespace
-SrSVGNode::ScopedInheritance::ScopedInheritance(SrSVGNode& node,
-                                                const SrSVGNode& parent)
+// Referenced definitions can be painted without rendering their ancestors.
+// Read the live color on the definition side, including this frame's samples.
+uint32_t SrSVGNodeBase::DefinitionColor(const SrSVGNodeBase* node,
+                                        uint32_t fallback) {
+  for (; node; node = node->authored_parent_) {
+    if (node->color_)
+      return node->color_->color;
+  }
+  return fallback;
+}
+
+SrSVGRenderContext SrSVGNode::DefinitionContext(
+    const SrSVGRenderContext& context) const {
+  // User-space percentages belong to the nearest authored SVG viewport.
+  // Reading its current box follows moves and animated viewBox changes
+  // while leaving the consumer's drawing transform intact.
+  auto lengths = context;
+  for (auto* parent = authored_parent_; parent;
+       parent = parent->authored_parent_) {
+    if (parent->Tag() != SrSVGTag::kSvg)
+      continue;
+    lengths.view_box =
+        static_cast<const SrSVGSVG*>(parent)->DefinitionViewBox(context);
+    break;
+  }
+  return lengths;
+}
+
+SrSVGNode::StrokeStyle SrSVGNode::ResolveStrokeStyle() const {
+  // Each render scope carries the parent's resolved style, even when the
+  // shape has no stroke paint. Only definitions entered outside their
+  // normal traversal need to look up their authored ancestors.
+  StrokeStyle result;
+  if (render_inheritance_)
+    result = render_inheritance_->parent_stroke_;
+  else if (const auto* parent = InheritanceParent())
+    result = parent->ResolveStrokeStyle();
+  result.cap = stroke_cap_.value_or(result.cap);
+  result.join = stroke_join_.value_or(result.join);
+  result.miter_limit = stroke_miter_limit_.value_or(result.miter_limit);
+  result.offset = stroke_dash_offset_.value_or(result.offset);
+  if (has_stroke_dash_array_)
+    result.dashes = &stroke_dash_array_;
+  return result;
+}
+
+SrSVGNode::ScopedInstanceResampling::ScopedInstanceResampling(
+    SrSVGNode& node, const SrSVGRenderContext& context)
+    : node_(node) {
+  const auto* traversal =
+      static_cast<const parser::SrSVGTraversalState*>(context.traversal_state);
+  // Authored nested viewports were already sampled parent-first. Only a
+  // use instance or a marker establishes a different sampling context.
+  if (node.animation_frame_ && !node.animations_.empty() && traversal &&
+      traversal->animation_time &&
+      (traversal->use_depth || !traversal->active_markers.empty())) {
+    // The definition may have no usable inherited paint while the instance
+    // does, or vice versa. Start each dependent property from its parsed
+    // base and retain the displaced presentation for enclosing renders.
+    for (const auto* track : node.animations_) {
+      if (!track->PrepareSource().instance_dependent)
+        continue;
+      const auto name = track->TargetAttributeName();
+      auto [it, inserted] =
+          node.animation_frame_->attributes.try_emplace(name, std::monostate{});
+      auto* value = std::get_if<AnimatedAttributeState>(&it->second);
+      if (!inserted && !value)
+        continue;  // Already selected.
+      samples_.push_back({name, std::nullopt});
+      if (value) {
+        value->Swap();
+        samples_.back().value.emplace(std::move(*value));
+        it->second = std::monostate{};
+      }
+    }
+    if (!samples_.empty())
+      node.ApplyAnimationTracks(
+          *traversal->animation_time,
+          static_cast<const IDMapper*>(context.id_mapper),
+          SamplePhase::kInstance,
+          context.has_default_color
+              ? std::optional<uint32_t>(context.default_color)
+              : std::nullopt,
+          &context);
+  }
+}
+
+SrSVGNode::ScopedInstanceResampling::~ScopedInstanceResampling() {
+  for (auto& sample : samples_) {
+    auto& current = node_.animation_frame_->attributes.at(sample.name);
+    if (auto* value = std::get_if<AnimatedAttributeState>(&current))
+      value->Swap();
+    if (sample.value) {
+      sample.value->Swap();
+      current = std::move(*sample.value);
+    } else {
+      node_.animation_frame_->attributes.erase(sample.name);
+    }
+  }
+}
+
+SrSVGNode::ScopedRenderInheritance::ScopedRenderInheritance(
+    SrSVGNode& node, const SrSVGNode& parent, const SrSVGRenderContext& context)
     : node_(node),
+      parent_stroke_(parent.ResolveStrokeStyle()),
+      parent_clip_(parent.EffectPaint(&SrSVGNode::clip_path_)),
+      parent_mask_(parent.EffectPaint(&SrSVGNode::mask_)),
       state_{node.inherit_fill_paint_,     node.inherit_stroke_paint_,
-             node.inherit_clip_path_,      node.inherit_mask_,
              node.inherit_stroke_width_,   node.inherit_fill_opacity_,
              node.inherit_stroke_opacity_, node.inherit_color_,
-             node.inherit_markers_} {
+             node.inherit_markers_,        node.render_inheritance_},
+      resampling_(node, context) {
+  node.render_inheritance_ = this;
   node.inherit_fill_paint_ =
       parent.ResolvePaint(&SrSVGNode::fill_, &SrSVGNode::inherit_fill_paint_);
   node.inherit_stroke_paint_ = parent.ResolvePaint(
       &SrSVGNode::stroke_, &SrSVGNode::inherit_stroke_paint_);
-  node.inherit_clip_path_ = parent.ResolvePaint(&SrSVGNode::clip_path_,
-                                                &SrSVGNode::inherit_clip_path_);
-  node.inherit_mask_ =
-      parent.ResolvePaint(&SrSVGNode::mask_, &SrSVGNode::inherit_mask_);
+  // A referenced definition bypasses the normal traversal of its ancestors.
+  // Read their sampled declarations, not the inheritance cached at mount.
+  if (parent.Tag() == SrSVGTag::kMarker || parent.Tag() == SrSVGTag::kMask ||
+      parent.Tag() == SrSVGTag::kPattern) {
+    node.inherit_color_.reset();
+    node.inherit_stroke_width_.reset();
+    node.inherit_fill_opacity_.reset();
+    node.inherit_stroke_opacity_.reset();
+    node.inherit_markers_ = {};
+    for (auto* ancestor = &parent; ancestor;
+         ancestor = ancestor->InheritanceParent()) {
+      if (!node.inherit_color_)
+        node.inherit_color_ = ancestor->color_;
+      if (!node.inherit_stroke_width_)
+        node.inherit_stroke_width_ = ancestor->stroke_width_;
+      if (!node.inherit_fill_opacity_)
+        node.inherit_fill_opacity_ = ancestor->fill_opacity_;
+      if (!node.inherit_stroke_opacity_)
+        node.inherit_stroke_opacity_ = ancestor->stroke_opacity_;
+      for (size_t i = 0; i < node.markers_.size(); ++i)
+        if (!node.inherit_markers_[i])
+          node.inherit_markers_[i] = ancestor->markers_[i];
+    }
+    return;
+  }
   InheritProperty(node.inherit_stroke_width_, node.stroke_width_,
                   parent.stroke_width_, parent.inherit_stroke_width_);
   InheritProperty(node.inherit_fill_opacity_, node.fill_opacity_,
@@ -253,27 +754,29 @@ SrSVGNode::ScopedInheritance::ScopedInheritance(SrSVGNode& node,
   }
 }
 
-SrSVGNode::ScopedInheritance::~ScopedInheritance() {
+SrSVGNode::ScopedRenderInheritance::~ScopedRenderInheritance() {
   node_.inherit_fill_paint_ = state_.fill_paint;
   node_.inherit_stroke_paint_ = state_.stroke_paint;
-  node_.inherit_clip_path_ = state_.clip_path;
-  node_.inherit_mask_ = state_.mask;
   node_.inherit_stroke_width_ = state_.stroke_width;
   node_.inherit_fill_opacity_ = state_.fill_opacity;
   node_.inherit_stroke_opacity_ = state_.stroke_opacity;
   node_.inherit_color_ = state_.color;
   node_.inherit_markers_ = std::move(state_.markers);
+  node_.render_inheritance_ = state_.scope;
 }
 
 void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
                            SrSVGRenderContext& context) {
-  parser::SrSVGRenderScope render_scope(&context);
+  parser::SrSVGRenderScope render_scope(&context, this);
   if (!render_scope)
     return;
   parser::SrSVGViewBoxScope view_box_scope(context);
   canvas->Save();
   canvas->SetRenderContext(&context);
-  OnPrepareToRender(canvas, context);
+  if (!OnPrepareToRender(canvas, context)) {
+    canvas->Restore();
+    return;
+  }
   parser::SrSVGOffscreenScope filter_budget(context);
   bool filter_layer_active = false;
   canvas::SrFilterModel filter_model;
@@ -288,8 +791,9 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
   if (canvas->SupportsFilters() && IsSVGNode() && Tag() != SrSVGTag::kMask &&
       Tag() != SrSVGTag::kFilter) {
     auto* svg_node = static_cast<SrSVGNode*>(this);
-    if (svg_node->filter_ && svg_node->filter_->type == SERVAL_PAINT_IRI &&
-        svg_node->filter_->content.iri[0] == '#') {
+    const auto* filter = svg_node->filter_;
+    if (filter && filter->type == SERVAL_PAINT_IRI &&
+        filter->content.iri[0] == '#') {
       SrSVGBox bounds{0.f, 0.f, 0.f, 0.f};
       bool has_bounds = false;
       if (auto path = svg_node->AsPath(canvas->PathFactory(), &context)) {
@@ -335,7 +839,7 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
       SrSVGFilter* filter_node = nullptr;
       if (context.id_mapper) {
         IDMapper* nodes = static_cast<IDMapper*>(context.id_mapper);
-        std::string id(svg_node->filter_->content.iri + 1);
+        std::string id(filter->content.iri + 1);
         auto it = nodes->find(id);
         if (it != nodes->end()) {
           if (it->second && it->second->Tag() == SrSVGTag::kFilter) {
@@ -345,8 +849,9 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
       }
 
       if (filter_node) {
-        if (filter_node->BuildFilterModel(bounds, has_bounds, context,
-                                          &filter_model)) {
+        if (filter_node->BuildFilterModel(
+                bounds, has_bounds, filter_node->DefinitionContext(context),
+                &filter_model)) {
           if (filter_model.region.width <= 0.f ||
               filter_model.region.height <= 0.f) {
             filter_output_empty = true;
@@ -373,9 +878,10 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
   bool masked = false;
   if (!filter_output_empty && IsSVGNode() && Tag() != SrSVGTag::kMask) {
     auto* svg_node = static_cast<SrSVGNode*>(this);
-    SrSVGPaint* local_mask =
-        svg_node->ResolvePaint(&SrSVGNode::mask_, &SrSVGNode::inherit_mask_);
-    if (local_mask && local_mask->type == SERVAL_PAINT_IRI) {
+    // The enclosing group already composites its children through its mask.
+    const auto* local_mask = svg_node->EffectPaint(&SrSVGNode::mask_);
+    if (local_mask && local_mask->type == SERVAL_PAINT_IRI &&
+        canvas->PathFactory()) {
       IDMapper* nodes = static_cast<IDMapper*>(context.id_mapper);
       if (nodes && local_mask->content.iri[0] == '#') {
         std::string id(local_mask->content.iri + 1);
@@ -395,6 +901,7 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
               has_bounds = serval_svg_valid_box(&bounds);
             }
 
+            const auto mask_lengths = mask_node->DefinitionContext(context);
             SrSVGBox mask_region{0.f, 0.f, 0.f, 0.f};
             bool has_mask_region = false;
             bool has_empty_mask_region = false;
@@ -405,7 +912,7 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
               const SrSVGBox object_bounds =
                   has_bounds ? bounds : context.view_port;
               mask_region =
-                  mask_node->ResolveMaskRegion(object_bounds, context);
+                  mask_node->ResolveMaskRegion(object_bounds, mask_lengths);
               has_mask_region = serval_svg_valid_box(&mask_region);
               if (!has_mask_region) {
                 has_empty_mask_region = true;
@@ -447,7 +954,11 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
                 // The marker opacity applies to the source, not the mask.
                 const float* marker_opacity = context.marker_fallback_opacity;
                 context.marker_fallback_opacity = nullptr;
-                mask_node->Render(canvas, context);
+                {
+                  parser::SrSVGViewBoxScope mask_box(context);
+                  context.view_box = mask_lengths.view_box;
+                  mask_node->Render(canvas, context);
+                }
                 context.marker_fallback_opacity = marker_opacity;
                 canvas->Restore();
                 canvas->EndMaskContentLayer();
@@ -470,13 +981,48 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
   canvas->Restore();
 }
 
+void SrSVGNode::SavedDashes::Swap() {
+  std::swap(node->has_stroke_dash_array_, present);
+  node->stroke_dash_array_.swap(base);
+}
+
+void SrSVGNode::SavedTransform::Swap() {
+  std::swap_ranges(base.begin(), base.end(), field);
+}
+
+bool SrSVGNode::AnimatedAttributeState::Swap() {
+  return std::visit(
+      [](auto& saved) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(saved)>,
+                                     std::monostate>) {
+          return false;
+        } else {
+          saved.Swap();
+          return true;
+        }
+      },
+      original);
+}
+
+void SrSVGNode::SavePath(SrPathData*& path) {
+  if (sampling_)
+    sampling_->original.emplace<SavedResource<SrPathData, release_serval_path>>(
+        path);
+}
+
 bool SrSVGNode::ParseAndSetAttribute(const char* name, const char* value) {
+  const bool inherit = !strcmp(value, "inherit");
+  if (sampling_ || inherit) {
+    const auto rule = AttributeRuleFor(Tag(), name);
+    if (sampling_ && rule.field)
+      rule.field(*this, FieldAction::kSave);
+    if (inherit && rule.inherited && rule.field) {
+      rule.field(*this, FieldAction::kUnset);
+      return true;
+    }
+  }
   if (strcmp(name, "id") == 0) {
     id_ = value;
-  } else if (strcmp(name, "onclick") == 0 || strcmp(name, "onClick") == 0 ||
-             strcmp(name, "data-click") == 0 ||
-             strcmp(name, "data-action") == 0) {
-    click_event_ = value;
   } else if (strcmp(name, "fill") == 0) {
     ReplacePaint(fill_, value);
   } else if (strcmp(name, "stroke") == 0) {
@@ -504,7 +1050,7 @@ bool SrSVGNode::ParseAndSetAttribute(const char* name, const char* value) {
     float limit;
     if (!ParseNumberAttribute(value, &limit) || limit < 1.f)
       return false;
-    stoke_miter_limit_ = limit;
+    stroke_miter_limit_ = limit;
   } else if (strcmp(name, "fill-opacity") == 0) {
     return ParseOpacityAttribute(value, fill_opacity_);
   } else if (strcmp(name, "stroke-opacity") == 0) {
@@ -533,24 +1079,35 @@ bool SrSVGNode::ParseAndSetAttribute(const char* name, const char* value) {
   } else if (strcmp(name, "filter") == 0) {
     ReplacePaint(filter_, value);
   } else if (strcmp(name, "transform") == 0) {
+    if (sampling_) {
+      SavedTransform saved{transform_, {}};
+      std::copy_n(transform_, 6, saved.base.begin());
+      sampling_->original = saved;
+    }
     return TryParseTransform(value, transform_);
   } else if (strcmp(name, "transform-origin") == 0) {
     ParseTransformOrigin(value);
   } else if (strcmp(name, "transform-box") == 0) {
-    ParseTransformBox(value);
+    return ParseTransformBox(value);
+  } else if (!strcmp(name, "stop-color") &&
+             (Tag() == SrSVGTag::kLinearGradient ||
+              Tag() == SrSVGTag::kRadialGradient)) {
+    // Only stops with explicit inherit consult the gradient's declaration.
+    return IsValidPaintDeclaration(name, value);
   } else if (strcmp(name, "color") == 0) {
-    const auto color = make_serval_color(value);
-    // currentColor on the color property uses the inherited color.
-    if (color.type == SERVAL_CURRENT_COLOR) {
+    // currentColor on color also takes the rendering parent's value.
+    if (!strcmp(value, "currentColor")) {
       color_.reset();
     } else {
-      color_ = color;
+      color_ = make_serval_color(value);
     }
   } else if (strcmp(name, "xml:space") == 0) {
     if (strcmp(value, "preserve") == 0) {
       preserve_xml_space_ = true;
     } else if (strcmp(value, "default") == 0) {
       preserve_xml_space_ = false;
+    } else {
+      return false;
     }
   } else if (strcmp(name, "style") == 0) {
     ParseStyle(value);
@@ -563,19 +1120,27 @@ bool SrSVGNode::ParseAndSetAttribute(const char* name, const char* value) {
 void SrSVGNode::StoreAttribute(const char* name, const char* value) {
   if (name && value) {
     base_attributes_[name] = value;
+    // A legacy reference is a fallback even when it was authored last.
+    if (!strcmp(name, kXlinkHref)) {
+      auto href = base_attributes_.find("href");
+      if (href != base_attributes_.end())
+        ParseAndSetAttribute("href", href->second.c_str());
+    }
   }
 }
 
 void SrSVGNode::AddAnimation(SrSVGAnimation* animation) {
   if (animation && std::find(animations_.begin(), animations_.end(),
                              animation) == animations_.end()) {
+    animation->BindTarget(this);
     animations_.push_back(animation);
   }
 }
 
 void SrSVGNode::ApplyMarkerAnimation(const SrSVGAnimation& animation,
                                      std::string_view attribute, double seconds,
-                                     const IDMapper* id_mapper) {
+                                     const IDMapper* id_mapper,
+                                     const SrSVGAnimationContext& sample) {
   for (size_t i = 0; i < markers_.size(); ++i) {
     if (attribute != kMarkerShorthand && attribute != kMarkerLonghands[i]) {
       continue;
@@ -584,188 +1149,505 @@ void SrSVGNode::ApplyMarkerAnimation(const SrSVGAnimation& animation,
     const std::string underlying = MarkerAnimationBase(markers_[i]);
     SrSVGAnimation::Effect effect;
     std::optional<std::string> reference;
-    if (animation.Evaluate(seconds, id_mapper, underlying, &effect) &&
+    if (animation.Evaluate(seconds, id_mapper, underlying, &effect, sample) &&
         effect.value != underlying &&
         SrSVGMarker::ParseReference(effect.value.c_str(), &reference)) {
-      animated_attributes_.try_emplace("marker", markers_);
+      animation_frame_->attributes.try_emplace("marker", markers_);
       markers_[i] = std::move(reference);
     }
   }
 }
 
 void SrSVGNode::ApplyAnimations(double seconds, const IDMapper* id_mapper) {
-  std::unordered_map<std::string, std::string> presentation_values;
-  for (auto* animation : animations_) {
-    if (!animation) {
-      continue;
-    }
-    const std::string target_attribute = animation->TargetAttributeName();
-    if (target_attribute.empty()) {
-      continue;
-    }
-    if (IsMarkerProperty(target_attribute)) {
-      ApplyMarkerAnimation(*animation, target_attribute, seconds, id_mapper);
-      continue;
-    }
-    auto presentation_it = presentation_values.find(target_attribute);
-    if (presentation_it == presentation_values.end()) {
-      auto base_it = base_attributes_.find(target_attribute);
-      presentation_it =
-          presentation_values
-              .emplace(target_attribute,
-                       base_it == base_attributes_.end() ? "" : base_it->second)
-              .first;
-    }
+  if (Tag() == SrSVGTag::kPath)
+    ApplyAnimationTracks(seconds, id_mapper, SamplePhase::kPath);
+  ApplyAnimationTracks(seconds, id_mapper, SamplePhase::kProperties);
+  if (Tag() == SrSVGTag::kPattern)
+    ApplyAnimationTracks(seconds, id_mapper, SamplePhase::kPattern);
+}
 
-    SrSVGAnimation::Effect effect;
-    if (!animation->Evaluate(seconds, id_mapper, presentation_it->second,
-                             &effect) ||
-        effect.attribute.empty()) {
-      continue;
+std::string SrSVGNode::CssColorValue(uint32_t argb) {
+  char css[10];
+  const uint32_t rgba = (argb << 8) | (argb >> 24);
+  std::snprintf(css, sizeof(css), "#%08" PRIx32, rgba);
+  return css;
+}
+
+const std::string* SrSVGNode::PresentationValue(const std::string& name) const {
+  if (animation_frame_) {
+    auto sampled = animation_frame_->attributes.find(name);
+    if (sampled != animation_frame_->attributes.end()) {
+      if (auto* value = std::get_if<AnimatedAttributeState>(&sampled->second))
+        return &value->text;
     }
-    if (presentation_values.find(effect.attribute) ==
-        presentation_values.end()) {
-      auto base_it = base_attributes_.find(effect.attribute);
-      presentation_values.emplace(
-          effect.attribute,
-          base_it == base_attributes_.end() ? "" : base_it->second);
+  }
+  auto base = base_attributes_.find(name);
+  return base == base_attributes_.end() ? nullptr : &base->second;
+}
+
+std::string SrSVGNode::AnimationBaseValue(
+    const std::string& name, const IDMapper* ids,
+    std::optional<uint32_t> default_color,
+    const parser::SrSVGTraversalState* instance, bool inherited) const {
+  // A local declaration (including a computed host color) wins outright.
+  // Only missing SVG properties consult the live document ancestry.
+  const auto* value = inherited ? nullptr : PresentationValue(name);
+  if (value && *value != "currentColor" && *value != "inherit")
+    return *value;
+  if (!value && name == "href")
+    value = PresentationValue(kXlinkHref);
+  if (!value && Tag() == SrSVGTag::kSvg && authored_parent_ &&
+      (name == "width" || name == "height"))
+    return "100%";
+  if (!value && Tag() == SrSVGTag::kRadialGradient &&
+      (name == "fx" || name == "fy"))
+    return AnimationBaseValue(name == "fx" ? "cx" : "cy", ids, default_color,
+                              instance);
+
+  if (!value && ids && Tag() == SrSVGTag::kPattern && IsPatternValue(name)) {
+    auto* pattern = static_cast<const SrSVGPattern*>(this);
+    for (int depth = 1; pattern->has_href() && depth < parser::kSVGMaxDepth;
+         ++depth) {
+      auto target = ids->find(pattern->href());
+      if (target == ids->end() || !target->second ||
+          target->second->Tag() != SrSVGTag::kPattern)
+        break;
+      pattern = static_cast<const SrSVGPattern*>(target->second);
+      value = pattern->PresentationValue(name);
+      if (value)
+        break;
     }
-    std::string value = effect.value;
-    if (effect.transform && effect.additive) {
-      auto& presentation = presentation_values[effect.attribute];
-      if (!presentation.empty()) {
-        value = presentation + " " + value;
-      }
-    } else if (effect.additive) {
-      auto& presentation = presentation_values[effect.attribute];
-      if (!presentation.empty()) {
-        const std::string added =
-            AddAnimatedScalarValue(presentation, effect.value);
-        if (!added.empty()) {
-          value = added;
+  }
+
+  const auto rule = AttributeRuleFor(Tag(), name);
+  // The font axis already uses the parent's computed size. Its 100% default
+  // preserves that size without applying the parent's declaration twice.
+  if (rule.inherited && rule.axis != SR_SVG_LENGTH_TYPE_FONT) {
+    size_t depth = instance ? instance->use_depth : 0;
+    for (auto* node = this; node;) {
+      if (node != this)
+        value = node->PresentationValue(name);
+      if (value && *value != "inherit" &&
+          !(name == "color" && *value == "currentColor"))
+        break;
+      value = nullptr;
+      // Cross the matching instance boundary once, even in nested uses.
+      if (depth && ids &&
+          node->Id() == instance->active_uses[depth - 1]->href()) {
+        auto target = ids->find(node->Id());
+        if (target != ids->end() && target->second == node) {
+          node = instance->active_uses[--depth];
+          continue;
         }
       }
+      node = node->InheritanceParent();
     }
-    auto [record, first] = animated_attributes_.try_emplace(effect.attribute);
-    if (first) {
-      if (effect.attribute == "stroke-dashoffset") {
-        record->second = stroke_dash_offset_;
-      } else {
-        auto base = base_attributes_.find(effect.attribute);
-        if (base != base_attributes_.end())
-          record->second = std::optional<std::string>(base->second);
-      }
-    }
-    presentation_values[effect.attribute] = value;
-    if (effect.path_data && effect.attribute == "d" &&
-        SetAnimatedPathData(effect.path_data)) {
-      continue;
-    }
-    ParseAndSetAttribute(effect.attribute.c_str(), value.c_str());
   }
+  if (value) {
+    if (name != "color" && rule.kind == ValueKind::kPaint &&
+        *value == "currentColor")
+      return AnimationBaseValue("color", ids, default_color, instance);
+    return *value;
+  }
+  if (name == "color" && default_color)
+    return CssColorValue(*default_color);
+  return rule.initial ? rule.initial : "";
+}
+
+AnimationValueType SrSVGNode::AnimationTypeFor(std::string_view name) {
+  using Type = AnimationValueType;
+  switch (AttributeRuleFor(std::nullopt, name).kind) {
+    case ValueKind::kPath:
+      return Type::kPath;
+    case ValueKind::kPaint:
+      return Type::kColor;
+    case ValueKind::kFraction:
+      return Type::kFraction;
+    case ValueKind::kNumber:
+    case ValueKind::kMarker:
+    case ValueKind::kMiterLimit:
+    case ValueKind::kLength:
+    case ValueKind::kNonNegativeLength:
+      return Type::kScalar;
+    case ValueKind::kDeviation:
+    case ValueKind::kColorMatrix:
+      // Preserve scalar interpolation and discrete multi-parameter samples.
+      return Type::kFilterParameters;
+    case ValueKind::kPoints:
+    case ValueKind::kDashArray:
+    case ValueKind::kViewBox:
+      return Type::kNumberList;
+    default:
+      return Type::kDiscrete;
+  }
+}
+
+bool SrSVGNode::ValidAnimationValue(const std::string& name, const char* value,
+                                    bool delta, SrSVGParseError* error) {
+  // Attribute names can arrive before the target. Only validate the value
+  // domain here. The bound element owns the final typed setter.
+  const auto rule = AttributeRuleFor(std::nullopt, name);
+  if (!strcmp(value, "inherit") && rule.inherited && rule.field)
+    return !delta;
+  using Kind = ValueKind;
+  switch (rule.kind) {
+    case Kind::kUnits: {
+      SrSVGObjectBoundingBoxUnitType units;
+      return ParseCoordinateUnits(value, units);
+    }
+    case Kind::kPaint: {
+      uint32_t argb;
+      return delta ? parse_svg_color(value, &argb)
+                   : IsValidPaintDeclaration(name, value);
+    }
+    case Kind::kFraction:
+    case Kind::kNumber: {
+      float number;
+      return ParseNumberAttribute(value, &number, rule.kind == Kind::kFraction);
+    }
+    case Kind::kLength:
+    case Kind::kNonNegativeLength: {
+      SrSVGLength length;
+      return SrSVGNodeBase::ParseLengthAttribute(
+          value, length,
+          !delta && rule.kind == Kind::kNonNegativeLength
+              ? LengthRange::kNonNegative
+              : LengthRange::kAny);
+    }
+    case Kind::kFillRule: {
+      SrSVGFillRule fill;
+      return ParseFillRule(value, fill);
+    }
+    case Kind::kTextAnchor: {
+      SrTextAnchor anchor;
+      return SrSVGText::ParseTextAnchor(value, anchor);
+    }
+    case Kind::kAspectRatio: {
+      SrSVGPreserveAspectRatio aspect;
+      return parse_serval_preserve_aspect_ratio(value, &aspect);
+    }
+    case Kind::kDeviation: {
+      float x, y;
+      return SrSVGFeGaussianBlur::ParseDeviation(value, x, y);
+    }
+    case Kind::kColorMatrix:
+      return SrSVGFeColorMatrix::ParseValues(value, nullptr);
+    case Kind::kMarkerUnits:
+    case Kind::kMarker:
+      return SrSVGMarker::IsValidMarkerAttribute(name.c_str(), value);
+    case Kind::kPath: {
+      SrPathData* path = nullptr;
+      const bool valid = SrSVGParsePath(value, strlen(value), &path, error);
+      release_serval_path(path);
+      return valid;
+    }
+    case Kind::kPoints: {
+      SrPolygon* points = nullptr;
+      const bool valid =
+          SrSVGParsePolygon(value, strlen(value), &points, error);
+      release_serval_polygon_path(points);
+      return valid;
+    }
+    case Kind::kViewBox: {
+      SrSVGBox box;
+      return parse_serval_view_box(value, &box);
+    }
+    case Kind::kTransform: {
+      float transform[6];
+      return TryParseTransform(value, transform);
+    }
+    case Kind::kDashArray:
+      return serval_svg_valid_dash_array(value);
+    case Kind::kMiterLimit:
+    case Kind::kPresentation: {
+      // Reuse the enum, range and IRI parsers of direct declarations.
+      SrSVGNode scratch(SrSVGTag::kG);
+      return scratch.ParseAndSetAttribute(name.c_str(), value);
+    }
+    case Kind::kDiscrete:
+      return ValidDiscreteValue(name, value);
+    case Kind::kString:
+      return true;
+  }
+  return false;
+}
+
+const char* SrSVGNodeBase::InitialValue(SrSVGTag tag, std::string_view name) {
+  return SrSVGNode::AttributeRuleFor(tag, name).initial;
+}
+
+bool SrSVGNode::IsKnownAnimationAttribute(std::string_view name,
+                                          std::optional<SrSVGTag> target) {
+  return AttributeRuleFor(target, name).initial != nullptr;
+}
+
+bool SrSVGNode::ApplyAnimatedValue(const std::string& name, std::string value,
+                                   const SrPathData* path) {
+  auto [it, inserted] = animation_frame_->attributes.try_emplace(name);
+  // An instance temporarily hides the outer presentation with monostate.
+  const bool first =
+      inserted || std::holds_alternative<std::monostate>(it->second);
+  if (first)
+    it->second.emplace<AnimatedAttributeState>();
+  auto& current = std::get<AnimatedAttributeState>(it->second);
+  sampling_ = first ? &current : nullptr;
+  const bool applied = path ? SetAnimatedPathData(path)
+                            : ParseAndSetAttribute(name.c_str(), value.c_str());
+  sampling_ = nullptr;
+  if (applied) {
+    current.text = std::move(value);
+  } else if (first) {
+    current.Swap();
+    if (inserted)
+      animation_frame_->attributes.erase(it);
+    else
+      it->second = std::monostate{};
+  }
+  return applied;
+}
+
+// Both mixed-unit sampling and paint resolution use the live coordinate
+// system. A percentage of an object bounding box is a normalized fraction.
+SrSVGLengthType SrSVGNode::LengthAxis(SrSVGLengthType axis,
+                                      const IDMapper* ids) const {
+  if ((axis == SR_SVG_LENGTH_TYPE_HORIZONTAL ||
+       axis == SR_SVG_LENGTH_TYPE_VERTICAL ||
+       (axis == SR_SVG_LENGTH_TYPE_OTHER &&
+        Tag() == SrSVGTag::kRadialGradient)) &&
+      UsesBoundingBoxUnits(ids))
+    return SR_SVG_LENGTH_TYPE_NUMERIC;
+  return axis;
+}
+
+bool SrSVGNode::UsesBoundingBoxUnits(const IDMapper* ids) const {
+  constexpr auto bbox = SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
+  switch (Tag()) {
+    case SrSVGTag::kLinearGradient:
+      return static_cast<const SrSVGLinearGradient*>(this)->gradient_units() ==
+             bbox;
+    case SrSVGTag::kRadialGradient:
+      return static_cast<const SrSVGRadialGradient*>(this)->gradient_units() ==
+             bbox;
+    case SrSVGTag::kMask:
+      return static_cast<const SrSVGMask*>(this)->mask_units() == bbox;
+    case SrSVGTag::kFilter:
+      return static_cast<const SrSVGFilter*>(this)->filter_units() == bbox;
+    case SrSVGTag::kPattern:
+      return AnimationBaseValue("patternUnits", ids, std::nullopt, nullptr) ==
+             "objectBoundingBox";
+    default:
+      return (Tags({Tag()}) & kPrimitives) && authored_parent_ &&
+             authored_parent_->Tag() == SrSVGTag::kFilter &&
+             static_cast<const SrSVGFilter*>(authored_parent_)
+                     ->primitive_units() == bbox;
+  }
+}
+
+void SrSVGNode::ApplyAnimationTracks(double seconds, const IDMapper* id_mapper,
+                                     SamplePhase phase,
+                                     std::optional<uint32_t> default_color,
+                                     const SrSVGRenderContext* context) {
+  if (animations_.empty())
+    return;
+  if (!animation_frame_)
+    animation_frame_ = std::make_unique<AnimationFrameState>();
+  const auto* instance = context
+                             ? static_cast<const parser::SrSVGTraversalState*>(
+                                   context->traversal_state)
+                             : nullptr;
+  const SrPathData* sampled_path = nullptr;
+  std::string current_color;
+  auto select = [&](const SrSVGAnimation* animation) {
+    const auto target_attribute = animation->TargetAttributeName();
+    if (phase == SamplePhase::kInstance) {
+      if (!animation->PrepareSource().instance_dependent ||
+          !animation_frame_->attributes.count(target_attribute))
+        return -1;
+    } else if ((Tag() == SrSVGTag::kPath && target_attribute == "d") !=
+                   (phase == SamplePhase::kPath) ||
+               (Tag() == SrSVGTag::kPattern &&
+                IsPatternValue(target_attribute)) !=
+                   (phase == SamplePhase::kPattern)) {
+      return -1;
+    }
+    // Motion has its own priority stack, independent of transform tracks.
+    if (animation->Tag() == SrSVGTag::kAnimateMotion)
+      return 3;
+    // Resolve units, font size and color before dependent properties.
+    if (target_attribute == "color" || target_attribute == "font-size" ||
+        target_attribute == "gradientUnits" ||
+        target_attribute == "patternUnits" || target_attribute == "maskUnits" ||
+        target_attribute == "filterUnits")
+      return 0;
+    if ((Tag() == SrSVGTag::kRadialGradient && target_attribute != "cx" &&
+         target_attribute != "cy") ||
+        (Tag() == SrSVGTag::kMarker &&
+         (target_attribute == "refX" || target_attribute == "refY")))
+      return 2;
+    return 1;
+  };
+  auto apply = [&](const SrSVGAnimationSample& timing) {
+    const auto* animation = timing.track;
+    const auto target_attribute = animation->TargetAttributeName();
+    SrSVGAnimationContext sample{sampled_path};
+    sample.timing = &timing;
+    SrSVGAnimation::Effect effect;
+    if (animation->Tag() == SrSVGTag::kAnimateMotion) {
+      std::array<float, 6> matrix;
+      if (!animation->Evaluate(seconds, id_mapper, {}, &effect, sample) ||
+          !TryParseTransform(effect.value.c_str(), matrix.data()))
+        return;
+      auto& motion = animation_frame_->motion;
+      if (!effect.additive || !motion ||
+          PrependTransform(matrix.data(), motion->data()))
+        motion = matrix;
+      return;
+    }
+    if (IsMarkerProperty(target_attribute)) {
+      ApplyMarkerAnimation(*animation, target_attribute, seconds, id_mapper,
+                           sample);
+      return;
+    }
+    const auto source = animation->PrepareSource();
+    const auto rule = AttributeRuleFor(Tag(), target_attribute);
+    sample.lengths = context;
+    sample.axis = LengthAxis(rule.axis, id_mapper);
+    SrSVGRenderContext local;
+    if (rule.axis == SR_SVG_LENGTH_TYPE_FONT ||
+        (Tag() == SrSVGTag::kText &&
+         (target_attribute == "x" || target_attribute == "y"))) {
+      local = context ? *context : SrSVGRenderContext{};
+      // font-size depends on the parent. Coordinates depend on this
+      // element's already sampled font-size.
+      const auto* owner =
+          rule.axis == SR_SVG_LENGTH_TYPE_FONT ? authored_parent_ : this;
+      if (!SrSVGTextContainer::ResolveComputedFontSize(owner, local))
+        return;
+      sample.lengths = &local;
+    } else if (context && Tag() == SrSVGTag::kMarker &&
+               (target_attribute == "refX" || target_attribute == "refY")) {
+      local = *context;
+      if (!static_cast<const SrSVGMarker*>(this)->ResolveViewport(local))
+        return;
+      sample.lengths = &local;
+      sample.percentage_origin =
+          target_attribute == "refX" ? local.view_box.left : local.view_box.top;
+    }
+    std::string inherited;
+    const bool parent_color = source.needs_color && target_attribute == "color";
+    if (rule.inherited && (source.needs_inherited || parent_color)) {
+      inherited = AnimationBaseValue(target_attribute, id_mapper, default_color,
+                                     instance, true);
+      sample.inherited = &inherited;
+    }
+    if (parent_color) {
+      sample.current_color = &inherited;
+    } else if (source.needs_color && rule.kind == ValueKind::kPaint) {
+      if (current_color.empty())
+        current_color =
+            AnimationBaseValue("color", id_mapper, default_color, instance);
+      sample.current_color = &current_color;
+    }
+    const auto presentation = AnimationBaseValue(target_attribute, id_mapper,
+                                                 default_color, instance);
+    if (!animation->Evaluate(seconds, id_mapper, presentation, &effect,
+                             sample) ||
+        effect.attribute != target_attribute)
+      return;
+    effect.Compose(presentation, sample);
+    if (ApplyAnimatedValue(effect.attribute, std::move(effect.value),
+                           effect.path_data) &&
+        phase == SamplePhase::kPath) {
+      sampled_path = effect.path_data;
+    }
+  };
+  SrSVGAnimation::ForEachSample(animations_, seconds, id_mapper, select, apply);
 }
 
 void SrSVGNode::RestoreAnimatedAttributes() {
-  for (auto& [name, saved] : animated_attributes_) {
+  if (!animation_frame_)
+    return;
+  animation_frame_->motion.reset();
+  sampling_ = nullptr;
+  for (auto& [name, saved] : animation_frame_->attributes) {
     if (auto* markers = std::get_if<MarkerReferences>(&saved)) {
       markers_ = std::move(*markers);
-    } else if (auto* offset = std::get_if<std::optional<SrSVGLength>>(&saved)) {
-      stroke_dash_offset_ = *offset;
-    } else if (auto* text = std::get_if<std::optional<std::string>>(&saved)) {
-      RestoreAnimatedAttribute(name, *text);
+    } else {
+      if (auto* value = std::get_if<AnimatedAttributeState>(&saved);
+          value && value->Swap())
+        continue;
+      // Compound element-specific setters still use their authored declaration.
+      auto base = base_attributes_.find(name);
+      if (name == "href" || base == base_attributes_.end() ||
+          !ParseAndSetAttribute(name.c_str(), base->second.c_str()))
+        ClearAnimatedAttribute(name);
     }
   }
-  animated_attributes_.clear();
-}
-
-void SrSVGNode::RestoreAnimatedAttribute(
-    const std::string& name, const std::optional<std::string>& base_value) {
-  if (base_value.has_value()) {
-    if (ParseAndSetAttribute(name.c_str(), base_value->c_str()))
-      return;
-  }
-  ClearAnimatedAttribute(name);
+  animation_frame_->attributes.clear();
 }
 
 void SrSVGNode::ClearAnimatedAttribute(const std::string& name) {
-  if (name == "fill") {
-    release_serval_paint(fill_);
-    fill_ = nullptr;
-  } else if (name == "stroke") {
-    release_serval_paint(stroke_);
-    stroke_ = nullptr;
-  } else if (name == "opacity") {
-    opacity_.reset();
-  } else if (name == "fill-opacity") {
-    fill_opacity_.reset();
-  } else if (name == "stroke-opacity") {
-    stroke_opacity_.reset();
-  } else if (name == "stroke-width") {
-    stroke_width_.reset();
-  } else if (name == "fill-rule") {
-    ParseAndSetAttribute("fill-rule", "nonzero");
-  } else if (name == "stroke-dasharray") {
-    stroke_dash_array_.clear();
-  } else if (name == "stroke-dashoffset") {
-    stroke_dash_offset_.reset();
-  } else if (name == "stroke-linecap") {
-    stroke_cap_ = SR_SVG_STROKE_CAP_BUTT;
-  } else if (name == "stroke-linejoin") {
-    stroke_join_ = SR_SVG_STROKE_JOIN_MITER;
-  } else if (name == "stroke-miterlimit") {
-    stoke_miter_limit_ = s_stroke_miter_limit;
-  } else if (name == "vector-effect") {
-    vector_effect_ = SR_SVG_VECTOR_EFFECT_NONE;
-  } else if (name == "clip-path") {
-    release_serval_paint(clip_path_);
-    clip_path_ = nullptr;
-  } else if (name == "mask") {
-    release_serval_paint(mask_);
-    mask_ = nullptr;
-  } else if (name == "filter") {
-    release_serval_paint(filter_);
-    filter_ = nullptr;
-  } else if (Tag() == SrSVGTag::kMarker &&
-             (name == "refX" || name == "refY" || name == "orient")) {
-    ParseAndSetAttribute(name.c_str(), "0");
-  } else if (Tag() == SrSVGTag::kMarker &&
-             (name == "markerWidth" || name == "markerHeight")) {
-    ParseAndSetAttribute(name.c_str(), "3");
-  } else if (Tag() == SrSVGTag::kMarker && name == "markerUnits") {
-    ParseAndSetAttribute(name.c_str(), "strokeWidth");
-  } else if (Tag() == SrSVGTag::kMarker && name == "overflow") {
-    ParseAndSetAttribute(name.c_str(), "hidden");
-  } else if (name == "transform") {
-    xform_identity(transform_);
+  if (name == "href" || name == kXlinkHref) {
+    // Both names write the same field. Ignore any still-sampled reference.
+    auto href = base_attributes_.find("href");
+    if (href == base_attributes_.end())
+      href = base_attributes_.find(kXlinkHref);
+    ParseAndSetAttribute(
+        "href", href == base_attributes_.end() ? "" : href->second.c_str());
+  } else if (IsMarkerProperty(name)) {
+    // Removing a shorthand leaves independently authored longhands in force.
+    for (size_t i = 0; i < markers_.size(); ++i) {
+      if (name != kMarkerShorthand && name != kMarkerLonghands[i])
+        continue;
+      markers_[i].reset();
+      auto fallback = base_attributes_.find(
+          name == kMarkerShorthand ? kMarkerLonghands[i].data() : "marker");
+      if (fallback != base_attributes_.end())
+        SrSVGMarker::ParseReference(fallback->second.c_str(), &markers_[i]);
+    }
   } else if (name == "transform-origin") {
     has_transform_origin_ = false;
     transform_origin_x_length_ = SrSVGLength{0.f, SR_SVG_UNITS_NUMBER};
     transform_origin_y_length_ = SrSVGLength{0.f, SR_SVG_UNITS_NUMBER};
     transform_origin_x_ = 0.f;
     transform_origin_y_ = 0.f;
-  } else if (name == "transform-box") {
-    transform_box_ = SrSVGTransformBox::kViewBox;
-  } else if (name == "color") {
-    color_.reset();
-  } else if (name == "d") {
-    ParseAndSetAttribute(name.c_str(), "");
-  } else if (name == "points") {
-    ParseAndSetAttribute(name.c_str(), "");
-  } else if (name == "viewBox") {
-    ParseAndSetAttribute(name.c_str(),
-                         Tag() == SrSVGTag::kMarker ? "" : "0 0 0 0");
-  } else if (HasZeroDefaultAnimatedAttribute(name)) {
-    ParseAndSetAttribute(name.c_str(), "0");
+  } else {
+    const auto rule = AttributeRuleFor(Tag(), name);
+    if (rule.field)
+      rule.field(*this, FieldAction::kUnset);
+    else if (rule.initial)
+      ParseAndSetAttribute(name.c_str(), rule.initial);
   }
+}
+
+std::unique_ptr<canvas::Path> SrSVGNode::ChildPath(
+    SrSVGNodeBase* child, canvas::PathFactory* factory,
+    SrSVGRenderContext* context) const {
+  if (!child || !child->IsSVGNode())
+    return nullptr;
+  auto* node = static_cast<SrSVGNode*>(child);
+  auto* state =
+      static_cast<parser::SrSVGTraversalState*>(context->traversal_state);
+  if (!state || !state->animation_time || !node->HasAnimations())
+    return node->AsPath(factory, context);
+  // Path queries bypass RenderChild. A use instance changes the parent.
+  if (state->use_depth) {
+    ScopedRenderInheritance instance(*node, *this, *context);
+    return node->AsPath(factory, context);
+  }
+  ScopedInstanceResampling resampling(*node, *context);
+  return node->AsPath(factory, context);
 }
 
 SrSVGPaint* SrSVGNode::ResolvePaint(SrSVGPaint* SrSVGNode::*local,
                                     SrSVGPaint* SrSVGNode::*inherited) const {
-  for (auto* node = this; node; node = node->authored_parent_) {
+  for (auto* node = this; node; node = node->InheritanceParent()) {
     if (auto* paint = node->*local)
       return paint;
-    if (auto* paint = node->*inherited)
-      return paint;
+    // ScopedRenderInheritance already resolved the rendering parent.
+    // Even a null result is final at a <use> instance boundary.
+    if (node->render_inheritance_ || node->*inherited)
+      return node->*inherited;
   }
   return nullptr;
 }
@@ -778,24 +1660,42 @@ SrSVGNode::~SrSVGNode() {
   release_serval_paint(filter_);
 }
 
-bool SrPreparePattern(canvas::SrCanvas* canvas, SrSVGNodeBase* node,
-                      SrSVGRenderContext& context) {
+SrSVGNode* SrSVGNode::ResolvePaintServer(const SrSVGPaint* paint,
+                                         const SrSVGRenderContext& context) {
+  if (!paint || paint->type != SERVAL_PAINT_IRI || !paint->content.iri ||
+      paint->content.iri[0] != '#' || !context.id_mapper)
+    return nullptr;
+  const auto* nodes = static_cast<const IDMapper*>(context.id_mapper);
+  auto it = nodes->find(paint->content.iri + 1);
+  if (it == nodes->end() || !it->second || !it->second->IsSVGNode())
+    return nullptr;
+  auto* node = static_cast<SrSVGNode*>(it->second);
   switch (node->Tag()) {
     case SrSVGTag::kLinearGradient:
     case SrSVGTag::kRadialGradient:
     case SrSVGTag::kPattern:
-      // paint will be generated on platform layer indexed by id.
-      node->Render(canvas, context);
-      return true;
+      return node;
     default:
-      return false;
+      return nullptr;
   }
 }
 
-bool SrSVGNode::OnPrepareToRender(canvas::SrCanvas* canvas,
-                                  SrSVGRenderContext& context) const {
-  SrSVGPaint* local_clip_path =
-      ResolvePaint(&SrSVGNode::clip_path_, &SrSVGNode::inherit_clip_path_);
+// Legacy content propagates mask and clip references through groups.
+// A referenced mask can enter the traversal below its authored parent.
+const SrSVGPaint* SrSVGNode::EffectPaint(SrSVGPaint* SrSVGNode::*field) const {
+  for (auto* node = this; node; node = node->InheritanceParent()) {
+    if (node->*field)
+      return node->*field;
+    if (const auto* scope = node->render_inheritance_)
+      return field == &SrSVGNode::mask_ ? scope->parent_mask_
+                                        : scope->parent_clip_;
+  }
+  return nullptr;
+}
+
+void SrSVGNode::ApplyClip(canvas::SrCanvas* canvas,
+                          SrSVGRenderContext& context) const {
+  const auto* local_clip_path = EffectPaint(&SrSVGNode::clip_path_);
   if (local_clip_path && local_clip_path->type == SERVAL_PAINT_IRI &&
       local_clip_path->content.iri && local_clip_path->content.iri[0] == '#') {
     auto* nodes = static_cast<IDMapper*>(context.id_mapper);
@@ -804,7 +1704,8 @@ bool SrSVGNode::OnPrepareToRender(canvas::SrCanvas* canvas,
       if (it != nodes->end() && it->second &&
           it->second->Tag() == SrSVGTag::kClipPath) {
         auto* clip = static_cast<SrSVGClipPath*>(it->second);
-        auto path = clip->AsPath(canvas->PathFactory(), &context);
+        auto lengths = clip->DefinitionContext(context);
+        auto path = clip->AsPath(canvas->PathFactory(), &lengths);
         if (path && clip->clip_path_units() ==
                         SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX) {
           if (auto node_path = AsPath(canvas->PathFactory(), &context)) {
@@ -822,14 +1723,26 @@ bool SrSVGNode::OnPrepareToRender(canvas::SrCanvas* canvas,
       }
     }
   }
+}
 
-  PrepareIRIResource(
-      canvas, context,
-      ResolvePaint(&SrSVGNode::fill_, &SrSVGNode::inherit_fill_paint_));
-  PrepareIRIResource(
-      canvas, context,
-      ResolvePaint(&SrSVGNode::stroke_, &SrSVGNode::inherit_stroke_paint_));
-  return false;
+void SrSVGNode::PreparePaintServers(canvas::SrCanvas* canvas,
+                                    SrSVGRenderContext& context) const {
+  for (auto* paint :
+       {ResolvePaint(&SrSVGNode::fill_, &SrSVGNode::inherit_fill_paint_),
+        ResolvePaint(&SrSVGNode::stroke_, &SrSVGNode::inherit_stroke_paint_)}) {
+    if (auto* server = ResolvePaintServer(paint, context)) {
+      parser::SrSVGViewBoxScope server_box(context);
+      context.view_box = server->DefinitionContext(context).view_box;
+      server->Render(canvas, context);
+    }
+  }
+}
+
+bool SrSVGNode::OnPrepareToRender(canvas::SrCanvas* canvas,
+                                  SrSVGRenderContext& context) const {
+  ApplyClip(canvas, context);
+  PreparePaintServers(canvas, context);
+  return true;
 }
 
 bool SrSVGNode::TryParseTransform(const char* str, float* xform) {
@@ -910,6 +1823,7 @@ bool SrSVGNode::ParseStrokeDashArray(const char* value) {
     }
   }
   stroke_dash_array_ = std::move(dashes);
+  has_stroke_dash_array_ = true;
   return true;
 }
 
@@ -961,18 +1875,21 @@ void SrSVGNode::ParseTransformOrigin(const char* value) {
   has_transform_origin_ = true;
 }
 
-void SrSVGNode::ParseTransformBox(const char* value) {
-  if (!value) {
-    return;
-  }
+bool SrSVGNode::ParseTransformBox(const char* value) {
   const std::string token = Trim(value);
+  SrSVGTransformBox box;
   if (token == "fill-box" || token == "content-box") {
-    transform_box_ = SrSVGTransformBox::kFillBox;
+    box = SrSVGTransformBox::kFillBox;
   } else if (token == "stroke-box" || token == "border-box") {
-    transform_box_ = SrSVGTransformBox::kStrokeBox;
+    box = SrSVGTransformBox::kStrokeBox;
   } else if (token == "view-box") {
-    transform_box_ = SrSVGTransformBox::kViewBox;
+    box = SrSVGTransformBox::kViewBox;
+  } else {
+    return false;
   }
+  SaveField(transform_box_);
+  transform_box_ = box;
+  return true;
 }
 
 bool SrSVGNode::ResolveTransformOrigin(
@@ -1002,9 +1919,10 @@ bool SrSVGNode::ResolveTransformOrigin(
               SR_SVG_LENGTH_TYPE_OTHER);
         }
         if (stroke_width > 0.f) {
+          const auto stroke = ResolveStrokeStyle();
           auto stroke_path = path_factory->CreateStrokePath(
-              path.get(), stroke_width, stroke_cap_, stroke_join_,
-              stoke_miter_limit_);
+              path.get(), stroke_width, stroke.cap, stroke.join,
+              stroke.miter_limit);
           if (stroke_path) {
             path = std::move(stroke_path);
           }
@@ -1032,24 +1950,96 @@ void SrSVGNode::ResolvedTransform(float (&xform)[6],
   std::memcpy(xform, transform_, sizeof(float) * 6);
   float origin_x = 0.f;
   float origin_y = 0.f;
-  if (!ResolveTransformOrigin(&origin_x, &origin_y, context, path_factory)) {
-    return;
+  if (ResolveTransformOrigin(&origin_x, &origin_y, context, path_factory)) {
+    float centered[6];
+    xform_identity(centered);
+    xform_pre_translate(centered, origin_x, origin_y);
+    xform_multiply(centered, xform);
+    xform_pre_translate(centered, -origin_x, -origin_y);
+    if (std::all_of(std::begin(centered), std::end(centered),
+                    [](float value) { return std::isfinite(value); }))
+      std::memcpy(xform, centered, sizeof(centered));
   }
-
-  float centered[6];
-  xform_identity(centered);
-  xform_pre_translate(centered, origin_x, origin_y);
-  xform_multiply(centered, xform);
-  xform_pre_translate(centered, -origin_x, -origin_y);
-  if (std::all_of(std::begin(centered), std::end(centered),
-                  [](float value) { return std::isfinite(value); }))
-    std::memcpy(xform, centered, sizeof(centered));
+  // Motion acts on the transformed element, in the parent's user space.
+  if (animation_frame_ && animation_frame_->motion)
+    PrependTransform(xform, animation_frame_->motion->data());
 }
 
-static int IsSpace(char c) {
-  if (c == 0)
-    return 0;
-  return strchr(" \t\n\v\f\r", c) != 0;
+// The legacy XML parser substitutes gray on failure. Validate before
+// replacing a CSS declaration, live attribute or animation keyframe.
+bool SrSVGNodeBase::IsValidPaintDeclaration(std::string_view name,
+                                            const char* value) {
+  if (name == "fill" || name == "stroke") {
+    if (const char* fallback = PaintServerSuffix(value)) {
+      if (!*fallback || !strcmp(fallback, "none"))
+        return true;
+      uint32_t argb;
+      return !strcmp(fallback, "currentColor") ||
+             parse_svg_color(fallback, &argb);
+    } else if (!strcmp(value, "none") || !strcmp(value, "context-fill") ||
+               !strcmp(value, "context-stroke")) {
+      return true;
+    }
+  } else if (name != "color" && name != "stop-color" && name != "flood-color") {
+    return true;
+  }
+  uint32_t color;
+  return !strcmp(value, "inherit") || !strcmp(value, "currentColor") ||
+         parse_svg_color(value, &color);
+}
+
+SrSVGPaint SrSVGNode::PaintFallback(const char* name,
+                                    const SrSVGRenderContext& context) const {
+  // Only resolve the authored or sampled fallback for a missing server.
+  const auto declaration = AnimationBaseValue(
+      name, static_cast<const IDMapper*>(context.id_mapper), std::nullopt,
+      static_cast<const parser::SrSVGTraversalState*>(context.traversal_state));
+  SrSVGPaint paint{};
+  const char* value = PaintServerSuffix(declaration.c_str());
+  uint32_t argb;
+  if (value && !strcmp(value, "currentColor")) {
+    paint.type = SERVAL_PAINT_COLOR;
+    paint.content.color = make_serval_color(value);
+  } else if (value && parse_svg_color(value, &argb)) {
+    paint.type = SERVAL_PAINT_COLOR;
+    paint.content.color = {SERVAL_COLOR, argb};
+  }
+  return paint;
+}
+
+bool SrSVGNodeBase::SetBaseAttribute(const char* name, const char* value,
+                                     AttributeSource source) {
+  const std::string_view key(name);
+  // Identity and whole style declarations belong to the XML parser.
+  if (key == "style" && source != AttributeSource::kXml)
+    return false;
+  if (source != AttributeSource::kXml && key == "id")
+    return false;
+  if (source == AttributeSource::kDynamic &&
+      !IsValidPaintDeclaration(key, value))
+    return false;
+  if (source == AttributeSource::kDynamic &&
+      SrSVGNode::AttributeRuleFor(Tag(), key).kind == ValueKind::kDiscrete &&
+      !ValidDiscreteValue(key, value))
+    return false;
+  if (!ParseAndSetAttribute(name, value)) {
+    // Legacy content treats unknown non-filter units as explicit declarations.
+    // Store their effective value so restoration can use the strict setter.
+    if (source == AttributeSource::kDynamic || Tag() == SrSVGTag::kFilter)
+      return false;
+    const auto rule = SrSVGNode::AttributeRuleFor(Tag(), key);
+    if (rule.kind != ValueKind::kUnits)
+      return false;
+    value = key == "maskUnits" ? "userSpaceOnUse" : rule.initial;
+    if (!ParseAndSetAttribute(name, value))
+      return false;
+  }
+  // The root applies its CSS transform separately from its SVG transform.
+  if (key != "id" && key != "style" &&
+      !(source == AttributeSource::kInlineStyle && Tag() == SrSVGTag::kSvg &&
+        key == "transform"))
+    StoreAttribute(name, value);
+  return true;
 }
 
 bool SrSVGNodeBase::ParseNameValue(const char* start, const char* end) {
@@ -1088,7 +2078,7 @@ bool SrSVGNodeBase::ParseNameValue(const char* start, const char* end) {
   value[n] = 0;
 
   // A CSS declaration cannot recursively invoke the style attribute parser.
-  return strcmp(name, "style") != 0 && ParseAndSetAttribute(name, value);
+  return SetBaseAttribute(name, value, AttributeSource::kInlineStyle);
 }
 
 void SrSVGNodeBase::ParseStyle(const char* str) {

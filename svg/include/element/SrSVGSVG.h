@@ -24,8 +24,9 @@ class SrSVGSVG : public SrSVGContainer {
 
   bool ParseAndSetAttribute(const char* name, const char* value) override;
   static SrSVGSVG* Make() { return new SrSVGSVG(SrSVGTag::kSvg); }
-  inline SrSVGBox viewBox() { return this->view_box_; }
+  inline SrSVGBox viewBox() const { return this->view_box_; }
   SrSVGBox ResolveImplicitViewport(float dpi) const;
+  SrSVGBox DefinitionViewBox(const SrSVGRenderContext& context) const;
   inline SrSVGPreserveAspectRatio preserveAspectRatio() const {
     return preserve_aspect_radio_;
   }
@@ -41,10 +42,10 @@ class SrSVGSVG : public SrSVGContainer {
   void OnRender(canvas::SrCanvas* canvas, SrSVGRenderContext& context) override;
 
  private:
-  //  void calculateViewBoxTransform(const SrSVGBox& view_port, float* xform) const;
+  SrSVGBox ResolveViewport(const SrSVGRenderContext& parent) const;
+  SrSVGBox UserSpace(const SrSVGBox& viewport) const;
   SrSVGPreserveAspectRatio preserve_aspect_radio_;
   void ClearAnimatedAttribute(const std::string& name) override;
-  bool ShouldRender(const SrSVGRenderContext& context) const;
   bool has_view_box_{false};
   SrSVGBox view_box_;
   std::optional<SrSVGLength> width_, height_;

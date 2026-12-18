@@ -462,8 +462,7 @@ void SvgDrawable::ReleaseResources() {
     DeleteReference(invalidate_ref_);
     sr_canvas_.reset();
     svg_dom_.reset();
-    animation_state_.SetHasAnimations(false);
-    animation_state_.SetAnimationTimelineEndSeconds(0.0);
+    playback_state_.ResetTimeline();
 }
 
 void SvgDrawable::ClearImageCache() {
@@ -639,7 +638,7 @@ void SvgDrawable::NotifyInvalidate() {
     napi_call_function(env_, global, callback, 0, nullptr, &result);
 }
 
-void SvgDrawable::Render(OH_Drawing_Canvas *canvas) { RenderAtTime(canvas, animation_state_.CurrentSeconds()); }
+void SvgDrawable::Render(OH_Drawing_Canvas *canvas) { RenderAtTime(canvas, playback_state_.CurrentSeconds()); }
 
 void SvgDrawable::RenderAtTime(OH_Drawing_Canvas *canvas, double seconds) {
     if (svg_dom_) {
@@ -673,23 +672,23 @@ void SvgDrawable::RenderAtTime(OH_Drawing_Canvas *canvas, double seconds) {
     }
 }
 
-bool SvgDrawable::HasAnimations() const { return animation_state_.HasAnimations(); }
+bool SvgDrawable::HasAnimations() const { return playback_state_.HasAnimations(); }
 
-double SvgDrawable::AnimationTimelineEndSeconds() const { return animation_state_.AnimationTimelineEndSeconds(); }
+double SvgDrawable::AnimationTimelineEndSeconds() const { return playback_state_.AnimationTimelineEndSeconds(); }
 
-void SvgDrawable::StartAnimation() { animation_state_.Start(); }
+void SvgDrawable::StartAnimation() { playback_state_.Start(); }
 
-void SvgDrawable::StopAnimation() { animation_state_.Stop(); }
+void SvgDrawable::StopAnimation() { playback_state_.Stop(); }
 
-void SvgDrawable::ResetAnimationClock() { animation_state_.ResetClock(); }
+void SvgDrawable::ResetAnimationClock() { playback_state_.ResetClock(); }
 
-bool SvgDrawable::NeedsAnimationFrame() const { return animation_state_.NeedsAnimationFrame(); }
+bool SvgDrawable::NeedsAnimationFrame() const { return playback_state_.NeedsAnimationFrame(); }
 
 bool SvgDrawable::OnFrameTimeNanos(int64_t frame_time_nanos) {
-    return animation_state_.OnFrameTimeNanos(frame_time_nanos);
+    return playback_state_.OnFrameTimeNanos(frame_time_nanos);
 }
 
-double SvgDrawable::CurrentAnimationSeconds() const { return animation_state_.CurrentSeconds(); }
+double SvgDrawable::CurrentAnimationSeconds() const { return playback_state_.CurrentSeconds(); }
 
 SvgRenderResult harmony::SvgDrawable::Update(const std::string &content, float left, float top, float width,
                                              float height, bool anti_alias, bool has_color, std::string color) {
@@ -703,8 +702,11 @@ SvgRenderResult harmony::SvgDrawable::Update(const std::string &content, float l
     anti_alias_ = anti_alias;
     has_color_ = has_color;
     color_ = std::move(color);
-    animation_state_.SetHasAnimations(svg_dom_ && svg_dom_->HasAnimations());
-    animation_state_.SetAnimationTimelineEndSeconds(svg_dom_ ? svg_dom_->AnimationTimelineEndSeconds() : 0.0);
+    if (svg_dom_) {
+        svg_dom_->AttachPlaybackState(playback_state_);
+    } else {
+        playback_state_.ResetTimeline();
+    }
     last_result_ = MakeRenderResult(diagnostics);
     return last_result_;
 }

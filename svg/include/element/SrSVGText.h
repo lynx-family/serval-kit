@@ -49,6 +49,9 @@ class SrSVGRawText final : public SrSVGBaseText {
 };
 
 class SrSVGTextContainer : public SrSVGBaseText {
+  friend class parser::SrSVGDOM;
+  friend class SrSVGNode;
+
  public:
   bool ParseAndSetAttribute(const char* name, const char* value) override;
   void AppendChild(SrSVGNodeBase*) override;
@@ -59,6 +62,7 @@ class SrSVGTextContainer : public SrSVGBaseText {
 
  protected:
   explicit SrSVGTextContainer(const SrSVGTag t) : SrSVGBaseText(t) {}
+  void ClearAnimatedAttribute(const std::string& name) override;
   bool ResolveTextStyle(const SrSVGRenderContext& context,
                         SrSVGTextStyle& style) const;
   void AppendChildrenToParagraph(SrSVGTextParagraph& paragraph,
@@ -67,12 +71,15 @@ class SrSVGTextContainer : public SrSVGBaseText {
   std::list<SrSVGBaseText*> children_;
 
  private:
+  static bool ResolveComputedFontSize(const SrSVGNodeBase* node,
+                                      SrSVGRenderContext& context);
   std::optional<SrSVGLength> font_size_;
 };
 
 class SrSVGText final : public SrSVGTextContainer {
  public:
   static SrSVGText* Make() { return new SrSVGText(); }
+  static bool ParseTextAnchor(const char* value, SrTextAnchor& out);
   bool ParseAndSetAttribute(const char* name, const char* value) override;
 
  protected:

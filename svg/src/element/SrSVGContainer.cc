@@ -32,6 +32,10 @@ bool IsContainerTag(SrSVGTag tag) {
 
 }  // namespace
 
+SrSVGContainer* SrSVGNodeBase::AsContainer() {
+  return IsContainerTag(Tag()) ? static_cast<SrSVGContainer*>(this) : nullptr;
+}
+
 bool SrSVGContainer::ParseAndSetAttribute(const char* name, const char* value) {
   return SrSVGNode::ParseAndSetAttribute(name, value);
 }
@@ -64,7 +68,8 @@ void SrSVGContainer::RenderChild(canvas::SrCanvas* canvas,
   if (!child || !child->IsSVGNode()) {
     return;
   }
-  ScopedInheritance inheritance(*static_cast<SrSVGNode*>(child), *this);
+  ScopedRenderInheritance inheritance(*static_cast<SrSVGNode*>(child), *this,
+                                      context);
   child->Render(canvas, context);
 }
 
@@ -107,7 +112,8 @@ bool SrSVGContainer::RenderChildPathAt(canvas::SrCanvas* canvas,
   if (!child || !child->IsSVGNode()) {
     return false;
   }
-  ScopedInheritance inheritance(*static_cast<SrSVGNode*>(child), *this);
+  ScopedRenderInheritance inheritance(*static_cast<SrSVGNode*>(child), *this,
+                                      context);
   bool rendered = false;
   if (IsContainerTag(child->Tag())) {
     auto* container = static_cast<SrSVGContainer*>(child);
@@ -130,7 +136,7 @@ std::unique_ptr<canvas::Path> SrSVGContainer::AsPath(
     if (!child_scope)
       break;
     if (child) {
-      auto child_path = child->AsPath(path_factory, context);
+      auto child_path = ChildPath(child, path_factory, context);
       if (child_path) {
         path_factory->Op(path.get(), child_path.get(), canvas::OP::UNION);
       }

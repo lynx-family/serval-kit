@@ -368,7 +368,9 @@ void SrHarmonyCanvas::UpdateLinearGradient(const char *id, const float (&gradien
                                            const std::vector<SrStop> &stops,
                                            SrSVGObjectBoundingBoxUnitType bounding_box_type) {
     if (strlen(id)) {
-        lg_models_[std::string("#") + id] =
+        const auto key = std::string("#") + id;
+        rg_models_.erase(key);
+        lg_models_[key] =
             canvas::LinearGradientModel(spread, x1, x2, y1, y2, gradient_transform, stops, bounding_box_type);
     }
 }
@@ -378,7 +380,9 @@ void SrHarmonyCanvas::UpdateRadialGradient(const char *id, const float (&gradien
                                            float fy, const std::vector<SrStop> &stops,
                                            SrSVGObjectBoundingBoxUnitType bounding_box_type) {
     if (strlen(id)) {
-        rg_models_[std::string("#") + id] =
+        const auto key = std::string("#") + id;
+        lg_models_.erase(key);
+        rg_models_[key] =
             canvas::RadialGradientModel(spread, cx, cy, fr, fx, fy, gradient_transform, stops, bounding_box_type);
     }
 }
@@ -509,19 +513,15 @@ void SrHarmonyCanvas::RenderPatternTiles(const element::ResolvedPattern &resolve
     active_pattern_ids_.erase(resolved_pattern.id);
 }
 
-bool SrHarmonyCanvas::RenderPatternFill(OH_Drawing_Path *path, const SrSVGRenderState &render_state, const char *iri) {
-    if (!current_render_context_ || !path || !iri || iri[0] != '#' ||
-        !element::IsPatternIri(iri, *current_render_context_)) {
-        return false;
-    }
+void SrHarmonyCanvas::RenderPatternFill(OH_Drawing_Path *path, const SrSVGRenderState &render_state, const char *iri) {
     SrSVGBox bounds{0.f, 0.f, 0.f, 0.f};
     if (!CalculatePathBounds(path, &bounds)) {
-        return false;
+        return;
     }
     element::ResolvedPattern resolved_pattern;
     if (!element::ResolvePatternFromIri(iri, *current_render_context_, bounds, active_pattern_ids_,
                                         &resolved_pattern)) {
-        return false;
+        return;
     }
 
     Save();
@@ -529,24 +529,21 @@ bool SrHarmonyCanvas::RenderPatternFill(OH_Drawing_Path *path, const SrSVGRender
     ClipPath(clip_path.get(), render_state.fill_rule);
     RenderPatternTiles(resolved_pattern, bounds);
     Restore();
-    return true;
 }
 
-bool SrHarmonyCanvas::RenderPatternStroke(OH_Drawing_Path *path, const SrSVGRenderState &render_state,
+void SrHarmonyCanvas::RenderPatternStroke(OH_Drawing_Path *path, const SrSVGRenderState &render_state,
                                           const char *iri) {
-    if (!current_render_context_ || !path || !iri || iri[0] != '#' || !render_state.stroke ||
-        !FloatsLarger(render_state.stroke_width, 0.f) || !element::IsPatternIri(iri, *current_render_context_)) {
-        return false;
+    if (!FloatsLarger(render_state.stroke_width, 0.f)) {
+        return;
     }
-
     SrSVGBox object_bounds{0.f, 0.f, 0.f, 0.f};
     if (!CalculatePathBounds(path, &object_bounds)) {
-        return false;
+        return;
     }
     element::ResolvedPattern resolved_pattern;
     if (!element::ResolvePatternFromIri(iri, *current_render_context_, object_bounds, active_pattern_ids_,
                                         &resolved_pattern)) {
-        return false;
+        return;
     }
 
     SrSVGStrokeCap stroke_line_cap = SR_SVG_STROKE_CAP_BUTT;
@@ -585,7 +582,7 @@ bool SrHarmonyCanvas::RenderPatternStroke(OH_Drawing_Path *path, const SrSVGRend
         path_factory->CreateStrokePath(stroke_source_path, render_state.stroke_width, stroke_line_cap, stroke_line_join,
                                        stroke_miter_limit, stroke_dash_offset, dash_array, dash_array_length);
     if (!stroke_clip_path) {
-        return false;
+        return;
     }
 
     SrSVGBox pattern_bounds = stroke_clip_path->GetBounds();
@@ -603,7 +600,6 @@ bool SrHarmonyCanvas::RenderPatternStroke(OH_Drawing_Path *path, const SrSVGRend
     }
     RenderPatternTiles(resolved_pattern, pattern_bounds);
     Restore();
-    return true;
 }
 
 void SrHarmonyCanvas::InitStrokePaint(const SrSVGRenderState &render_state, bool anti_alias) {
@@ -706,7 +702,8 @@ void SrHarmonyCanvas::FillPath(OH_Drawing_Path *path, const SrSVGRenderState &re
             Restore();
             return;
         }
-        if (RenderPatternFill(path, render_state, iri)) {
+        if (current_render_context_ && element::IsPatternIri(iri, *current_render_context_)) {
+            RenderPatternFill(path, render_state, iri);
             Restore();
             return;
         }
@@ -979,7 +976,8 @@ void SrHarmonyCanvas::StrokePath(OH_Drawing_Path *path, const SrSVGRenderState &
             Restore();
             return;
         }
-        if (RenderPatternStroke(path, render_state, iri)) {
+        if (current_render_context_ && element::IsPatternIri(iri, *current_render_context_)) {
+            RenderPatternStroke(path, render_state, iri);
             Restore();
             return;
         }

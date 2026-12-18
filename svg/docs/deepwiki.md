@@ -86,8 +86,9 @@ normal rendering equivalence do not prove whole-renderer OOM recovery. See
 
 ### 2. DOM to SVG Nodes
 
-`SrSVGDOM::construct_svg_node()` is the canonical tag registry for supported
-SVG elements.
+`SrSVGDOM::ElementTag` looks up a tag without allocating a node.
+`MakeSvgElement` creates the concrete node. XML construction and direct
+updates share the factory, inheritance, attachment and SMIL target binding.
 
 Key file:
 
@@ -103,13 +104,141 @@ Current recognized tags include:
 - `rect`, `circle`, `ellipse`, `line`, `polygon`, `polyline`, `path`
 - `use`, `image`
 - `text`, `tspan`
-- `linearGradient`, `radialGradient`, `stop`
+- `linearGradient`, `radialGradient`, `stop`, `pattern`
 - `clipPath`, `mask`
 - `marker`
 - `filter`, `feGaussianBlur`, `feOffset`, `feColorMatrix`, `feComposite`,
   `feBlend`, `feFlood`
+- `animate`, `animateColor`, `animateTransform`, `animateMotion`, `mpath`, `set`
 
-Anything not constructed here is not part of the active renderer surface.
+Tag recognition establishes which nodes can be built. See the support
+matrix for the rendering capabilities of individual platforms.
+
+#### Direct element updates
+
+Use `SrSVGDOM::make` for XML or `MakeEmpty` for a new viewport. Both use
+the same tag factory, attachment rules and animation targets. The host
+keeps the node pointer as its identity. An SVG ID can change or disappear.
+`FirstChild` and `NextSibling` include text, definitions and animation nodes.
+
+- Create nodes with `CreateElement` or `CreateTextNode`. `InsertBefore`
+  takes ownership on success. `MoveBefore` preserves subtree identity.
+  `RemoveChild` returns ownership and disconnects references immediately.
+  When the parent is removed first, remove its descendants individually.
+- Apply individual declarations using `SetAttribute` and `RemoveAttribute`.
+  The XML loader keeps its existing source order for inline style and
+  presentation attributes. A parsed inline value can become an animation
+  base. Whole `style` edits are unsupported. Use `SetComputedColor` for a
+  computed ARGB value and `std::nullopt` to clear it. Event delivery belongs
+  to the host. Canvas callbacks can read the borrowed `current_node`.
+- Wrap one host flush in `BeginUpdate()` on the rendering thread, including
+  flushes with only removals. Finish before drawing or querying the timeline.
+  Individual calls outside a scope commit immediately.
+
+```cpp
+auto update = dom->BeginUpdate();
+dom->SetAttribute(circle, "id", "renamed");
+dom->SetAttribute(track, "href", "#renamed");
+dom->SetAttribute(track, "from", "80");
+dom->SetAttribute(track, "to", "100");
+dom->RemoveAttribute(track, "values");
+bool accepted = update.Commit();
+```
+
+The outermost scope commits on exit. Call `Commit()` explicitly to check
+the queued animation declarations. Check individual return values for
+structural edits and ordinary attribute errors. Structure, IDs and ordinary
+attributes change immediately. For each connected animation, the last
+operation on each key wins. The final declarations are validated together
+against the final target. A failed track keeps its previous declarations.
+Other tracks and structural edits remain committed. Removing a required
+declaration can leave a dormant track that later edits complete.
+`SetAnimationAttributes` is a convenience for a list of unique assignments
+on one track. It joins the enclosing update when present.
+
+All three entry points use the same per-track validation. A standalone
+write commits immediately, so change `values` and `keyTimes` together when
+both lists change size. A host can still supply timing before the first
+value source. A newly written endpoint must match the final property type
+even if `values` currently hides it. XML keeps the SMIL source precedence.
+For example, `values="0;100"` plays even if the XML also has `to="bad"`.
+An invalid active key list prevents the XML effect from playing.
+
+For URL references, an authored `href` takes precedence over `xlink:href`
+in either source order. Removing it reveals the legacy value. Animation
+targets named `xlink:href` and `href` share one animated property, so both
+can temporarily override that base. RGB `by` animations add an interpolated
+delta to the current paint. With an explicit `from`, channel saturation
+happens after sampling the delta.
+
+The first edit builds `EditIndex` in document order. Subtree ranges, order
+labels and track counts let moves update the affected track slice. A pending
+rebind clears borrowed target pointers before nodes can be released and
+rebuilds from the track index at commit. Only timing changes notify the
+attached session clock. `SrSVGPlaybackState` owns the play request,
+presentation time and wall-clock anchor. Attach it once per document and
+keep it alive for the document lifetime. A temporary missing target inside
+one flush preserves continuity. A committed gap suspends the clock until
+the next frame after rebinding. Reaching the current end also releases the
+wall-clock anchor. Extending that timeline resumes requested playback at
+the saved playhead. An explicit stop survives edits and late callbacks.
+
+Binding preserves document order across subtree moves. For each frame,
+graphics nodes and gradient stops sample active and frozen intervals in
+order of their begin times. A restart changes priority, a repeat retains
+it. For simultaneous starts, a track synchronized to another track's
+begin follows it. Document order breaks the remaining ties. Property
+dependencies such as color before currentColor consumers still apply.
+
+On first sampling, a graphics node allocates an `AnimationFrameState` for
+its animated attributes and a separate motion matrix. `AnimatedAttributeState`
+keeps the sampled text and the original field for restoration. Motion tracks
+replace or add to earlier motion tracks. The renderer resolves the
+element transform and its origin first, then applies the motion matrix in
+parent coordinates. Both layers are cleared when the frame ends.
+
+Sync offsets, repeat boundaries and key times use the same frame clock.
+At a repeated key time the last simultaneous key wins. A partial freeze
+samples just inside the play interval. A complete repeat freezes at its
+final value. An omitted or explicit indefinite duration holds progress at
+zero while the interval is active. The clock can stop after the last
+scheduled change. A malformed duration keeps the XML effect inactive.
+
+Without `keyPoints`, discrete motion uses the initial position and the
+endpoint of each drawing command. Consecutive initial moves establish one
+starting position. Later moves take no time key and add no distance to
+paced motion. A subpath break keeps both endpoints at the same distance.
+For splines, `keyTimes` selects the curve applied to overall progress.
+Explicit `keyPoints` specify distances at the corresponding times.
+
+At commit, geometry tracks and ID bindings settle before motion keys are
+checked. An explicit key edit that conflicts with a bound static path
+preserves the previous declarations. References can bind later and animated
+paths can change the available vertices. Editing the path itself can suspend
+or resume a discrete `mpath` track. Coordinate-only edits leave the clock
+intact, even when the number of move commands changes.
+
+Parent-first sampling uses `DefinitionContext` to read the nearest SVG
+viewport for each target, including a viewBox sampled in the same frame.
+User-space lengths on clip paths, gradients, masks, filters and pattern
+tiles use the resource's defining viewport. The consumer supplies the
+drawing transform and object bounds. Gradient percentages use normalized
+fractions for `objectBoundingBox`. `ScopedInstanceResampling` handles
+`<use>` and marker instances. `ScopedRenderInheritance` supplies the
+rendering parent, so local stroke fields take precedence over inherited
+ones, including an explicit `stroke-dasharray="none"`. Each render scope
+carries the resolved stroke fields, clip and mask references of its parent.
+This avoids a walk up the tree per shape and preserves the stroke metadata
+visible to canvases even for fill-only draws. Referenced definitions outside that traversal still
+resolve their authored ancestors.
+
+A font-size animation uses the parent's computed size for this frame.
+Text coordinates resolve `em` and `ex` after sampling the text's own size.
+A rectangle's missing radius starts at zero for animation.
+Geometry resolution copies the other radius only while one axis is unspecified.
+Frame exit restores the latest edited base. Reused canvases must resolve
+the current paint server type even when a different resource reused its ID.
+The host redraws the SVG root after committing changes.
 
 ### 3. Attribute Parsing
 
@@ -139,7 +268,7 @@ Important inheritance / reference systems:
 - reusable IDs are collected while parsing in `SrSVGDOM.cc`
 - `url(#id)` references are resolved through an `IDMapper`
 - gradients, masks, clip paths, filters, and `<use>` all depend on this map
-- containers and `<use>` share `SrSVGNode::ScopedInheritance` to apply and
+- containers and `<use>` share `SrSVGNode::ScopedRenderInheritance` to apply and
   restore inherited state, including nested rendering and early returns
 - `marker-start`, `marker-mid`, and `marker-end` inherit through containers and
   `<use>`; referenced marker definitions retain their own style ancestry
@@ -290,6 +419,12 @@ Rules:
 - Otherwise, if the host sets a default color, use the host value.
 - Otherwise, fall back to black.
 
+Both gradient types resolve `stop-color="currentColor"` from the stop's
+own color, its definition ancestors, or the host default. A missing
+`stop-color` starts at black. Explicit `inherit` reads the gradient's
+`stop-color`, including any current sample. If that declaration is
+`currentColor`, the stop's own color still applies.
+
 Compatibility notes:
 
 - If the host does not provide a color, existing rendering behavior remains
@@ -322,13 +457,21 @@ Key files:
 
 ## Important Behavior Notes
 
-### Root `<svg>` Width / Height
+### Root and nested SVG viewports
 
-Root `width` and `height` are common in input files, but the current engine
-renders against the externally supplied viewport context. In practice:
+The host supplies the output viewport. Without an explicit host size, the
+root uses its `viewBox` or resolves both intrinsic dimensions. Only the root
+initializes the canvas with `SetViewBox`, which clears earlier pixels on
+iOS and Skity.
 
-- `viewBox` and `preserveAspectRatio` are the real root geometry controls
-- root `width` / `height` are not the primary driver of output sizing
+A nested `svg` resolves each dimension against its parent user space. A
+missing dimension defaults to 100%. A zero width or height suppresses that
+subtree. The canvas clips in parent units before applying the nested
+`viewBox` transform. Without a `viewBox`, the resolved size determines
+the child percentage basis. The host viewport remains available for surface
+budgets. The enclosing scope restores the parent coordinates for siblings.
+Referenced resources use the same sizing rule along their authored SVG
+ancestry. See [the nested viewport fixture](../test_cases/nested-viewport.svg).
 
 ### `<use>`
 
@@ -439,7 +582,10 @@ Inside Skity, the implementation focuses on:
 - pure blur
 - blur + offset + color-matrix style shadow patterns
 
-It is not a general-purpose SVG filter graph evaluator.
+For `feFlood`, the shared filter model resolves `flood-color="currentColor"`
+from the primitive and its live definition ancestors, including animated
+colors and the host default. Gradient stops use the same lookup. No platform
+backend currently executes `feFlood`.
 
 ## Vertex Markers
 

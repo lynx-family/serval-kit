@@ -34,6 +34,8 @@ class SrSVGUse : public SrSVGNode {
   const SrSVGLength& height() const { return height_; }
 
  private:
+  bool InstanceTransform(float (&out)[6], const SrSVGRenderContext& context,
+                         canvas::PathFactory* factory) const;
   void renderRealNode(SrSVGNodeBase* node, canvas::SrCanvas* canvas,
                       SrSVGRenderContext& context);
 
@@ -41,10 +43,6 @@ class SrSVGUse : public SrSVGNode {
   SrSVGUse() : SrSVGNode(SrSVGTag::kUse) {}
   std::string href_;
   SrSVGLength x_{0}, y_{0}, width_{0}, height_{0};
-  bool has_stroke_cap_{false};
-  bool has_stroke_join_{false};
-  bool has_stroke_miter_limit_{false};
-  bool has_stroke_dash_array_{false};
 };
 
 }  // namespace element

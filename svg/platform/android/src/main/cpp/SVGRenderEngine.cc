@@ -11,13 +11,13 @@
 #include "element/SrSVGTypes.h"
 #include "parser/SrSVGDOM.h"
 #include "platform/android/SrAndroidCanvas.h"
-#include "renderer/SrSVGAnimationState.h"
+#include "renderer/SrSVGPlaybackState.h"
 
 using serval::svg::android::GetEnvForCurrentThread;
 using serval::svg::android::InitVM;
 using serval::svg::android::SrAndroidCanvas;
 using serval::svg::parser::SrSVGDOM;
-using serval::svg::renderer::SrSVGAnimationState;
+using serval::svg::renderer::SrSVGPlaybackState;
 
 int registerNativeMethod(JNIEnv* env);
 jobjectArray renderWithDiagnostics(JNIEnv* env, jobject j_engine,
@@ -82,8 +82,8 @@ namespace {
 
 struct NativeSvgSession {
   mutable std::mutex mutex;
+  SrSVGPlaybackState playback_state;
   std::unique_ptr<SrSVGDOM> dom;
-  SrSVGAnimationState animation_state;
   std::vector<serval::svg::parser::SrSVGDiagnostic> diagnostics;
 };
 
@@ -266,9 +266,7 @@ jlong createSession(JNIEnv* env, jobject j_engine, jstring j_str) {
   }
   auto* session = new NativeSvgSession();
   session->dom = std::move(svg_dom);
-  session->animation_state.SetHasAnimations(session->dom->HasAnimations());
-  session->animation_state.SetAnimationTimelineEndSeconds(
-      session->dom->AnimationTimelineEndSeconds());
+  session->dom->AttachPlaybackState(session->playback_state);
   session->diagnostics = std::move(diagnostics);
   return reinterpret_cast<jlong>(session);
 }
@@ -290,7 +288,7 @@ jboolean sessionHasAnimations(JNIEnv* env, jobject j_engine, jlong handle) {
     return JNI_FALSE;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  return session->animation_state.HasAnimations() ? JNI_TRUE : JNI_FALSE;
+  return session->playback_state.HasAnimations() ? JNI_TRUE : JNI_FALSE;
 }
 
 jdouble sessionAnimationTimelineEndSeconds(JNIEnv* env, jobject j_engine,
@@ -302,7 +300,7 @@ jdouble sessionAnimationTimelineEndSeconds(JNIEnv* env, jobject j_engine,
     return 0.0;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  return session->animation_state.AnimationTimelineEndSeconds();
+  return session->playback_state.AnimationTimelineEndSeconds();
 }
 
 void sessionStartAnimation(JNIEnv* env, jobject j_engine, jlong handle) {
@@ -313,7 +311,7 @@ void sessionStartAnimation(JNIEnv* env, jobject j_engine, jlong handle) {
     return;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  session->animation_state.Start();
+  session->playback_state.Start();
 }
 
 void sessionStartAnimationAtFrameTimeNanos(JNIEnv* env, jobject j_engine,
@@ -326,7 +324,7 @@ void sessionStartAnimationAtFrameTimeNanos(JNIEnv* env, jobject j_engine,
     return;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  session->animation_state.StartAtTimeNanos(
+  session->playback_state.StartAtTimeNanos(
       static_cast<int64_t>(frame_time_nanos));
 }
 
@@ -338,7 +336,7 @@ void sessionStopAnimation(JNIEnv* env, jobject j_engine, jlong handle) {
     return;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  session->animation_state.Stop();
+  session->playback_state.Stop();
 }
 
 void sessionResetAnimationClock(JNIEnv* env, jobject j_engine, jlong handle) {
@@ -349,7 +347,7 @@ void sessionResetAnimationClock(JNIEnv* env, jobject j_engine, jlong handle) {
     return;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  session->animation_state.ResetClock();
+  session->playback_state.ResetClock();
 }
 
 jboolean sessionIsAnimationRunning(JNIEnv* env, jobject j_engine,
@@ -361,7 +359,7 @@ jboolean sessionIsAnimationRunning(JNIEnv* env, jobject j_engine,
     return JNI_FALSE;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  return session->animation_state.IsRunning() ? JNI_TRUE : JNI_FALSE;
+  return session->playback_state.IsRunning() ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean sessionNeedsAnimationFrame(JNIEnv* env, jobject j_engine,
@@ -373,7 +371,7 @@ jboolean sessionNeedsAnimationFrame(JNIEnv* env, jobject j_engine,
     return JNI_FALSE;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  return session->animation_state.NeedsAnimationFrame() ? JNI_TRUE : JNI_FALSE;
+  return session->playback_state.NeedsAnimationFrame() ? JNI_TRUE : JNI_FALSE;
 }
 
 jboolean sessionOnFrameTimeNanos(JNIEnv* env, jobject j_engine, jlong handle,
@@ -385,7 +383,7 @@ jboolean sessionOnFrameTimeNanos(JNIEnv* env, jobject j_engine, jlong handle,
     return JNI_FALSE;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  return session->animation_state.OnFrameTimeNanos(
+  return session->playback_state.OnFrameTimeNanos(
              static_cast<int64_t>(frame_time_nanos))
              ? JNI_TRUE
              : JNI_FALSE;
@@ -400,7 +398,7 @@ jdouble sessionCurrentAnimationSeconds(JNIEnv* env, jobject j_engine,
     return 0.0;
   }
   std::lock_guard<std::mutex> lock(session->mutex);
-  return session->animation_state.CurrentSeconds();
+  return session->playback_state.CurrentSeconds();
 }
 
 jobjectArray renderSessionAtTimeWithDiagnostics(
@@ -440,7 +438,7 @@ void renderSessionCurrentFrame(JNIEnv* env, jobject j_engine, jobject j_render,
   std::lock_guard<std::mutex> lock(session->mutex);
   ApplyDefaultColor(env, session->dom.get(), j_color);
   RenderSvgDomAtTime(env, j_engine, j_render, session->dom.get(), left, top,
-                     width, height, session->animation_state.CurrentSeconds());
+                     width, height, session->playback_state.CurrentSeconds());
 }
 
 std::unique_ptr<SrSVGDOM> CreateSVGDom(
