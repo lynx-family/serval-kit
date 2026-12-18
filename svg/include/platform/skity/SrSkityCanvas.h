@@ -166,9 +166,9 @@ class SrSkityCanvas : public canvas::SrCanvas {
                             const SrSVGRenderState& render_state);
   void RenderPatternTiles(const element::ResolvedPattern& resolved_pattern,
                           const SrSVGBox& target_bounds);
-  bool RenderPatternFill(const ::skity::Path& path,
+  void RenderPatternFill(const ::skity::Path& path,
                          const SrSVGRenderState& render_state, const char* iri);
-  bool RenderPatternStroke(const ::skity::Path& path,
+  void RenderPatternStroke(const ::skity::Path& path,
                            const SrSVGRenderState& render_state,
                            const char* iri);
   void PushTransformState();

@@ -18,6 +18,9 @@ namespace svg {
 namespace element {
 
 class SrSVGContainer : public SrSVGNode {
+  friend class parser::SrSVGDOM;
+  friend class SrSVGNodeBase;
+
  public:
   bool ParseAndSetAttribute(const char* name, const char* value) override;
   void AppendChild(SrSVGNodeBase*) override;
@@ -38,12 +41,18 @@ class SrSVGContainer : public SrSVGNode {
   explicit SrSVGContainer(SrSVGTag t) : SrSVGNode(t){};
   ~SrSVGContainer() override;
   void OnRender(canvas::SrCanvas*, SrSVGRenderContext&) override;
+  virtual bool RenderChildren(canvas::SrCanvas* canvas,
+                              SrSVGRenderContext& context, const size_t* path,
+                              size_t count);
   [[nodiscard]] bool HasChildren() const final;
   void RenderChild(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
                    SrSVGNodeBase* child);
 
- protected:
   std::vector<SrSVGNodeBase*> children_;
+
+ private:
+  bool RenderSelection(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
+                       const size_t* path, size_t count);
 };
 
 }  // namespace element

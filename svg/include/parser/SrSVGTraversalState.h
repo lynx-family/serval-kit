@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -17,6 +18,9 @@
 
 namespace serval {
 namespace svg {
+namespace element {
+class SrSVGUse;
+}
 namespace parser {
 
 struct SrSVGTraversalState {
@@ -31,6 +35,11 @@ struct SrSVGTraversalState {
   static constexpr double kMaxBlurSigma = 4096.0 / 3.0;
   size_t render_depth{0};
   size_t render_visits{0};
+  // Borrowed only during Render. Canvas callbacks for text, images and
+  // referenced content do not all carry an element ID.
+  const element::SrSVGNodeBase* current_node{nullptr};
+  // Set only while building a clip. Bounds queries include hidden geometry.
+  std::optional<bool> clip_visibility;
   size_t pattern_tiles{0};
   std::array<const void*, kMaxRenderDepth> active_masks{};
   size_t mask_depth{0};
@@ -43,7 +52,8 @@ struct SrSVGTraversalState {
     return true;
   }
 
-  std::array<const std::string*, kMaxRenderDepth> active_use_ids{};
+  std::array<const element::SrSVGUse*, kMaxRenderDepth> active_uses{};
+  std::optional<double> animation_time;
   size_t use_depth{0};
   size_t offscreen_pixels{0};
   size_t live_offscreen_bytes{0};
@@ -95,7 +105,8 @@ class SrSVGViewBoxScope {
 
 class SrSVGRenderScope {
  public:
-  explicit SrSVGRenderScope(const SrSVGRenderContext* context)
+  explicit SrSVGRenderScope(const SrSVGRenderContext* context,
+                            const element::SrSVGNodeBase* node = nullptr)
       : state_(context
                    ? static_cast<SrSVGTraversalState*>(context->traversal_state)
                    : nullptr) {
@@ -103,6 +114,9 @@ class SrSVGRenderScope {
       entered_ = state_->render_depth < SrSVGTraversalState::kMaxRenderDepth &&
                  state_->HasRenderBudget();
       if (entered_) {
+        previous_ = state_->current_node;
+        if (node)
+          state_->current_node = node;
         if (state_->render_visits == 0)
           state_->offscreen_pixels = SrSVGTraversalState::OffscreenPixels(
               context->view_port.width, context->view_port.height);
@@ -114,13 +128,16 @@ class SrSVGRenderScope {
   SrSVGRenderScope(const SrSVGRenderScope&) = delete;
   SrSVGRenderScope& operator=(const SrSVGRenderScope&) = delete;
   ~SrSVGRenderScope() {
-    if (state_ && entered_)
+    if (state_ && entered_) {
+      state_->current_node = previous_;
       --state_->render_depth;
+    }
   }
   explicit operator bool() const { return entered_; }
 
  private:
   SrSVGTraversalState* state_;
+  const element::SrSVGNodeBase* previous_{nullptr};
   bool entered_{true};
 };
 

@@ -176,17 +176,20 @@ std::string Trim(std::string value) {
   }
   return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
 }
-SrSVGLength ParseReferencePoint(const char* value, bool horizontal) {
+bool ParseReferencePoint(const char* value, bool horizontal, SrSVGLength& out) {
   if (std::strcmp(value, "center") == 0) {
-    return {50.f, SR_SVG_UNITS_PERCENTAGE};
+    out = {50.f, SR_SVG_UNITS_PERCENTAGE};
+    return true;
   }
   if (std::strcmp(value, horizontal ? "right" : "bottom") == 0) {
-    return {100.f, SR_SVG_UNITS_PERCENTAGE};
+    out = {100.f, SR_SVG_UNITS_PERCENTAGE};
+    return true;
   }
   if (std::strcmp(value, horizontal ? "left" : "top") == 0) {
-    return {0.f, SR_SVG_UNITS_PERCENTAGE};
+    out = {0.f, SR_SVG_UNITS_PERCENTAGE};
+    return true;
   }
-  return make_serval_length(value);
+  return parse_serval_length(value, &out);
 }
 }  // namespace
 
@@ -326,14 +329,15 @@ bool SrSVGMarker::ParseReference(const char* value,
 }
 
 bool SrSVGMarker::ParseAndSetAttribute(const char* name, const char* value) {
+  // Non-positive sizes intentionally suppress the marker at draw time.
   if (std::strcmp(name, "markerWidth") == 0) {
-    width_ = make_serval_length(value);
+    return ParseLengthAttribute(value, width_);
   } else if (std::strcmp(name, "markerHeight") == 0) {
-    height_ = make_serval_length(value);
+    return ParseLengthAttribute(value, height_);
   } else if (std::strcmp(name, "refX") == 0) {
-    ref_x_ = ParseReferencePoint(value, true);
+    return ParseReferencePoint(value, true, ref_x_);
   } else if (std::strcmp(name, "refY") == 0) {
-    ref_y_ = ParseReferencePoint(value, false);
+    return ParseReferencePoint(value, false, ref_y_);
   } else if (std::strcmp(name, "markerUnits") == 0) {
     if (std::strcmp(value, "strokeWidth") != 0 &&
         std::strcmp(value, "userSpaceOnUse") != 0) {
@@ -341,10 +345,11 @@ bool SrSVGMarker::ParseAndSetAttribute(const char* name, const char* value) {
     }
     stroke_units_ = std::strcmp(value, "strokeWidth") == 0;
   } else if (std::strcmp(name, "viewBox") == 0) {
-    has_view_box_ = value && value[0];
-    view_box_ = make_serval_view_box(value);
+    if (*value && !parse_serval_view_box(value, &view_box_))
+      return false;
+    has_view_box_ = *value != '\0';
   } else if (std::strcmp(name, "preserveAspectRatio") == 0) {
-    aspect_ = make_preserve_aspect_radio(value);
+    return parse_serval_preserve_aspect_ratio(value, &aspect_);
   } else if (std::strcmp(name, "overflow") == 0) {
     clip_overflow_ = std::strcmp(value, "visible") != 0;
   } else if (std::strcmp(name, "orient") == 0) {
@@ -472,7 +477,8 @@ void SrSVGMarker::RenderInstance(canvas::SrCanvas* canvas,
   context.context_stroke = &context_stroke;
   // Deliberately render the marker's own computed style, preserving definition
   // ancestry rather than preparing it as a child of the referencing shape.
-  Render(canvas, context);
+  RenderInternal(canvas, context, nullptr, 0,
+                 RenderMode::kReferencedMaskOrMarker);
   canvas->Restore();
 }
 

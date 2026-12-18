@@ -18,6 +18,26 @@ namespace element {
 
 namespace {
 
+const char* StopInitialValue(std::string_view name) {
+  if (name == "offset")
+    return "0";
+  if (name == "stop-opacity")
+    return "1";
+  if (name == "stop-color")
+    return "black";
+  return nullptr;
+}
+
+bool ParseStopFraction(const char* value, SrSVGLength& out) {
+  SrSVGLength parsed;
+  if (!parse_serval_length(value, &parsed) ||
+      (parsed.unit != SR_SVG_UNITS_NUMBER &&
+       parsed.unit != SR_SVG_UNITS_PERCENTAGE))
+    return false;
+  out = parsed;
+  return true;
+}
+
 std::string AddAnimatedScalarValue(const std::string& base,
                                    const std::string& addition) {
   double base_number = 0.0;
@@ -45,14 +65,12 @@ bool SrSVGStop::ParseAndSetAttribute(const char* name, const char* value) {
     id_ = value;
     return true;
   } else if (strcmp(name, "offset") == 0) {
-    parse_serval_length(value, &stop_.offset);
-    return true;
+    return ParseStopFraction(value, stop_.offset);
   } else if (strcmp(name, "stop-color") == 0) {
     stop_.stopColor = make_serval_color(value);
     return true;
   } else if (strcmp(name, "stop-opacity") == 0) {
-    parse_serval_length(value, &stop_.stopOpacity);
-    return true;
+    return ParseStopFraction(value, stop_.stopOpacity);
   } else if (strcmp(name, "style") == 0) {
     ParseStyle(value);
     return true;
@@ -74,7 +92,13 @@ void SrSVGStop::AddAnimation(SrSVGAnimation* animation) {
 }
 
 void SrSVGStop::ApplyAnimations(double seconds, const IDMapper* id_mapper) {
-  std::unordered_map<std::string, std::string> presentation_values;
+  auto base_value = [this](const std::string& name) -> std::string {
+    auto base = base_attributes_.find(name);
+    if (base != base_attributes_.end())
+      return base->second;
+    const auto* initial = StopInitialValue(name);
+    return initial ? initial : "";
+  };
   for (auto* animation : animations_) {
     if (!animation) {
       continue;
@@ -83,78 +107,39 @@ void SrSVGStop::ApplyAnimations(double seconds, const IDMapper* id_mapper) {
     if (target_attribute.empty()) {
       continue;
     }
-    auto presentation_it = presentation_values.find(target_attribute);
-    if (presentation_it == presentation_values.end()) {
-      auto base_it = base_attributes_.find(target_attribute);
-      presentation_it =
-          presentation_values
-              .emplace(target_attribute,
-                       base_it == base_attributes_.end() ? "" : base_it->second)
-              .first;
-    }
-
+    auto it = animated_attributes_.find(target_attribute);
+    const auto& underlying = it == animated_attributes_.end()
+                                 ? base_value(target_attribute)
+                                 : it->second;
     SrSVGAnimation::Effect effect;
-    if (!animation->Evaluate(seconds, id_mapper, presentation_it->second,
-                             &effect) ||
-        effect.attribute.empty()) {
+    if (!animation->Evaluate(seconds, id_mapper, underlying, &effect) ||
+        effect.attribute != target_attribute)
       continue;
-    }
-    if (presentation_values.find(effect.attribute) ==
-        presentation_values.end()) {
-      auto base_it = base_attributes_.find(effect.attribute);
-      presentation_values.emplace(
-          effect.attribute,
-          base_it == base_attributes_.end() ? "" : base_it->second);
-    }
-    if (animated_attributes_.find(effect.attribute) ==
-        animated_attributes_.end()) {
-      auto base_it = base_attributes_.find(effect.attribute);
-      animated_attributes_[effect.attribute] =
-          base_it == base_attributes_.end()
-              ? std::optional<std::string>{}
-              : std::optional<std::string>{base_it->second};
-    }
     std::string value = effect.value;
-    if (effect.additive) {
-      auto& presentation = presentation_values[effect.attribute];
-      if (!presentation.empty()) {
-        const std::string added =
-            AddAnimatedScalarValue(presentation, effect.value);
-        if (!added.empty()) {
-          value = added;
-        }
-      }
+    if (effect.additive && !underlying.empty()) {
+      const std::string added = AddAnimatedScalarValue(underlying, value);
+      if (!added.empty())
+        value = added;
     }
-    presentation_values[effect.attribute] = value;
-    ParseAndSetAttribute(effect.attribute.c_str(), value.c_str());
+    if (ParseAndSetAttribute(effect.attribute.c_str(), value.c_str()))
+      animated_attributes_[effect.attribute] = std::move(value);
   }
 }
 
 void SrSVGStop::RestoreAnimatedAttributes() {
-  for (const auto& entry : animated_attributes_) {
-    RestoreAnimatedAttribute(entry.first, entry.second);
+  for (const auto& [name, value] : animated_attributes_) {
+    auto it = base_attributes_.find(name);
+    if (it != base_attributes_.end())
+      ParseAndSetAttribute(name.c_str(), it->second.c_str());
+    else
+      ClearAnimatedAttribute(name);
   }
   animated_attributes_.clear();
 }
 
-void SrSVGStop::RestoreAnimatedAttribute(
-    const std::string& name, const std::optional<std::string>& base_value) {
-  if (base_value.has_value()) {
-    ParseAndSetAttribute(name.c_str(), base_value->c_str());
-    return;
-  }
-  ClearAnimatedAttribute(name);
-}
-
 void SrSVGStop::ClearAnimatedAttribute(const std::string& name) {
-  if (name == "offset") {
-    stop_.offset = (SrSVGLength){.value = 0.f, .unit = SR_SVG_UNITS_NUMBER};
-  } else if (name == "stop-opacity") {
-    stop_.stopOpacity =
-        (SrSVGLength){.value = 1.f, .unit = SR_SVG_UNITS_NUMBER};
-  } else if (name == "stop-color") {
-    stop_.stopColor = make_serval_color("black");
-  }
+  if (const auto* initial = StopInitialValue(name))
+    ParseAndSetAttribute(name.c_str(), initial);
 }
 
 float SrSVGStop::offset(SrSVGRenderContext& context) const {

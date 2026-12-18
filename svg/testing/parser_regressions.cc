@@ -287,7 +287,8 @@ class BoundaryCanvas final : public canvas::SrCanvas,
     last_opacity = state.opacity;
     last_dash_offset = state.stroke_state->stroke_dash_offset;
     ++shapes;
-    last_fill = state.fill && state.fill->type == SERVAL_PAINT_COLOR
+    last_fill = !state.fill ? NSVG_RGB(0, 0, 0)
+                : state.fill->type == SERVAL_PAINT_COLOR
                     ? state.fill->content.color.color
                     : 0;
     last_rule = state.fill_rule;
@@ -427,6 +428,45 @@ class RecordingParagraphFactory final : public canvas::ParagraphFactory {
 };
 
 void TestTextRendering() {
+  {
+    const std::string source =
+        "<svg><text>A<tspan id='span' font-size='24'>Hidden"
+        "<tspan visibility='visible'>V</tspan></tspan>B</text></svg>";
+    auto dom = parser::SrSVGDOM::make(source.data(), source.size(), nullptr);
+    assert(dom);
+    auto* span = dom->GetElementById("span");
+    assert(dom->SetAttribute(span, "visibility", "hidden"));
+    BoundaryCanvas canvas;
+    dom->Render(&canvas, {0, 0, 100, 100});
+    const auto& runs = canvas.text_runs;
+    assert(runs.size() == 4 && runs.front().text == "A" &&
+           runs.back().text == "B");
+    assert(runs[1].text == "Hidden" && runs[1].style.font_size == 24.f);
+    assert((runs[1].style.color >> 24) == 0);
+    assert(runs[2].text == "V" && (runs[2].style.color >> 24) == 255);
+    assert(dom->SetAttribute(span, "display", "none"));
+    canvas.text_runs.clear();
+    dom->Render(&canvas, {0, 0, 100, 100});
+    assert(runs.size() == 2 && runs[0].text == "A" && runs[1].text == "B");
+  }
+  {
+    const std::string source =
+        "<svg><text font-size='18'><tspan id='span' font-size='24' "
+        "xml:space='preserve'>A   B</tspan></text></svg>";
+    auto dom = parser::SrSVGDOM::make(source.data(), source.size(), nullptr);
+    assert(dom);
+    BoundaryCanvas canvas;
+    dom->Render(&canvas, {0, 0, 100, 100});
+    auto* span = dom->GetElementById("span");
+    assert(dom->RemoveAttribute(span, "xml:space"));
+    assert(dom->RemoveAttribute(span, "font-size"));
+    dom->Render(&canvas, {0, 0, 100, 100});
+    assert(canvas.text_runs.size() == 2);
+    assert(canvas.text_runs[0].text == "A   B" &&
+           canvas.text_runs[0].style.font_size == 24.f);
+    assert(canvas.text_runs[1].text == "A B" &&
+           canvas.text_runs[1].style.font_size == 18.f);
+  }
   const auto render = [](BoundaryCanvas& canvas, const std::string& body) {
     const auto source = "<svg>\n" + body + "\n</svg>";
     auto dom = parser::SrSVGDOM::make(source.data(), source.size(), nullptr);
@@ -683,12 +723,22 @@ void TestRenderBoundaries() {
   }
   {
     auto dom = make(
-        "<svg><defs><g fill='red'><rect id='r' width='20' height='10'>"
+        "<svg><defs><g id='group' fill='red'><rect id='r' width='20' "
+        "height='10'>"
         "<set attributeName='fill-rule' to='evenodd' dur='1s'/></rect>"
         "<set attributeName='fill' to='blue' dur='1s'/></g></defs>"
-        "<use href='#r'/></svg>");
+        "<use id='u' href='#r'/></svg>");
     BoundaryCanvas canvas;
     assert(dom);
+    // A direct instance of the rect excludes its definition's parent.
+    dom->RenderAtTime(&canvas, viewport, .5);
+    assert(canvas.shapes == 1 && canvas.last_fill == NSVG_RGB(0, 0, 0) &&
+           canvas.last_rule == SR_SVG_EO_FILL);
+    dom->RenderAtTime(&canvas, viewport, 1.5);
+    assert(canvas.shapes == 2 && canvas.last_fill == NSVG_RGB(0, 0, 0) &&
+           canvas.last_rule == SR_SVG_FILL);
+    // Targeting the group includes its sampled fill and its restored base.
+    assert(dom->SetAttribute(dom->GetElementById("u"), "href", "#group"));
     dom->RenderAtTime(&canvas, viewport, .5);
     assert(canvas.last_fill == NSVG_RGB(0, 0, 255) &&
            canvas.last_rule == SR_SVG_EO_FILL);
@@ -940,7 +990,7 @@ void TestStrokeDashOffset() {
   dom->RenderAtTime(&canvas, viewport, 2.5);
   assert(canvas.last_dash_offset == 3);
 
-  // A use-level zero overrides the referenced phase only during the set.
+  // A local declaration takes precedence over an animated use-level phase.
   const char* use =
       "<svg><defs><rect id='d' width='40' height='20' "
       "stroke-dashoffset='3px'/></defs><use href='#d'>"
@@ -949,9 +999,15 @@ void TestStrokeDashOffset() {
   dom = parser::SrSVGDOM::make(use, strlen(use), nullptr);
   assert(dom);
   dom->RenderAtTime(&canvas, viewport, .5);
-  assert(canvas.last_dash_offset == 0);
+  assert(canvas.last_dash_offset == 3);
   dom->RenderAtTime(&canvas, viewport, 1.5);
   assert(canvas.last_dash_offset == 3);
+  assert(dom->RemoveAttribute(dom->GetElementById("d"), "stroke-dashoffset"));
+  assert(dom->SetAttribute(dom->Root(), "stroke-dashoffset", "6px"));
+  dom->RenderAtTime(&canvas, viewport, .5);
+  assert(canvas.last_dash_offset == 0);
+  dom->RenderAtTime(&canvas, viewport, 1.5);
+  assert(canvas.last_dash_offset == 6);
 }
 
 void TestNumbers() {
@@ -1125,6 +1181,29 @@ std::unique_ptr<element::SrSVGAnimation> AllocationTestAnimation(bool motion) {
     a->ParseAndSetAttribute("to", "M10 20 L30 40");
   }
   return a;
+}
+
+void TestEditableMorphCache() {
+  const std::string source =
+      "<svg><path id='p' d='M0 0L1 1'>"
+      "<animate attributeName='d' to='M0 0L10 10' dur='1s'/></path></svg>";
+  auto dom = parser::SrSVGDOM::make(source.data(), source.size(), nullptr);
+  assert(dom);
+  auto* path = static_cast<element::SrSVGPath*>(dom->GetElementById("p"));
+  assert(path);
+  BoundaryCanvas canvas;
+  size_t live = 0;
+  for (int i = 0; i < 1000; ++i) {
+    const auto d = "M0 0L5 " + std::to_string(i);
+    assert(dom->SetAttribute(path, "d", d.c_str()));
+    dom->RenderAtTime(&canvas, {0, 0, 100, 100}, .5);
+    assert(path->path_data() && path->path_data()->args[3] == i);
+    // Each pair owns two parsed paths. A changing underlying value must
+    // not retain more of them than the first frame.
+    if (i == 0)
+      live = allocations.size();
+    assert(allocations.size() == live);
+  }
 }
 
 void TestAnimationAllocationFailures() {
@@ -1435,6 +1514,7 @@ int main(int argc, char** argv) {
   TestTransforms();
   TestDashArrayNoneAnimation();
   TestAnimations();
+  TestEditableMorphCache();
   TestAnimationAllocationFailures();
   TestXML();
   TestCppAllocationFailures();

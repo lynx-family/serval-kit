@@ -22,8 +22,12 @@ class SrSVGFilterPrimitive : public SrSVGNode {
   const std::optional<SrSVGLength>& y() const { return y_; }
   const std::optional<SrSVGLength>& width() const { return width_; }
   const std::optional<SrSVGLength>& height() const { return height_; }
+  SrSVGBox ResolveRegion(const SrSVGBox& bounds, const SrSVGBox& defaults,
+                         const SrSVGRenderContext& context,
+                         SrSVGObjectBoundingBoxUnitType units) const;
 
  protected:
+  void ClearAnimatedAttribute(const std::string& name) override;
   explicit SrSVGFilterPrimitive(SrSVGTag t) : SrSVGNode(t) {}
   std::string result_;
   std::string in_;
@@ -116,6 +120,7 @@ class SrSVGFeFlood : public SrSVGFilterPrimitive {
   float flood_opacity() const { return flood_opacity_; }
 
  private:
+  void ClearAnimatedAttribute(const std::string& name) override;
   SrSVGFeFlood() : SrSVGFilterPrimitive(SrSVGTag::kFeFlood) {}
   SrSVGPaint* flood_color_{nullptr};
   float flood_opacity_{1.f};

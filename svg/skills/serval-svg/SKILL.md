@@ -49,6 +49,9 @@ This skill should answer:
   requirement and its control over remote requests and domain policies.
 - Percentages inside pattern content use the referencing SVG viewport; do not
   describe them as interchangeable with numeric object-bounding-box fractions.
+- For shapes, distinguish inherited `visibility` from `display="none"`.
+  A child can override hidden visibility. Suppressing display on a group
+  hides the whole subtree. These attributes do not promise event handling.
 - Keep the answer direct and product-facing.
 - Basic `text` / `tspan` is available with limited attributes on Android, iOS,
   Harmony, and Skity. Explain system-font differences and Skity's limitations

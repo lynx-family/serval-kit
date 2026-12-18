@@ -86,8 +86,9 @@ normal rendering equivalence do not prove whole-renderer OOM recovery. See
 
 ### 2. DOM to SVG Nodes
 
-`SrSVGDOM::construct_svg_node()` is the canonical tag registry for supported
-SVG elements.
+`SrSVGDOM::ElementTag` looks up a tag without allocating a node.
+`MakeSvgElement` creates the concrete node. XML construction and direct
+updates share the factory, inheritance, attachment and SMIL target binding.
 
 Key file:
 
@@ -103,13 +104,135 @@ Current recognized tags include:
 - `rect`, `circle`, `ellipse`, `line`, `polygon`, `polyline`, `path`
 - `use`, `image`
 - `text`, `tspan`
-- `linearGradient`, `radialGradient`, `stop`
+- `linearGradient`, `radialGradient`, `stop`, `pattern`
 - `clipPath`, `mask`
 - `marker`
 - `filter`, `feGaussianBlur`, `feOffset`, `feColorMatrix`, `feComposite`,
   `feBlend`, `feFlood`
+- `animate`, `animateColor`, `animateTransform`, `animateMotion`, `mpath`, `set`
 
-Anything not constructed here is not part of the active renderer surface.
+Tag recognition establishes which nodes can be built. See the support
+matrix for the rendering capabilities of individual platforms.
+
+#### Direct element updates
+
+Use `SrSVGDOM::make` to edit a parsed XML document or `SrSVGDOM::MakeEmpty`
+to mirror an existing element tree into a new viewport. Apply edits between
+frames on the rendering thread. Both paths support the same element types.
+
+1. Use `GetElementById` for named nodes. `FirstChild` and `NextSibling`
+   follow document order, including anonymous definitions, text and
+   animation tracks that have no entry in the paint list.
+2. Create nodes with `CreateElement` or `CreateTextNode`. A successful
+   `InsertBefore` transfers ownership. Omit the sibling to append.
+   `MoveBefore` reorders or reparents a connected subtree in place.
+3. Keep the node pointer as its identity. The optional SVG ID is a
+   document-local reference. `SetAttribute(node, "id", "newId")` updates
+   the lookup table and resolves animation targets again when needed.
+   An edit that introduces a duplicate ID fails and preserves the mapping.
+   If the original XML already contains duplicates, lookup uses the last
+   declaration in parse order. Renaming or removing it restores the previous
+   connected declaration.
+   Update any `href` or `url(#oldId)` strings that should follow the rename.
+   Use `RemoveAttribute(node, "id")` to clear the ID.
+4. Apply individual attributes through `SetAttribute` and `RemoveAttribute`.
+   Both reject `style`. When loading XML, the parser applies inline style
+   after presentation attributes and stores the resulting animation bases.
+   Empty declarations and invalid inline colors leave earlier values intact.
+   An explicit `color:inherit` follows the current rendering parent.
+   A later edit replaces or removes that property's base value directly.
+   Removing the property resumes inheritance or its default value.
+   Pass the host's computed CSS color through `SetComputedColor` for
+   `currentColor`. A supplied color is final for that node. Passing
+   `std::nullopt` clears the host color and restores SVG inheritance.
+   Replace an animation node to remove timing attributes.
+5. Call `RemoveChild` once per removed node. It returns ownership and
+   disconnects the subtree from document references. Descendants remain
+   alive until their own removal callbacks, even if the parent is released.
+
+The first edit or child traversal builds an `EditIndex` over the document's
+existing node list. Each entry records an inclusive subtree range, depth and
+animation track count. An empty viewport starts with only the root. Ordinary
+geometry edits update one node. Structural edits update track counts along
+the ancestor chain. Each entry has an increasing document order label.
+Binary search locates a track range without walking static siblings. Edits
+usually relabel only the inserted or moved nodes. When a gap fills up,
+nearby nodes share a wider interval. The index counts references to each
+explicit animation target ID, including unresolved references. Removing a
+single track unbinds it from its target before detaching it from its parent.
+Removing the last track on a target also retires the cached target. An ID
+change rebinds tracks only when the old or new ID is referenced. Editing an
+animation's `href` or `xlink:href` updates the reference counts and moves
+just that track between target lists. Its order label determines the insertion
+point. An explicit empty reference has no target. Omitting both attributes
+selects the parent.
+
+`AnimationCache` keeps non-owning targets and the derived timeline end.
+Only bound tracks with valid keys contribute to frame scheduling. Other
+tracks remain available as timing references for `begin` and `end`.
+An unresolved `mpath` suspends its motion track's frame requests until the
+referenced geometry becomes available again. An open-ended `set` changes
+once at its begin time. A finite `end` or `max` also limits it when `dur`
+is omitted or indefinite. When both repeat limits are specified, the earlier
+one wins. A lone `repeatDur` can extend playback beyond one iteration.
+The embedding renderer schedules frames and supplies elapsed seconds to
+`RenderAtTime`. Path data tracks run before motion tracks that read geometry
+through `mpath`. A `to`-only morph can interpolate from the preceding track's
+sampled geometry and keeps one cached pair as the base changes.
+
+Targets are sampled parent first and that order is cached across frames.
+Tracks for the same property retain document order. Color precedes paints
+that use `currentColor`, gradient units precede coordinates, and radial
+centers precede omitted focus coordinates. Once animated references are
+known, a bounded walk visits pattern templates before their consumers.
+Only a standalone `by` implies addition. An active `to` or `values` takes
+precedence over `by`. Mixed geometry lengths use the sampled viewBox of the
+target's nearest enclosing SVG or the rendering viewport, along the
+property's axis. Moving a target changes this basis on the next sample.
+Malformed live edits to clocks, key lists and animation keywords leave
+the previous track intact.
+Sampling checks the lists used by the current interpolation mode, so a
+change to `calcMode` or `values` also updates which keys are valid.
+Paced interpolation measures lengths in a shared coordinate system.
+At a repeated key time the last value at that time wins. Empty interior
+entries invalidate a `values` list. Motion paths with `keyPoints` use the
+corresponding `keyTimes`. Without points, discrete motion steps through the
+authored vertices and spline motion eases the path fraction.
+
+`SrSVGNode::AnimationBaseValue` reads local declarations first, including
+computed colors provided by the host. Only missing or explicitly inherited
+SVG values require an ancestor lookup. Each `use` instance resamples inherited
+paint, color, stroke properties and paint opacity in its own scope.
+Local stroke declarations, including an explicit `stroke-dasharray="none"`,
+take precedence over values inherited from groups or `use` instances.
+An instance with no inherited paint uses the SVG initial value.
+The original parent of the referenced element is outside the instance.
+Leaving the scope restores the previous sample. Text resolves both local
+font sizes and animated endpoints against the parent font size. Missing
+rectangle radii and filter subregions can depend on resolved lengths.
+Their consumers sample those lengths using the current viewport, parent
+font size or filter input region.
+
+`AttributeRuleFor` supplies initial values for sampling and removal. A reset
+hook clears optional state or paint ownership where writing the initial value
+would mask future inheritance. Drawing restores authored values after the
+frame, including XML inline styles. Backends that cache linear and radial
+gradients separately evict the other type when an ID is reused. A pattern
+takes precedence over any earlier gradient with the same ID even if its tile
+is empty. Skity treats a single stop as solid paint and no stops as transparent.
+
+Partial rendering selects only the requested children for the source.
+Ancestor clip paths, filters and masks use the regular rendering pipeline.
+Mask content renders in full independently of the selected child path.
+Referenced masks and markers ignore `display="none"` on the definition
+itself. Their children still honor their own `display` values.
+
+The embedding renderer uses sampled geometry for hit testing and maps the
+current drawing node to its host element. The host element tree owns event
+listeners, capture and bubbling. SVG nodes do not store click handlers.
+
+See `svg/include/parser/SrSVGDOM.h` and the `SVGDOMUpdates` and
+`SvgNodeLifecycle` tests in `svg/testing/marker_tests.cc`.
 
 ### 3. Attribute Parsing
 
@@ -435,6 +558,7 @@ Because text goes through paragraph bridges instead of shape stroking/filling:
 - solid fill, currentColor, font size, x/y, and text-anchor are supported by the text bridges
 - nested tspan inherits fill, color, font size, and fill-opacity without resetting unspecified properties
 - whole-text opacity uses an opacity layer; fill-opacity is applied once to each run's color alpha
+- hidden runs retain their advances with transparent paint. `display="none"` removes the subtree from layout
 - generic shape-style attributes on text are not a good proxy for text support
 - Harmony uses NativeDrawing's alphabetic baseline and measured line width for SVG positioning
 - the paragraph retains its font collection until typography destruction, independently of the factory

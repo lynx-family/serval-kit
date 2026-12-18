@@ -61,6 +61,30 @@ bool SrSVGPattern::ParseAndSetAttribute(const char* name, const char* value) {
   return SrSVGContainer::ParseAndSetAttribute(name, value);
 }
 
+void SrSVGPattern::ClearAnimatedAttribute(const std::string& name) {
+  // Missing declarations fall back to the referenced pattern.
+  if (name == "x")
+    x_.reset();
+  else if (name == "y")
+    y_.reset();
+  else if (name == "width")
+    width_.reset();
+  else if (name == "height")
+    height_.reset();
+  else if (name == "patternUnits")
+    has_pattern_units_ = false;
+  else if (name == "patternContentUnits")
+    has_pattern_content_units_ = false;
+  else if (name == "patternTransform")
+    has_pattern_transform_ = false;
+  else if (name == "viewBox")
+    has_view_box_ = false;
+  else if (name == "preserveAspectRatio")
+    has_preserve_aspect_ratio_ = false;
+  else
+    SrSVGContainer::ClearAnimatedAttribute(name);
+}
+
 void SrSVGPattern::OnRender(canvas::SrCanvas* canvas,
                             SrSVGRenderContext& context) {
   // Pattern is a non-rendering paint server. It stays in IDMapper and should

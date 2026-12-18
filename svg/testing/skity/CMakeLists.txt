@@ -48,6 +48,10 @@ add_test(NAME SkityPathGeometry COMMAND pattern_percent_runner
   "${SERVAL_ROOT}/svg/test_cases" "${CMAKE_CURRENT_BINARY_DIR}/path_geometry")
 add_test(NAME SkityTextSoftware COMMAND text_runner)
 
+add_executable(gradient_update_runner gradient_update_runner.mm)
+target_link_libraries(gradient_update_runner PRIVATE serval_skity_test_backend "-framework Foundation")
+add_test(NAME SkityGradientUpdates COMMAND gradient_update_runner)
+
 if(EXISTS "${SKITY_BUILD_DIR}/CMakeCache.txt")
   load_cache("${SKITY_BUILD_DIR}" READ_WITH_PREFIX DEPENDENCY_ SKITY_MTL_BACKEND)
 endif()

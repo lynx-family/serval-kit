@@ -48,49 +48,6 @@ bool IsStandardFilterInput(const std::string& input) {
          input == "FillPaint" || input == "StrokePaint";
 }
 
-SrSVGBox ResolvePrimitiveRegion(
-    const SrSVGFilterPrimitive& primitive, const SrSVGBox& object_bounds,
-    const SrSVGBox& default_region, const SrSVGRenderContext& context,
-    SrSVGObjectBoundingBoxUnitType primitive_units) {
-  if (!primitive.x() && !primitive.y() && !primitive.width() &&
-      !primitive.height()) {
-    return default_region;
-  }
-
-  SrSVGBox region = default_region;
-  if (primitive.x()) {
-    float x = ResolveUnitLength(*primitive.x(), context,
-                                SR_SVG_LENGTH_TYPE_HORIZONTAL, primitive_units);
-    region.left = primitive_units == SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX
-                      ? object_bounds.left + x * object_bounds.width
-                      : x;
-  }
-  if (primitive.y()) {
-    float y = ResolveUnitLength(*primitive.y(), context,
-                                SR_SVG_LENGTH_TYPE_VERTICAL, primitive_units);
-    region.top = primitive_units == SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX
-                     ? object_bounds.top + y * object_bounds.height
-                     : y;
-  }
-  if (primitive.width()) {
-    float width =
-        ResolveUnitLength(*primitive.width(), context,
-                          SR_SVG_LENGTH_TYPE_HORIZONTAL, primitive_units);
-    region.width = primitive_units == SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX
-                       ? width * object_bounds.width
-                       : width;
-  }
-  if (primitive.height()) {
-    float height =
-        ResolveUnitLength(*primitive.height(), context,
-                          SR_SVG_LENGTH_TYPE_VERTICAL, primitive_units);
-    region.height = primitive_units == SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX
-                        ? height * object_bounds.height
-                        : height;
-  }
-  return region;
-}
-
 const SrSVGBox* FindResultRegion(const canvas::SrFilterModel& model,
                                  const std::string& name) {
   // A later primitive can reuse a result name. Search the bounded, already
@@ -129,11 +86,55 @@ std::string ResolveResultName(const SrSVGFilterPrimitive& primitive,
 
 }  // namespace
 
+SrSVGBox SrSVGFilterPrimitive::ResolveRegion(
+    const SrSVGBox& bounds, const SrSVGBox& defaults,
+    const SrSVGRenderContext& context,
+    SrSVGObjectBoundingBoxUnitType units) const {
+  if (!x_ && !y_ && !width_ && !height_ && !HasAnimations())
+    return defaults;
+  const bool relative = units == SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX;
+  auto local = context;
+  if (relative)
+    local.view_port = local.view_box = {0, 0, 1, 1};
+
+  // Convert the computed input region back to primitiveUnits for sampling.
+  // Positions include the object origin, whereas sizes only use its extent.
+  auto resolve = [&](const char* name, const std::optional<SrSVGLength>& length,
+                     SrSVGLengthType axis, float initial, float offset,
+                     float extent) {
+    if (!relative) {
+      offset = 0;
+      extent = 1;
+    }
+    float value;
+    if (length) {
+      if (!resolve_serval_length(&*length, &local, axis, &value))
+        return std::numeric_limits<float>::quiet_NaN();
+    } else {
+      if (!HasAnimations() || extent <= 0)
+        return initial;
+      const float base = (initial - offset) / extent;
+      value = SampleLength(name, base, local, axis);
+      if (value == base)
+        return initial;
+    }
+    return offset + value * extent;
+  };
+  return {resolve("x", x_, SR_SVG_LENGTH_TYPE_HORIZONTAL, defaults.left,
+                  bounds.left, bounds.width),
+          resolve("y", y_, SR_SVG_LENGTH_TYPE_VERTICAL, defaults.top,
+                  bounds.top, bounds.height),
+          resolve("width", width_, SR_SVG_LENGTH_TYPE_HORIZONTAL,
+                  defaults.width, 0, bounds.width),
+          resolve("height", height_, SR_SVG_LENGTH_TYPE_VERTICAL,
+                  defaults.height, 0, bounds.height)};
+}
+
 bool SrSVGFilter::ParseAndSetAttribute(const char* name, const char* value) {
   if (strcmp(name, "x") == 0) {
-    parse_serval_length(value, &x_);
+    return ParseLengthAttribute(value, x_);
   } else if (strcmp(name, "y") == 0) {
-    parse_serval_length(value, &y_);
+    return ParseLengthAttribute(value, y_);
   } else if (strcmp(name, "width") == 0) {
     return ParseLengthAttribute(value, width_);
   } else if (strcmp(name, "height") == 0) {
@@ -308,10 +309,9 @@ bool SrSVGFilter::BuildFilterModel(const SrSVGBox& object_bounds,
         continue;
     }
 
-    primitive_model.subregion =
-        ResolvePrimitiveRegion(*primitive, object_bounds,
-                               DefaultPrimitiveRegion(*model, primitive_model),
-                               context, primitive_units_);
+    primitive_model.subregion = primitive->ResolveRegion(
+        object_bounds, DefaultPrimitiveRegion(*model, primitive_model), context,
+        primitive_units_);
     const auto& region = primitive_model.subregion;
     if (!std::isfinite(region.left + region.width) ||
         !std::isfinite(region.top + region.height) || region.width < 0.f ||

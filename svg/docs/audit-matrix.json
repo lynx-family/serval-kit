@@ -80,6 +80,8 @@
           "preserveAspectRatio"
         ],
         "partial": {
+          "visibility": "Shapes inherit visibility. A child may override hidden with visible.",
+          "display": "Only display=none suppresses the subtree. Other CSS layout modes are ignored.",
           "width": "Root width is commonly present in input SVG, but the renderer uses the external viewport context instead of parsing svg@width.",
           "height": "Root height is commonly present in input SVG, but the renderer uses the external viewport context instead of parsing svg@height.",
           "opacity": "Container opacity is inherited into children instead of using isolated group compositing."
@@ -265,6 +267,7 @@
         "examples/android/app/src/main/assets/svg/text-anchor-mixed.svg",
         "examples/android/app/src/main/assets/svg/text-basic-harmony.svg",
         "examples/android/app/src/main/assets/svg/text-binary-decimal.svg",
+        "examples/android/app/src/main/assets/svg/text-emoji-translateion.svg",
         "examples/android/app/src/main/assets/svg/text-opacity-compositing.svg",
         "examples/android/app/src/main/assets/svg/text-whitespace-inheritance.svg",
         "examples/android/app/src/main/assets/svg/text.svg",
@@ -454,6 +457,7 @@
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-anchor-mixed.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-basic-harmony.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-binary-decimal.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/text-emoji-translateion.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-opacity-compositing.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-whitespace-inheritance.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text.svg",
@@ -641,6 +645,7 @@
         "examples/iOS/ServalPark/ServalPark/svg/text-anchor-mixed.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-basic-harmony.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-binary-decimal.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/text-emoji-translateion.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-opacity-compositing.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-whitespace-inheritance.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text.svg",
@@ -838,6 +843,7 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-no-width-height.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-raw-text-child.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-zero-size-host-viewport.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text-emoji-translateion.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/transforms.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/use-basic.svg",
@@ -861,6 +867,7 @@
         "test_cases/marker_mdn_polymarkers.svg",
         "test_cases/marker_vertices.svg",
         "test_cases/marker_viewport.svg",
+        "test_cases/path-geometry.svg",
         "test_cases/paths.svg",
         "test_cases/pattern-image-remote-non-whitelist.svg",
         "test_cases/pattern-image-remote-whitelist.svg",
@@ -897,6 +904,7 @@
         "test_cases/text-anchor-mixed.svg",
         "test_cases/text-basic-harmony.svg",
         "test_cases/text-binary-decimal.svg",
+        "test_cases/text-emoji-translateion.svg",
         "test_cases/text-opacity-compositing.svg",
         "test_cases/text-whitespace-inheritance.svg",
         "test_cases/text.svg",
@@ -922,10 +930,8 @@
           "svg/src/element/SrSVGContainer.cc": [],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -996,6 +1002,8 @@
           "marker-end"
         ],
         "partial": {
+          "visibility": "Shapes inherit visibility. A child may override hidden with visible.",
+          "display": "Only display=none suppresses the subtree. Other CSS layout modes are ignored.",
           "opacity": "Group opacity is inherited into children instead of using isolated group compositing."
         },
         "parsed_but_not_rendered": {}
@@ -1247,6 +1255,7 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/vector-effect-pattern-stroke.svg",
         "test_cases/defs_use.svg",
         "test_cases/marker_arrows.svg",
+        "test_cases/path-geometry.svg",
         "test_cases/pattern-image-remote-non-whitelist.svg",
         "test_cases/pattern-image-remote-whitelist.svg",
         "test_cases/pattern-percent-control-vector.svg",
@@ -1274,10 +1283,8 @@
           "svg/src/element/SrSVGContainer.cc": [],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -1726,6 +1733,7 @@
         "test_cases/marker_mdn_polymarkers.svg",
         "test_cases/marker_vertices.svg",
         "test_cases/marker_viewport.svg",
+        "test_cases/path-geometry.svg",
         "test_cases/pattern-image-remote-non-whitelist.svg",
         "test_cases/pattern-image-remote-whitelist.svg",
         "test_cases/pattern-percent-control-vector.svg",
@@ -1757,10 +1765,8 @@
           "svg/src/element/SrSVGContainer.cc": [],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -1920,10 +1926,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -2001,7 +2005,10 @@
           "width",
           "height"
         ],
-        "partial": {},
+        "partial": {
+          "visibility": "Shapes inherit visibility. A child may override hidden with visible.",
+          "display": "Only display=none suppresses the subtree. Other CSS layout modes are ignored."
+        },
         "parsed_but_not_rendered": {}
       },
       "notes": [],
@@ -2147,6 +2154,7 @@
         "examples/android/app/src/main/assets/svg/text-anchor-mixed.svg",
         "examples/android/app/src/main/assets/svg/text-basic-harmony.svg",
         "examples/android/app/src/main/assets/svg/text-binary-decimal.svg",
+        "examples/android/app/src/main/assets/svg/text-emoji-translateion.svg",
         "examples/android/app/src/main/assets/svg/text-opacity-compositing.svg",
         "examples/android/app/src/main/assets/svg/text-whitespace-inheritance.svg",
         "examples/android/app/src/main/assets/svg/transforms.svg",
@@ -2299,6 +2307,7 @@
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-anchor-mixed.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-basic-harmony.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-binary-decimal.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/text-emoji-translateion.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-opacity-compositing.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-whitespace-inheritance.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/transforms.svg",
@@ -2449,6 +2458,7 @@
         "examples/iOS/ServalPark/ServalPark/svg/text-anchor-mixed.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-basic-harmony.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-binary-decimal.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/text-emoji-translateion.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-opacity-compositing.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-whitespace-inheritance.svg",
         "examples/iOS/ServalPark/ServalPark/svg/transforms.svg",
@@ -2609,6 +2619,7 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-no-width-height.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-raw-text-child.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-zero-size-host-viewport.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text-emoji-translateion.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/transforms.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/vector-effect-dash.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/vector-effect-gradient-line.svg",
@@ -2624,6 +2635,7 @@
         "test_cases/marker_curves.svg",
         "test_cases/marker_vertices.svg",
         "test_cases/marker_viewport.svg",
+        "test_cases/path-geometry.svg",
         "test_cases/pattern-percent-control-vector.svg",
         "test_cases/pattern-percent-image-numeric.svg",
         "test_cases/pattern-percent-image-orientation.svg",
@@ -2654,6 +2666,7 @@
         "test_cases/text-anchor-mixed.svg",
         "test_cases/text-basic-harmony.svg",
         "test_cases/text-binary-decimal.svg",
+        "test_cases/text-emoji-translateion.svg",
         "test_cases/text-opacity-compositing.svg",
         "test_cases/text-whitespace-inheritance.svg",
         "test_cases/transforms.svg"
@@ -2680,10 +2693,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -2758,7 +2769,10 @@
           "cy",
           "r"
         ],
-        "partial": {},
+        "partial": {
+          "visibility": "Shapes inherit visibility. A child may override hidden with visible.",
+          "display": "Only display=none suppresses the subtree. Other CSS layout modes are ignored."
+        },
         "parsed_but_not_rendered": {}
       },
       "notes": [],
@@ -2819,6 +2833,7 @@
         "examples/android/app/src/main/assets/svg/svg-preserve-aspect-ratio-none.svg",
         "examples/android/app/src/main/assets/svg/svg-root-explicit-width-height.svg",
         "examples/android/app/src/main/assets/svg/svg-root-no-width-height.svg",
+        "examples/android/app/src/main/assets/svg/text-emoji-translateion.svg",
         "examples/filter-linear-chain.svg",
         "examples/filter-unsupported-figma-inner-shadow-mask.svg",
         "examples/filter-unsupported-graph.svg",
@@ -2877,6 +2892,7 @@
         "examples/harmony/entry/src/main/resources/rawfile/svg/svg-preserve-aspect-ratio-none.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/svg-root-explicit-width-height.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/svg-root-no-width-height.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/text-emoji-translateion.svg",
         "examples/iOS/ServalPark/ServalPark/svg/basic_shapes.svg",
         "examples/iOS/ServalPark/ServalPark/svg/clip_path.svg",
         "examples/iOS/ServalPark/ServalPark/svg/color-parsing-named.svg",
@@ -2934,6 +2950,7 @@
         "examples/iOS/ServalPark/ServalPark/svg/svg-root-no-width-height.svg",
         "examples/iOS/ServalPark/ServalPark/svg/svg-root-raw-text-child.svg",
         "examples/iOS/ServalPark/ServalPark/svg/svg-root-zero-size-host-viewport.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/text-emoji-translateion.svg",
         "examples/mask-alpha-test.svg",
         "examples/mask-alpha-units-test.svg",
         "examples/mask-comprehensive-test.svg",
@@ -2998,6 +3015,7 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-no-width-height.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-raw-text-child.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-zero-size-host-viewport.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text-emoji-translateion.svg",
         "test_cases/basic_shapes.svg",
         "test_cases/clip_path.svg",
         "test_cases/defs_use.svg",
@@ -3012,7 +3030,8 @@
         "test_cases/smil-repeat-accumulate.svg",
         "test_cases/smil-restore-cleanup.svg",
         "test_cases/smil-timing-restart.svg",
-        "test_cases/smil_animation.svg"
+        "test_cases/smil_animation.svg",
+        "test_cases/text-emoji-translateion.svg"
       ],
       "evidence": {
         "parser_entry": "svg/src/parser/SrSVGDOM.cc",
@@ -3033,10 +3052,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -3112,7 +3129,10 @@
           "rx",
           "ry"
         ],
-        "partial": {},
+        "partial": {
+          "visibility": "Shapes inherit visibility. A child may override hidden with visible.",
+          "display": "Only display=none suppresses the subtree. Other CSS layout modes are ignored."
+        },
         "parsed_but_not_rendered": {}
       },
       "notes": [],
@@ -3151,10 +3171,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -3230,7 +3248,10 @@
           "x2",
           "y2"
         ],
-        "partial": {},
+        "partial": {
+          "visibility": "Shapes inherit visibility. A child may override hidden with visible.",
+          "display": "Only display=none suppresses the subtree. Other CSS layout modes are ignored."
+        },
         "parsed_but_not_rendered": {
           "fill": "Line rendering only issues a draw call when stroke is present.",
           "fill-rule": "Line rendering is stroke-driven; fill-rule does not affect the output."
@@ -3318,10 +3339,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -3394,7 +3413,10 @@
           "marker-end",
           "points"
         ],
-        "partial": {},
+        "partial": {
+          "visibility": "Shapes inherit visibility. A child may override hidden with visible.",
+          "display": "Only display=none suppresses the subtree. Other CSS layout modes are ignored."
+        },
         "parsed_but_not_rendered": {}
       },
       "notes": [],
@@ -3435,10 +3457,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -3511,7 +3531,10 @@
           "marker-end",
           "points"
         ],
-        "partial": {},
+        "partial": {
+          "visibility": "Shapes inherit visibility. A child may override hidden with visible.",
+          "display": "Only display=none suppresses the subtree. Other CSS layout modes are ignored."
+        },
         "parsed_but_not_rendered": {}
       },
       "notes": [],
@@ -3565,10 +3588,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -3641,7 +3662,10 @@
           "marker-end",
           "d"
         ],
-        "partial": {},
+        "partial": {
+          "visibility": "Shapes inherit visibility. A child may override hidden with visible.",
+          "display": "Only display=none suppresses the subtree. Other CSS layout modes are ignored."
+        },
         "parsed_but_not_rendered": {}
       },
       "notes": [],
@@ -3710,6 +3734,7 @@
         "examples/android/app/src/main/assets/svg/svg-root-no-width-height.svg",
         "examples/android/app/src/main/assets/svg/text-anchor-mixed.svg",
         "examples/android/app/src/main/assets/svg/text-basic-harmony.svg",
+        "examples/android/app/src/main/assets/svg/text-emoji-translateion.svg",
         "examples/android/app/src/main/assets/svg/use-basic.svg",
         "examples/android/app/src/main/assets/svg/use-inherit-fill-stroke.svg",
         "examples/android/app/src/main/assets/svg/use-transform.svg",
@@ -3782,6 +3807,7 @@
         "examples/harmony/entry/src/main/resources/rawfile/svg/svg-root-no-width-height.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-anchor-mixed.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-basic-harmony.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/text-emoji-translateion.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/use-basic.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/use-inherit-fill-stroke.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/use-transform.svg",
@@ -3854,6 +3880,7 @@
         "examples/iOS/ServalPark/ServalPark/svg/svg-root-no-width-height.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-anchor-mixed.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-basic-harmony.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/text-emoji-translateion.svg",
         "examples/iOS/ServalPark/ServalPark/svg/use-basic.svg",
         "examples/iOS/ServalPark/ServalPark/svg/use-inherit-fill-stroke.svg",
         "examples/iOS/ServalPark/ServalPark/svg/use-transform.svg",
@@ -3929,6 +3956,7 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/stroke-gradient-vs-pattern.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-explicit-width-height.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-no-width-height.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text-emoji-translateion.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/use-basic.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/use-inherit-fill-stroke.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/use-transform.svg",
@@ -3944,6 +3972,7 @@
         "test_cases/marker_mdn_polymarkers.svg",
         "test_cases/marker_vertices.svg",
         "test_cases/marker_viewport.svg",
+        "test_cases/path-geometry.svg",
         "test_cases/paths.svg",
         "test_cases/pattern-image-remote-non-whitelist.svg",
         "test_cases/pattern-image-remote-whitelist.svg",
@@ -3954,7 +3983,8 @@
         "test_cases/smil-path-morph.svg",
         "test_cases/smil_animation.svg",
         "test_cases/text-anchor-mixed.svg",
-        "test_cases/text-basic-harmony.svg"
+        "test_cases/text-basic-harmony.svg",
+        "test_cases/text-emoji-translateion.svg"
       ],
       "evidence": {
         "parser_entry": "svg/src/parser/SrSVGDOM.cc",
@@ -3973,10 +4003,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -4148,18 +4176,12 @@
             "x",
             "y",
             "width",
-            "height",
-            "stroke-linecap",
-            "stroke-linejoin",
-            "stroke-miterlimit",
-            "stroke-dasharray"
+            "height"
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -5041,10 +5063,8 @@
           "svg/src/element/SrSVGPatternResolver.cc": [],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -5306,7 +5326,8 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/shape-clipPath-objectBoundingBox.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/shape-clipPath-rect.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/shape-clipPath-with-gradient-fill.svg",
-        "test_cases/clip_path.svg"
+        "test_cases/clip_path.svg",
+        "test_cases/path-geometry.svg"
       ],
       "evidence": {
         "parser_entry": "svg/src/parser/SrSVGDOM.cc",
@@ -5322,10 +5343,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -5467,10 +5486,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",
@@ -5583,10 +5600,8 @@
           ],
           "svg/src/element/SrSVGNode.cc": [
             "id",
-            "onclick",
-            "onClick",
-            "data-click",
-            "data-action",
+            "visibility",
+            "display",
             "fill",
             "stroke",
             "opacity",

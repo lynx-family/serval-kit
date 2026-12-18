@@ -168,9 +168,9 @@ class SrHarmonyCanvas : public canvas::SrCanvas {
   bool CalculatePathBounds(OH_Drawing_Path* path, SrSVGBox* bounds);
   void RenderPatternTiles(const element::ResolvedPattern& resolved_pattern,
                           const SrSVGBox& target_bounds);
-  bool RenderPatternFill(OH_Drawing_Path* path,
+  void RenderPatternFill(OH_Drawing_Path* path,
                          const SrSVGRenderState& render_state, const char* iri);
-  bool RenderPatternStroke(OH_Drawing_Path* path,
+  void RenderPatternStroke(OH_Drawing_Path* path,
                            const SrSVGRenderState& render_state,
                            const char* iri);
   void ClipRect(float left, float top, float right, float bottom);
