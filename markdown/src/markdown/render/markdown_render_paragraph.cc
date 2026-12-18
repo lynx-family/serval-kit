@@ -11,6 +11,7 @@
 
 #include "markdown/element/markdown_attachments.h"
 #include "markdown/element/markdown_drawable.h"
+#include "markdown/utils/markdown_paragraph_text.h"
 #include "markdown/utils/markdown_string_utils.h"
 
 namespace serval::markdown {
@@ -101,26 +102,12 @@ RenderParagraph::FirstPlaceholder(int32_t start) const {
 std::string RenderParagraph::GetText(Range range) const {
   const auto chars = GetCharRange();
   const auto end = std::min(range.end_, chars.end_ - chars.start_);
-  auto next = range.start_;
-  if (next >= end) {
+  if (range.start_ >= end) {
     return {};
   }
-  auto it = FirstPlaceholder(next);
-  if (it == placeholders_.end() || it->char_index_ >= end) {
-    return paragraph_->GetContentString(next, end - next);
-  }
-  std::string text;
-  for (; it != placeholders_.end() && it->char_index_ < end; ++it) {
-    if (next < it->char_index_) {
-      text += paragraph_->GetContentString(next, it->char_index_ - next);
-    }
-    text += it->alt_text_;
-    next = it->char_index_ + 1;
-  }
-  if (next < end) {
-    text += paragraph_->GetContentString(next, end - next);
-  }
-  return text;
+  auto it = FirstPlaceholder(range.start_);
+  return ReadParagraphText(*paragraph_, range.start_, end, it,
+                           placeholders_.end());
 }
 
 void RenderParagraph::VisitParagraphs(Range range,

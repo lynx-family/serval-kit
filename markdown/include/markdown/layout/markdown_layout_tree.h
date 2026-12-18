@@ -48,6 +48,8 @@ class L_EXPORT MarkdownLayoutTree {
     cursor_style_ = style;
   }
   const LayoutBox& Layout(const LayoutConstraints& constraints);
+  // One string per laid-out paragraph line, including lines inside table cells.
+  std::vector<std::string> GetLineTexts() const;
   // Page height for a drawn or predicted prefix, before or after Align.
   // A visible cursor follows the next character's line or table row.
   float GetHeightByCharCount(int32_t char_count, bool has_cursor = false);
@@ -76,6 +78,8 @@ class L_EXPORT MarkdownLayoutTree {
 
  private:
   void AppendNode(LayoutNode& parent, std::unique_ptr<LayoutNode> node);
+  void CollectLineTexts(const LayoutBlock& block,
+                        std::vector<std::string>& lines) const;
   void CollectLineBottoms(const LayoutBlock& block, float parent_top);
 
   struct LineBottom {

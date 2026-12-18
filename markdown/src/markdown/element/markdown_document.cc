@@ -7,23 +7,8 @@
 #include "markdown/element/markdown_run_delegates.h"
 #include "markdown/layout/markdown_selection.h"
 #include "markdown/parser/embed/markdown_parser_embed.h"
+#include "markdown/utils/markdown_paragraph_text.h"
 #include "markdown/utils/markdown_string_utils.h"
-
-namespace {
-
-void TrimLineBreaks(std::string* text) {
-  const auto first_content = text->find_first_not_of("\r\n");
-  if (first_content == std::string::npos) {
-    text->clear();
-    return;
-  }
-  text->erase(0, first_content);
-  while (!text->empty() && (text->back() == '\n' || text->back() == '\r')) {
-    text->pop_back();
-  }
-}
-
-}  // namespace
 
 namespace serval::markdown {
 std::string MarkdownLink::GetContent() const {

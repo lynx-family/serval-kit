@@ -10,6 +10,7 @@
 
 #include "markdown/element/markdown_context.h"
 #include "markdown/parser/markdown_resource_loader.h"
+#include "markdown/utils/markdown_paragraph_text.h"
 
 namespace serval::markdown {
 
@@ -39,6 +40,46 @@ const LayoutBox& MarkdownLayoutTree::Layout(
     }
   }
   return box;
+}
+
+std::vector<std::string> MarkdownLayoutTree::GetLineTexts() const {
+  std::vector<std::string> lines;
+  lines.reserve(GetRoot()->GetLayoutBox().line_count_);
+  CollectLineTexts(*GetRoot(), lines);
+  for (auto& line : lines) {
+    TrimLineBreaks(&line);
+  }
+  return lines;
+}
+
+void MarkdownLayoutTree::CollectLineTexts(
+    const LayoutBlock& block, std::vector<std::string>& lines) const {
+  const auto count = block.GetLayoutBox().line_count_;
+  if (count == 0) {
+    return;
+  }
+  if (block.GetType() == LayoutNodeType::kParagraph) {
+    const auto& paragraph = static_cast<const LayoutParagraph&>(block);
+    auto object = paragraph.objects_.begin();
+    uint32_t start = 0;
+    for (int32_t i = 0; i < count; ++i) {
+      const auto end = paragraph.region_->GetLine(i)->GetEndCharPos();
+      lines.push_back(ReadParagraphText(*paragraph.paragraph_, start, end,
+                                        object, paragraph.objects_.end()));
+      start = end;
+    }
+    return;
+  }
+  const auto first = lines.size();
+  for (auto* child = block.GetFirstChild(); child; child = child->GetNext()) {
+    CollectLineTexts(*static_cast<const LayoutBlock*>(child), lines);
+  }
+  if (block.GetType() == LayoutNodeType::kListItem && first < lines.size()) {
+    const auto& item = static_cast<const LayoutListItem&>(block);
+    if (item.HasVisibleMarker()) {
+      lines[first].insert(0, item.marker_->GetAltText());
+    }
+  }
 }
 
 void MarkdownLayoutTree::CollectLineBottoms(const LayoutBlock& block,

@@ -4,12 +4,17 @@
 
 #include "markdown/layout/markdown_layout_tree.h"
 
+#include <string>
 #include <variant>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "markdown/parser/builder/markdown_layout_table_builder.h"
 #include "markdown/parser/builder/markdown_layout_tree_builder.h"
+#include "markdown/parser/embed/markdown_parser_discount.h"
+#include "markdown/style/markdown_style_reader.h"
 #include "testing/markdown/mock_platform/markdown_tests_platform.h"
+#include "testing/markdown/mock_platform/mock_markdown_resource_loader.h"
 
 namespace serval::markdown {
 
@@ -475,6 +480,114 @@ TEST(MarkdownLayoutTreeTest, NodeIdsAndLinksAreLocalToEachTree) {
   EXPECT_EQ(paragraph->GetParent(), other.GetRoot());
   EXPECT_EQ(split->GetNext(), nullptr);
   EXPECT_EQ(paragraph->GetPrevious(), nullptr);
+}
+
+TEST(MarkdownLayoutTreeTest, LineTextsFollowWrappingClippingAndRelayout) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree tree;
+  EXPECT_TRUE(tree.GetLineTexts().empty());
+  auto* group = tree.AppendChild<LayoutBlock>(tree.GetRoot());
+  auto* p = tree.AppendChild<LayoutParagraph>(group);
+  p->text_overflow_ = MarkdownTextOverflow::kClip;
+  p->paragraph_style_.SetLineHeightInPxExact(14);
+  MarkdownLayoutTreeBuilder::AppendText(tree, p, "甲乙丙丁")
+      ->style_.SetTextSize(10);
+  tree.AppendChild<LayoutSplit>(tree.GetRoot())->line_style_.width_ = 2;
+  auto* tail = tree.AppendChild<LayoutParagraph>(tree.GetRoot());
+  MarkdownLayoutTreeBuilder::AppendText(tree, tail, "尾");
+  tree.Layout({20, 200, -1, context.get()});
+  EXPECT_EQ(tree.GetLineTexts(),
+            (std::vector<std::string>{"甲乙", "丙丁", "尾"}));
+  tree.Layout({20, 18, -1, context.get()});
+  EXPECT_EQ(tree.GetLineTexts(), (std::vector<std::string>{"甲乙", "丙丁"}));
+  tree.Layout({20, 14, -1, context.get()});
+  EXPECT_EQ(tree.GetLineTexts(), (std::vector<std::string>{"甲乙"}));
+  tree.Layout({40, 200, -1, context.get()});
+  EXPECT_EQ(tree.GetLineTexts(), (std::vector<std::string>{"甲乙丙丁", "尾"}));
+}
+
+TEST(MarkdownLayoutTreeTest, LineTextsKeepBlankLinesAndSpaces) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser(SourceType::kPlainText);
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse(" 甲😀  \r\n\r\n 乙 \n"), style, context.get());
+  const auto& box = layout->Layout({300, 200, -1, context.get()});
+  const auto lines = layout->GetLineTexts();
+  EXPECT_EQ(lines.size(), box.line_count_);
+  EXPECT_EQ(lines, (std::vector<std::string>{" 甲😀  ", "", " 乙 "}));
+}
+
+TEST(MarkdownLayoutTreeTest, LineTextsExpandMarkersAndObjectsOnce) {
+  testing::MockMarkdownResourceLoader loader;
+  auto context = testing::CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownParserDiscount parser;
+  auto style = MarkdownStyleReader::ReadStyle({}, &loader, context.get());
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("> 3. [X] **done**\n>    + [ ] todo\n> 4. next\n\n"
+                   "- 甲[[ref]]![图示](pic)<br>![按钮](inlineview://id)$x$尾"),
+      style, context.get());
+  auto* marker_only = layout->AppendChild<LayoutListItem>(layout->GetRoot());
+  marker_only->marker_.emplace(LayoutListMarker::Ordered{"5.", {}});
+  layout->Layout({500, 1000, -1, context.get()});
+  EXPECT_EQ(layout->GetLineTexts(),
+            (std::vector<std::string>{"[x] done", "[ ] todo", "4. next",
+                                      "- 甲图示", "按钮$x$尾"}));
+}
+
+TEST(MarkdownLayoutTreeTest, LineTextsUseParagraphLinesInsideTableCells) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownLayoutTree tree;
+  auto* table = tree.AppendChild<LayoutTable>(tree.GetRoot());
+  auto* row = tree.AppendChild<LayoutTableRow>(table);
+  auto* cell = tree.AppendChild<LayoutTableCell>(row);
+  auto* first = tree.AppendChild<LayoutParagraph>(cell);
+  MarkdownLayoutTreeBuilder::AppendText(tree, first, "甲乙丙丁")
+      ->style_.SetTextSize(10);
+  auto* next = tree.AppendChild<LayoutParagraph>(cell);
+  MarkdownLayoutTreeBuilder::AppendText(tree, next, "戊")
+      ->style_.SetTextSize(10);
+  auto* right = tree.AppendChild<LayoutTableCell>(row);
+  auto* last = tree.AppendChild<LayoutParagraph>(right);
+  MarkdownLayoutTreeBuilder::AppendText(tree, last, "己")
+      ->style_.SetTextSize(10);
+  auto* empty = tree.AppendChild<LayoutTableRow>(table);
+  tree.AppendChild<LayoutTableCell>(empty);
+  tree.AppendChild<LayoutTableCell>(empty);
+  auto* tail = tree.AppendChild<LayoutTableRow>(table);
+  auto* left = tree.AppendChild<LayoutTableCell>(tail);
+  auto* p = tree.AppendChild<LayoutParagraph>(left);
+  MarkdownLayoutTreeBuilder::AppendText(tree, p, "庚")->style_.SetTextSize(10);
+  tree.AppendChild<LayoutTableCell>(tail);
+  tree.Layout({30, 500, -1, context.get()});
+  ASSERT_EQ(first->GetLayoutBox().line_count_, 2);
+  EXPECT_EQ(tree.GetLineTexts(),
+            (std::vector<std::string>{"甲乙", "丙丁", "戊", "己", "庚"}));
+  tree.Layout({30, 500, 1, context.get()});
+  EXPECT_EQ(tree.GetLineTexts(),
+            (std::vector<std::string>{"甲乙", "丙丁", "戊", "己"}));
+  tree.Layout({100, 500, -1, context.get()});
+  EXPECT_EQ(tree.GetLineTexts(),
+            (std::vector<std::string>{"甲乙丙丁", "戊", "己", "庚"}));
+}
+
+TEST(MarkdownLayoutTreeTest, LineTextsStopAtFinalTruncation) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  auto layout = MarkdownLayoutTreeBuilder::Build(
+      parser.Parse("首\n\nABCDEFGHIJ![尾](pic)\n\n末"), style, context.get());
+  const auto& box = layout->Layout({70, 200, 2, context.get()});
+  const auto end = box.char_range_.end_;
+  ASSERT_GT(end, 1);
+  ASSERT_LT(end, 11);
+  EXPECT_EQ(
+      layout->GetLineTexts(),
+      (std::vector<std::string>{"首", std::string("ABCDEFGHIJ", end - 1)}));
+  layout->Layout({300, 200, -1, context.get()});
+  EXPECT_EQ(layout->GetLineTexts(),
+            (std::vector<std::string>{"首", "ABCDEFGHIJ尾", "末"}));
 }
 
 }  // namespace serval::markdown
