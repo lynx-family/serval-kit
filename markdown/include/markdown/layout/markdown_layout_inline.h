@@ -20,6 +20,7 @@
 namespace serval::markdown {
 
 struct LayoutConstraints;
+class LayoutPlaceholder;
 class MarkdownDrawable;
 
 // Textra positions the slot. RenderParagraph controls when to draw the view.
@@ -41,10 +42,10 @@ struct LayoutObject {
   // Full-width views use a separate slot. Block replacements draw in the run.
   tttext::RunDelegate* block_slot_{nullptr};
   std::string alt_text_;
-  // Borrow the original URL from the placeholder and the loaded image from
-  // the run. A caption wraps the image before the run is measured.
-  const std::string* image_url_{nullptr};
-  MarkdownDrawable* image_{nullptr};
+  // The placeholder owns the URL or view ID. The run retains the original
+  // loaded image or view even when a wrapper handles measurement and drawing.
+  const LayoutPlaceholder* placeholder_;
+  MarkdownDrawable* loaded_resource_{nullptr};
 };
 
 class LayoutInline : public LayoutNode {

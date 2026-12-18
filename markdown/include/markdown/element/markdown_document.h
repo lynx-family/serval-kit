@@ -44,12 +44,6 @@ struct MarkdownLink {
   uint32_t char_start_in_paragraph_;
   L_EXPORT std::string GetContent() const;
 };
-struct MarkdownInlineView {
-  std::string id_;
-  int32_t char_index_;
-  bool is_block_view_;
-  MarkdownDrawable* view_;
-};
 class L_EXPORT MarkdownDocument {
  public:
   enum class MarkdownOffsetBoundaryType {

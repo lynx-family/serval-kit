@@ -22,7 +22,8 @@ void LayoutPlaceholder::AppendToParagraph(
     tttext::Paragraph& paragraph, const LayoutConstraints& limits,
     std::vector<LayoutObject>& objects) const {
   LayoutObject object{.char_index_ = paragraph.GetCharCount(),
-                      .alt_text_ = alt_text_};
+                      .alt_text_ = alt_text_,
+                      .placeholder_ = this};
   auto& drawable = object.drawable_;
   drawable = CreateDrawable(limits, object);
   if (drawable && IsBlockView()) {
@@ -83,8 +84,7 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::LoadImage(
   if (!drawable) {
     return nullptr;
   }
-  object.image_url_ = &image.url_;
-  object.image_ = drawable.get();
+  object.loaded_resource_ = drawable.get();
   if (!image.caption_) {
     return drawable;
   }
@@ -138,11 +138,13 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
     const auto* view = std::get_if<InlineView>(&payload_);
     std::shared_ptr<MarkdownDrawable> drawable;
     if (view) {
+      const float view_width =
+          view->is_block_ ? limits.block_view_width_ : width;
+      drawable = loader->LoadInlineView(view->id_.c_str(), view_width, -1);
+      object.loaded_resource_ = drawable.get();
       if (view->is_block_) {
-        return loader->LoadInlineView(view->id_.c_str(),
-                                      limits.block_view_width_, -1);
+        return drawable;
       }
-      drawable = loader->LoadInlineView(view->id_.c_str(), width, -1);
     } else {
       const auto& replacement = std::get<Replacement>(payload_);
       auto result = loader->LoadReplacementView(
@@ -151,6 +153,7 @@ std::shared_ptr<MarkdownDrawable> LayoutPlaceholder::CreateDrawable(
         return nullptr;
       }
       drawable = std::move(result.view_);
+      object.loaded_resource_ = drawable.get();
       alt_text = std::move(result.alt_text_);
       if (replacement.is_block_) {
         return std::make_shared<BlockViewWrapper>(std::move(drawable), 0);

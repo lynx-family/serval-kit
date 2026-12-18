@@ -60,6 +60,13 @@ struct MarkdownImage {
   MarkdownDrawable* image_;  // Owned by the image run, possibly via a caption.
 };
 
+struct MarkdownInlineView {
+  std::string id_;
+  int32_t char_index_;
+  bool is_block_view_;
+  MarkdownDrawable* view_;  // Original view owned by the run or its wrapper.
+};
+
 class MarkdownBackgroundDrawable : public MarkdownDrawable {
  public:
   ~MarkdownBackgroundDrawable() override = default;

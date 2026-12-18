@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <limits>
+#include <string>
 #include <utility>
+#include <variant>
 
 #include "markdown/element/markdown_context.h"
 #include "markdown/layout/markdown_layout_inline.h"
@@ -25,6 +27,22 @@ RectF ObjectBounds(const LayoutObject& object, PointF origin, float page_left) {
   return {slot ? page_left : origin.x_ + drawable.GetXOffset(),
           origin.y_ + (slot ? slot->GetYOffset() : drawable.GetYOffset()),
           drawable.GetAdvance(), drawable.GetDescent() - drawable.GetAscent()};
+}
+
+void RegisterLoadedResource(MarkdownRenderTree& tree,
+                            const LayoutObject& object, int32_t char_index) {
+  const auto& payload = object.placeholder_->payload_;
+  if (const auto* image = std::get_if<LayoutPlaceholder::Image>(&payload)) {
+    tree.AddImage({image->url_, char_index, object.loaded_resource_});
+    return;
+  }
+  const auto* view = std::get_if<LayoutPlaceholder::InlineView>(&payload);
+  auto id =
+      view ? view->id_
+           : std::to_string(
+                 std::get<LayoutPlaceholder::Replacement>(payload).node_id_);
+  tree.AddInlineView({std::move(id), char_index, object.is_block_view_,
+                      object.loaded_resource_});
 }
 
 void LayoutIntoRegion(tttext::Paragraph& paragraph,
@@ -231,9 +249,8 @@ RenderBlock* LayoutParagraph::AppendRenderNode(MarkdownRenderTree& tree,
       if (index >= count) {
         break;
       }
-      if (object.image_) {
-        tree.AddImage(
-            {*object.image_url_, range.start_ + index, object.image_});
+      if (object.loaded_resource_) {
+        RegisterLoadedResource(tree, object, range.start_ + index);
       }
       placeholders.push_back({index, object.is_block_view_, object.alt_text_,
                               ObjectBounds(object, {}, page_left),

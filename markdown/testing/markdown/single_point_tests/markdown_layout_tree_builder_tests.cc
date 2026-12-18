@@ -2485,6 +2485,7 @@ TEST(MarkdownLayoutTreeBuilderTest, TruncationViewReplacesClippedInlineView) {
   ASSERT_EQ(more->origins_.size(), 1u);
   EXPECT_EQ(more->origins_[0].x_, 17);
   auto render = tree->BuildRenderTree();
+  EXPECT_TRUE(render->GetInlineViews().empty());
   const auto* last = static_cast<const RenderParagraph*>(render->GetNode(1));
   EXPECT_EQ(last->GetText({0, 2}), "甲");
   const auto* placement = last->GetTruncationView();
@@ -2623,6 +2624,7 @@ TEST(MarkdownLayoutTreeBuilderTest, AlignsCursorInNextParagraphAndTableCell) {
   layout->Layout({300, 500, -1, context.get()});
   auto tree = layout->BuildRenderTree();
   ASSERT_EQ(loader.objects_.size(), 1u);
+  EXPECT_TRUE(tree->GetInlineViews().empty());
   const auto* second = static_cast<const LayoutParagraph*>(
       layout->GetRoot()->GetFirstChild()->GetNext());
   const auto* line = second->GetFirstLine();

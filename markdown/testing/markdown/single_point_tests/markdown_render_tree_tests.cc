@@ -2977,6 +2977,7 @@ TEST(MarkdownRenderTreeTest, SkipsFailedImagesAndOtherPlaceholders) {
   auto tree = RenderSource(
       "![失败](invalid)![按钮](inlineview://id)$x$[[ref]]![成功](ok)",
       context.get());
+  EXPECT_TRUE(tree->GetInlineViews().empty());
   ASSERT_EQ(tree->GetImages().size(), 1u);
   EXPECT_EQ(tree->GetImages()[0].url_, "ok");
   EXPECT_EQ(tree->GetImages()[0].char_index_, 3);
@@ -3651,6 +3652,96 @@ TEST(MarkdownRenderTreeTest, ClickResolvesAttachmentsInRegistrationOrder) {
             attachments[2].get());
   tree->ClearAttachments();
   EXPECT_EQ(tree->GetClickTargetByPoint(last).attachment_, nullptr);
+}
+
+TEST(MarkdownRenderTreeTest, CollectsLoadedViewsInDocumentOrder) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id,
+                                                     float width,
+                                                     float height) override {
+      auto view = LoadImage(id, 12, 14, width, height, 0);
+      loaded.push_back(view);
+      return view;
+    }
+    std::vector<std::weak_ptr<MarkdownDrawable>> loaded;
+  } loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto tree = RenderSource(
+      "前😀![徽](inlineview://badge)\n\n![卡](blockview://card)\n\n"
+      "|甲|![按钮](blockview://badge)|\n|-|-|\n|![图](pic)|$x$|\n\n"
+      "- ![列表](blockview://card)",
+      context.get());
+  const auto& views = tree->GetInlineViews();
+  ASSERT_EQ(views.size(), 4u);
+  EXPECT_EQ(views[0].id_, "badge");
+  EXPECT_EQ(views[0].char_index_, 2);
+  EXPECT_FALSE(views[0].is_block_view_);
+  EXPECT_EQ(views[0].view_, loader.loaded[0].lock().get());
+  EXPECT_EQ(views[1].id_, "card");
+  EXPECT_EQ(views[1].char_index_, 3);
+  EXPECT_TRUE(views[1].is_block_view_);
+  EXPECT_EQ(views[1].view_, loader.loaded[1].lock().get());
+  // Block views in table cells and at list starts lay out inline.
+  EXPECT_EQ(views[2].id_, "badge");
+  EXPECT_EQ(views[2].char_index_, 5);
+  EXPECT_FALSE(views[2].is_block_view_);
+  EXPECT_NE(views[2].view_, views[0].view_);
+  EXPECT_EQ(views[3].id_, "card");
+  EXPECT_EQ(views[3].char_index_, 8);
+  EXPECT_FALSE(views[3].is_block_view_);
+  EXPECT_EQ(views[3].view_, loader.loaded.back().lock().get());
+  ASSERT_EQ(tree->GetImages().size(), 1u);
+  EXPECT_EQ(tree->GetImages()[0].char_index_, 6);
+}
+
+TEST(MarkdownRenderTreeTest, RegistersReplacementViewsByNodeIdPerLayout) {
+  class Loader final : public MockMarkdownResourceLoader {
+   public:
+    MarkdownReplacementView LoadReplacementView(void*, int32_t id, float width,
+                                                float height) override {
+      if (id == 18) {
+        return {};
+      }
+      auto view = LoadImage("replacement", 12, 14, width, height, 0);
+      loaded.push_back(view);
+      return {std::move(view), "替换"};
+    }
+    std::vector<std::weak_ptr<MarkdownDrawable>> loaded;
+  } loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  auto* p = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  MarkdownLayoutTreeBuilder::AppendText(layout, p, "甲");
+  for (int id : {17, 18}) {
+    MarkdownLayoutTreeBuilder::AppendPlaceholder(
+        layout, p, LayoutPlaceholder::Replacement{nullptr, id});
+  }
+  auto* block = layout.AppendChild<LayoutParagraph>(layout.GetRoot());
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, block, LayoutPlaceholder::Replacement{nullptr, 19, true});
+  layout.Layout({300, 200, -1, context.get()});
+  auto full = layout.BuildRenderTree();
+  const auto& views = full->GetInlineViews();
+  ASSERT_EQ(views.size(), 2u);
+  EXPECT_EQ(views[0].id_, "17");
+  EXPECT_EQ(views[0].char_index_, 1);
+  EXPECT_FALSE(views[0].is_block_view_);
+  EXPECT_EQ(views[1].id_, "19");
+  EXPECT_EQ(views[1].char_index_, 3);
+  EXPECT_TRUE(views[1].is_block_view_);
+
+  layout.Layout({300, 200, 1, context.get()});
+  auto limited = layout.BuildRenderTree();
+  ASSERT_EQ(limited->GetInlineViews().size(), 1u);
+  EXPECT_EQ(limited->GetInlineViews()[0].id_, "17");
+  EXPECT_NE(limited->GetInlineViews()[0].view_, views[0].view_);
+  EXPECT_EQ(views[0].view_, loader.loaded[0].lock().get());
+  EXPECT_EQ(views[1].view_, loader.loaded[1].lock().get());
+  full.reset();
+  EXPECT_TRUE(loader.loaded[0].expired());
 }
 
 }  // namespace

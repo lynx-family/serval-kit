@@ -84,11 +84,19 @@ class L_EXPORT MarkdownRenderTree {
   };
 
   // Document order and global offsets, limited to laid-out characters.
-  // Paragraph and image pointers belong to this render result.
+  // Paragraph, image and view pointers belong to this render result.
   const std::vector<Link>& GetLinks() const { return links_; }
   const std::vector<MarkdownImage>& GetImages() const { return images_; }
+  // Includes inline, block and replacement views. Truncation and cursor
+  // views are outside the document character range.
+  const std::vector<MarkdownInlineView>& GetInlineViews() const {
+    return inline_views_;
+  }
   void AddLink(Link link) { links_.push_back(std::move(link)); }
   void AddImage(MarkdownImage image) { images_.push_back(std::move(image)); }
+  void AddInlineView(MarkdownInlineView view) {
+    inline_views_.push_back(std::move(view));
+  }
 
   // Page coordinates after scrolling and clipping. Results point into the
   // corresponding document-order list and share this render tree's lifetime.
@@ -208,6 +216,7 @@ class L_EXPORT MarkdownRenderTree {
   std::vector<SourceMapping> source_mappings_;
   std::vector<Link> links_;
   std::vector<MarkdownImage> images_;
+  std::vector<MarkdownInlineView> inline_views_;
   std::vector<std::unique_ptr<MarkdownTextAttachment>> attachments_;
   std::vector<RenderParagraph*> fixed_attachment_paragraphs_;
   std::vector<size_t> relative_attachment_indices_;
