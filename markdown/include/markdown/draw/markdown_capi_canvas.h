@@ -44,10 +44,15 @@ class MarkdownPaint {
         return status;
     }
     if (dirty_) {
-      auto status = textra_paint_set_fill_color(paint_.get(), fill_color_);
+      // A zero color means the channel is unset, including on reused paints.
+      auto status = fill_color_
+                        ? textra_paint_set_fill_color(paint_.get(), fill_color_)
+                        : textra_paint_clear_fill_color(paint_.get());
       if (status != TEXTRA_STATUS_OK)
         return status;
-      status = textra_paint_set_stroke_color(paint_.get(), stroke_color_);
+      status = stroke_color_
+                   ? textra_paint_set_stroke_color(paint_.get(), stroke_color_)
+                   : textra_paint_clear_stroke_color(paint_.get());
       if (status != TEXTRA_STATUS_OK)
         return status;
       status = textra_paint_set_stroke_width(paint_.get(), stroke_width_);

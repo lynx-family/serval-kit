@@ -97,7 +97,7 @@ class MarkdownViewGesture {
 
   bool HasSelectionViews() const;
   std::shared_ptr<MarkdownPage> GetPage() const;
-  void EnterSelection(PointF position);
+  void EnterSelection(PointF position, int32_t index);
   void ExitSelection();
   bool HitTestSelectionHandle(PointF position,
                               SelectionHandleType* handle_type) const;

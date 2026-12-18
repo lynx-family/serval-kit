@@ -40,16 +40,10 @@ const MarkdownLink* MarkdownDocument::GetLinkByTouchPosition(PointF point) {
   if (links_.empty()) {
     return nullptr;
   }
-  auto page = GetPage();
-  if (page == nullptr || page->regions_.empty()) {
-    return nullptr;
-  }
-  auto touch_range = MarkdownSelection::GetCharRangeByPoint(
-      page.get(), point, MarkdownSelection::CharRangeType::kChar);
+  const auto index = GetCharIndexByTouchPosition(point);
   for (const auto& link : links_) {
-    if (touch_range.start_ >= static_cast<int32_t>(link.char_start_) &&
-        touch_range.start_ <
-            static_cast<int32_t>(link.char_start_ + link.char_count_)) {
+    if (index >= static_cast<int32_t>(link.char_start_) &&
+        index < static_cast<int32_t>(link.char_start_ + link.char_count_)) {
       return &link;
     }
   }
@@ -389,14 +383,9 @@ std::string MarkdownDocument::GetImageByTouchPosition(
   if (images_.empty()) {
     return "";
   }
-  auto page = GetPage();
-  if (page == nullptr || page->regions_.empty()) {
-    return "";
-  }
-  auto touch_range = MarkdownSelection::GetCharRangeByPoint(
-      page.get(), point, MarkdownSelection::CharRangeType::kChar);
+  const auto index = GetCharIndexByTouchPosition(point);
   for (const auto& image : images_) {
-    if (touch_range.start_ == static_cast<int32_t>(image.char_index_)) {
+    if (index == static_cast<int32_t>(image.char_index_)) {
       return image.url_;
     }
   }
@@ -640,13 +629,15 @@ int32_t MarkdownDocument::GetCharIndexByTouchPosition(
   }
   auto touch_range = MarkdownSelection::GetCharRangeByPoint(
       page.get(), point, MarkdownSelection::CharRangeType::kChar);
-  return touch_range.start_;
+  return touch_range.start_ < touch_range.end_ ? touch_range.start_ : -1;
 }
 
 const MarkdownTextAttachment*
 MarkdownDocument::GetTextClickRangeByTouchPosition(
     serval::markdown::PointF position) {
   auto page = GetPage();
+  if (!page)
+    return nullptr;
   const auto& attachments = page->GetTextAttachments();
   if (attachments.empty())
     return nullptr;
