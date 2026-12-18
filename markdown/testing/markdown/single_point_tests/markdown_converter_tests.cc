@@ -137,10 +137,43 @@ void AppendText(MarkdownDomNode* parent, MarkdownDomRawText* text,
   parent->AppendChild(text);
 }
 
+TEST(MarkdownConverterTest, MissingHostFontKeepsNumericWeight) {
+  class Loader : public MockMarkdownResourceLoader {
+   public:
+    serval::text::FontDescriptor LoadFont(const char*,
+                                          MarkdownFontWeight) override {
+      return nullptr;
+    }
+  } loader;
+  auto document = MakeDocument(&loader);
+  auto style = document->GetStyle();
+  style.normal_text_.base_.font_weight_ = MarkdownFontWeight::k600;
+  document->SetStyle(style);
+  document->SetMarkdownContent("sample");
+  MarkdownParserImpl::ParseMarkdown("", document.get());
+  ASSERT_EQ(document->GetParagraphs().size(), 1u);
+  const auto* element = static_cast<const MarkdownParagraphElement*>(
+      document->GetParagraphs().front().get());
+  serval::text::Style text_style;
+  ASSERT_EQ(serval::text::CreateHandle(text_style,
+                                       textra_paragraph_style_get_default_style,
+                                       element->GetParagraph()->style()),
+            TEXTRA_STATUS_OK);
+  serval::text::FontDescriptor descriptor;
+  ASSERT_EQ(serval::text::CreateHandle(
+                descriptor, textra_style_get_font_descriptor, text_style.get()),
+            TEXTRA_STATUS_OK);
+  textra_font_style_t font_style{};
+  ASSERT_EQ(
+      textra_font_descriptor_get_font_style(descriptor.get(), &font_style),
+      TEXTRA_STATUS_OK);
+  EXPECT_EQ(font_style.weight, 600);
+}
+
 TEST(MarkdownConverterTest, SurrogateEntityDoesNotDropFollowingParagraph) {
   MockMarkdownResourceLoader loader;
   auto document = MakeDocument(&loader);
-  document->SetMarkdownContent("before &#xD800; after\n\ntail");
+  document->SetMarkdownContent("before &#xD800; after &#57343;\n\ntail");
   MarkdownParserImpl::ParseMarkdown("", document.get());
 
   MarkdownLayout layout(document.get());
@@ -150,7 +183,9 @@ TEST(MarkdownConverterTest, SurrogateEntityDoesNotDropFollowingParagraph) {
       document->GetParagraphs().front().get());
   auto* paragraph = first->GetParagraph();
   EXPECT_EQ(paragraph->Text(0, paragraph->CharCount()),
-            "before \xef\xbf\xbd after");
+            "before \xef\xbf\xbd after \xef\xbf\xbd");
+  EXPECT_EQ(document->GetContentByCharPos(0, 100),
+            "before \uFFFD after \uFFFD\ntail\n");
 }
 
 TEST(MarkdownConverterTest, NegativeInlineCodeMarginsDoNotDropParagraphs) {
@@ -429,6 +464,9 @@ TEST(MarkdownConverterTest, UsesPerCellHeaderAndAlignmentMetadata) {
             TEXTRA_HORIZONTAL_ALIGNMENT_START);
   EXPECT_EQ(converted_table->GetCell(0, 2).alignment_,
             TEXTRA_HORIZONTAL_ALIGNMENT_JUSTIFY);
+  const auto& last = converted_table->GetCell(1, 1);
+  EXPECT_EQ(converted_table->GetCell(1, 2).char_start_,
+            last.char_start_ + last.char_count_);
 
   for (const auto& position :
        {std::pair{0, 0}, std::pair{0, 1}, std::pair{0, 2}, std::pair{1, 0},

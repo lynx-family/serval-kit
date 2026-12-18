@@ -5,6 +5,8 @@
 #include "gtest/gtest.h"
 
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "../mock_platform/markdown_tests_platform.h"
@@ -433,6 +435,59 @@ TEST(MarkdownViewMeasurerTest, Utf16SyntaxRangeRoundTripsThroughContentRange) {
   EXPECT_EQ(updated.front().start_, 5);
 }
 
+TEST(MarkdownViewMeasurerTest, ConvertsParserProvidedQuoteOffsetsToUtf16) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  const std::u16string text = u"😀\n\n> quote😀\n\nafter";
+  Utf16SourceOffsets offsets;
+  const auto content = U16StringToU8(text, &offsets);
+  MarkdownDocument document(context);
+  document.SetMarkdownContent(content, offsets);
+  auto quote = std::make_shared<MarkdownParagraphElement>();
+  quote->SetMarkdownSourceType(MarkdownSyntaxType::kQuote);
+  quote->SetMarkdownSourceRange({3, 11});
+  document.AddParagraph(quote);
+  auto ranges = document.GetSyntaxSourceRanges("quote");
+  ASSERT_EQ(ranges.size(), 1u);
+  EXPECT_EQ(ranges[0].start_, 4);
+  EXPECT_EQ(ranges[0].end_, 13);
+  EXPECT_EQ(text.substr(ranges[0].start_, ranges[0].end_ - ranges[0].start_),
+            u"> quote😀");
+
+  MarkdownViewMeasurer measurer(context);
+  measurer.SetUtf16Content(text);
+  measurer.SetContentRange(ranges[0]);
+  measurer.Measure({});
+  const auto range = measurer.GetDocument()->GetMarkdownContentRange();
+  EXPECT_EQ(range.start_, 3);
+  EXPECT_EQ(range.end_, 11);
+}
+
+TEST(MarkdownViewMeasurerTest, RepeatedAttachmentReadsOnlyMapSourceRanges) {
+  MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
+  measurer.SetUtf16Content(u"😀abc😀");
+  measurer.Measure({});
+  const auto document = measurer.GetDocument();
+  ValueArray items;
+  for (bool source : {true, false}) {
+    ValueMap item;
+    item.emplace("startIndex", Value::MakeInt(2));
+    item.emplace("endIndex", Value::MakeInt(7));
+    if (source)
+      item.emplace("indexType", Value::MakeString("source"));
+    items.emplace_back(Value::MakeMap(std::move(item)));
+  }
+  auto input = Value::MakeArray(std::move(items));
+  for (int i = 0; i < 2; ++i) {
+    const auto attachments =
+        MarkdownStyleReader::ReadTextAttachments(input.get(), document.get());
+    ASSERT_EQ(attachments.size(), 2u);
+    EXPECT_EQ(attachments[0]->start_index_, 1);
+    EXPECT_EQ(attachments[0]->end_index_, 5);
+    EXPECT_EQ(attachments[1]->start_index_, 2);
+    EXPECT_EQ(attachments[1]->end_index_, 7);
+  }
+}
+
 TEST(MarkdownViewMeasurerTest, Utf16ReplacementsPreserveSourceOffsets) {
   MarkdownViewMeasurer measurer(testing::CreateTestMarkdownSharedContext());
   std::u16string text = u"a\U0001f600";
@@ -526,6 +581,74 @@ TEST(MarkdownViewMeasurerTest, ContentRangeAffectsHeight) {
   EXPECT_GT(full.height_, 0);
   EXPECT_GT(partial.height_, 0);
   EXPECT_LE(partial.height_, full.height_);
+}
+
+TEST(MarkdownViewMeasurerTest, CaptionRedrawAndTemporaryLineLimit) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  class Loader : public testing::MockMarkdownResourceLoader {
+   public:
+    std::shared_ptr<MarkdownDrawable> LoadInlineView(const char* id,
+                                                     float width,
+                                                     float height) override {
+      return std::make_shared<testing::MockImage>(id, 20, 10, width, height, 0);
+    }
+  } loader;
+  MarkdownViewMeasurer measurer(context, &loader);
+  auto style = MarkdownStyleReader::ReadStyle({}, &loader, context.get());
+  style.normal_text_.base_.text_overflow_ = MarkdownTextOverflow::kEllipsis;
+  style.truncation_.truncation_.truncation_type_ =
+      MarkdownTruncationType::kView;
+  style.truncation_.truncation_.content_ = "more";
+  measurer.SetStyle(style);
+  measurer.SetContent(
+      "![image](asset 'caption')\n\nThis is a long second paragraph");
+  const MeasureSpec spec{.width_ = 80,
+                         .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
+                         .height_ = 500,
+                         .height_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST};
+  measurer.Measure(spec);
+  testing::MockMarkdownCanvas canvas(&loader);
+  MarkdownDrawer drawer(&canvas, context.get());
+  std::string first;
+  for (int i = 0; i < 2; ++i) {
+    canvas.StartPaint();
+    drawer.DrawPage(*measurer.GetDocument()->GetPage());
+    canvas.EndPaint();
+    EXPECT_EQ(canvas.Status(), TEXTRA_STATUS_OK);
+    ASSERT_FALSE(canvas.GetJson().Empty());
+    int images = 0;
+    std::string text;
+    for (const auto& op : canvas.GetJson()[0].GetArray()) {
+      const std::string_view name(op["op"].GetString());
+      if (name == "image")
+        ++images;
+      if (name == "glyphs")
+        text += op["text"].GetString();
+    }
+    EXPECT_EQ(images, 1);
+    EXPECT_NE(text.find("caption"), std::string::npos);
+    if (i == 0)
+      first = canvas.GetResult();
+    else
+      EXPECT_EQ(canvas.GetResult(), first);
+  }
+
+  measurer.SetContent("one two three four five six seven eight nine");
+  measurer.SetTextMaxLines(1);
+  measurer.Measure(spec);
+  const auto document = measurer.GetDocument();
+  const auto origin = document->GetInlineViewOrigin("more");
+  EXPECT_GT(origin.first, 0);
+  EXPECT_GE(origin.second, 0);
+  ASSERT_EQ(document->GetPage()->GetRegionCount(), 1u);
+  auto* region = static_cast<MarkdownPageParagraphRegion*>(
+      document->GetPage()->GetRegion(0));
+  ASSERT_EQ(region->region_->LineCount(), 1u);
+  uint32_t max_lines = 99;
+  ASSERT_EQ(textra_paragraph_style_get_max_lines(
+                region->region_->paragraph->style(), &max_lines),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(max_lines, 0u);
 }
 
 TEST(MarkdownViewMeasurerTest, AlignCustomTruncationViewAtLastLineEnd) {

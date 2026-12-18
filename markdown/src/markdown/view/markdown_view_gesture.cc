@@ -199,7 +199,10 @@ bool MarkdownViewGesture::OnLongPress(PointF position, GestureEventType event) {
     return false;
   }
   if (enable_selection_ && !is_in_selection_) {
-    EnterSelection(position);
+    const auto index = GetCharIndexByPosition(position);
+    if (index < 0)
+      return false;
+    EnterSelection(position, index);
     return true;
   }
   if (is_in_selection_) {
@@ -340,13 +343,7 @@ bool MarkdownViewGesture::ScrollXRegionTo(uint32_t region_index,
 }
 
 int32_t MarkdownViewGesture::GetCharIndexByPosition(PointF position) const {
-  auto page = GetPage();
-  if (!page) {
-    return -1;
-  }
-  auto [start, end] = MarkdownSelection::GetCharRangeByPoint(
-      page.get(), position, MarkdownSelection::CharRangeType::kChar);
-  return start;
+  return document_ ? document_->GetCharIndexByTouchPosition(position) : -1;
 }
 
 Range MarkdownViewGesture::GetCharRangeByPosition(
@@ -543,12 +540,12 @@ std::shared_ptr<MarkdownPage> MarkdownViewGesture::GetPage() const {
   return document_->GetPage();
 }
 
-void MarkdownViewGesture::EnterSelection(PointF position) {
+void MarkdownViewGesture::EnterSelection(PointF position, int32_t index) {
   ResetPan();
   is_in_selection_ = true;
   select_start_position_ = position;
   select_end_position_ = position;
-  select_start_index_ = GetCharIndexByPosition(position);
+  select_start_index_ = index;
   select_end_index_ = select_start_index_ + 1;
   is_adjust_start_pos_ = false;
   is_adjust_end_pos_ = false;
@@ -566,6 +563,8 @@ void MarkdownViewGesture::ExitSelection() {
 
 void MarkdownViewGesture::UpdateSelectionStart() {
   auto new_start_index = GetCharIndexByPosition(select_start_position_);
+  if (new_start_index < 0)
+    return;
   if (new_start_index == select_end_index_) {
     new_start_index++;
   }
@@ -581,6 +580,8 @@ void MarkdownViewGesture::UpdateSelectionStart() {
 
 void MarkdownViewGesture::UpdateSelectionEnd() {
   auto new_end_index = GetCharIndexByPosition(select_end_position_);
+  if (new_end_index < 0)
+    return;
   new_end_index++;
   if (new_end_index == select_start_index_ && new_end_index > 0) {
     new_end_index--;

@@ -407,8 +407,17 @@ void MarkdownParserEmbed::SetTTStyleByMarkdownBaseStyle(
         base_style_part.font_weight_ != MarkdownFontWeight::kBold))) {
     auto font = loader->LoadFont(base_style_part.font_.c_str(),
                                  base_style_part.font_weight_);
-    if (!font)
+    if (!font) {
       serval::text::CreateHandle(font, textra_font_descriptor_create);
+      if (base_style_part.font_weight_ >= MarkdownFontWeight::k100) {
+        const int weight = (static_cast<int>(base_style_part.font_weight_) -
+                            static_cast<int>(MarkdownFontWeight::k100) + 1) *
+                           100;
+        const textra_font_style_t font_style{weight, TEXTRA_FONT_WIDTH_NORMAL,
+                                             TEXTRA_FONT_SLANT_UPRIGHT};
+        textra_font_descriptor_set_font_style(font.get(), &font_style);
+      }
+    }
     textra_style_set_font_descriptor(style, font.get());
   }
   if (base_style_part.font_size_ >= 0) {
@@ -960,9 +969,8 @@ void MarkdownParserEmbed::HandleTableLines(discount::Line* text_line) {
         TrimSpace({text_line->text.text, (size_t)(text_line->text.size)});
     split = Split(line_string, '|');
     for (int col = 0; col < col_count; col++) {
-      if (col >= static_cast<int>(split.size()))
-        continue;
-      auto str = TrimSpace(split[col]);
+      auto str = col < static_cast<int>(split.size()) ? TrimSpace(split[col])
+                                                      : std::string_view{};
       MarkdownTableCell cell{
           .element_ = nullptr,
           .alignment_ = align[col],

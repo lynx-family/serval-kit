@@ -343,6 +343,11 @@ void MarkdownConverter::ConvertTableRow(MarkdownDomNode* node) {
     ConvertTableCell(reinterpret_cast<MarkdownDomNode*>(child));
     context_.col_index_++;
   }
+  auto* table = context_.GetTable();
+  for (int col = context_.col_index_; col < table->GetColumnCount(); ++col) {
+    table->GetCell(context_.row_index_, col).char_start_ =
+        context_.char_offset_ - context_.table_offset_;
+  }
   context_.col_index_ = 0;
 }
 

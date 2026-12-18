@@ -14,6 +14,21 @@ TEST(MarkdownStringUtilsTest,
   EXPECT_EQ(U16StringToU8(text), "é  文 \U0001f600\ufffd ");
 }
 
+TEST(MarkdownStringUtilsTest, AdjacentSurrogatePairsKeepSourceBoundaries) {
+  Utf16SourceOffsets offsets;
+  U16StringToU8(u"😀😀a", &offsets);
+  EXPECT_EQ(offsets.ToCodePoint(1), 1);
+  EXPECT_EQ(offsets.ToCodePoint(2), 1);
+  EXPECT_EQ(offsets.ToCodePoint(3), 2);
+  EXPECT_EQ(offsets.ToCodePoint(4), 2);
+  EXPECT_EQ(offsets.ToUtf16(1), 2);
+  EXPECT_EQ(offsets.ToUtf16(2), 4);
+  EXPECT_EQ(offsets.ToUtf16(3), 5);
+  U16StringToU8(u"中文", &offsets);
+  EXPECT_EQ(offsets.ToCodePoint(2), 2);
+  EXPECT_EQ(offsets.ToUtf16(2), 2);
+}
+
 TEST(MarkdownStringUtilsTest, TrimAndToLower) {
   EXPECT_EQ(Trim(" \tHello World\n"), "Hello World");
   EXPECT_EQ(ToLower("LiNeAr-GrAdIeNt"), "linear-gradient");
