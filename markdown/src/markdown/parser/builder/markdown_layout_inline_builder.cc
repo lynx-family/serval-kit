@@ -84,6 +84,8 @@ struct MarkdownLayoutInlineBuilder::InlineFrame {
   const MarkdownDomLink* link{nullptr};
   std::unique_ptr<MarkdownTextAttachment> attachment;
   float right_space{0};
+  int32_t runs_before_style{0};
+  int32_t runs_after_style{0};
 };
 
 MarkdownLayoutInlineBuilder::MarkdownLayoutInlineBuilder(
@@ -96,6 +98,9 @@ void MarkdownLayoutInlineBuilder::Build(const MarkdownDomNode& parent) {
 
 void MarkdownLayoutInlineBuilder::Build(const MarkdownDomNode& parent,
                                         const tttext::Style& text) {
+  // A selected table is built in full, including all of its cell contents.
+  const bool slice =
+      builder_.content_range_ && parent.GetType() != Type::kTableCell;
   std::vector<InlineFrame> stack;
   stack.push_back(
       {static_cast<MarkdownDomNode*>(parent.GetFirstChild()), text});
@@ -103,15 +108,42 @@ void MarkdownLayoutInlineBuilder::Build(const MarkdownDomNode& parent,
     auto& frame = stack.back();
     auto* node = frame.next;
     if (!node) {
-      FinishScope(frame);
+      if (slice && paragraph_->GetChildCount() == frame.runs_after_style) {
+        // No content survived inside the delimiters. Undo any leading spaces.
+        while (paragraph_->GetChildCount() > frame.runs_before_style) {
+          builder_.tree_.RemoveLastLeaf();
+        }
+      } else {
+        FinishScope(frame);
+      }
       stack.pop_back();
       continue;
     }
     frame.next = static_cast<MarkdownDomNode*>(node->GetNext());
+    if (slice && !builder_.IntersectsContent(*node)) {
+      continue;
+    }
     ++builder_.node_id_;
 
     if (auto text = InlineText(*node)) {
-      AppendTextRun(*text, node->GetSourceRange(), frame.style);
+      auto source = node->GetSourceRange();
+      // Entities, breaks and placeholders are indivisible. Only raw text
+      // has a one-to-one correspondence with its source code points.
+      if (slice && node->GetType() == Type::kRawText) {
+        const auto range = *builder_.content_range_;
+        if (source.start_ < range.start_) {
+          text->remove_prefix(UTF8IndexToCIndex(text->data(), text->size(),
+                                                range.start_ - source.start_));
+          source.start_ = range.start_;
+        }
+        if (source.end_ > range.end_) {
+          *text =
+              text->substr(0, UTF8IndexToCIndex(text->data(), text->size(),
+                                                range.end_ - source.start_));
+          source.end_ = range.end_;
+        }
+      }
+      AppendTextRun(*text, source, frame.style);
       continue;
     }
     last_text_ = nullptr;
@@ -132,7 +164,9 @@ void MarkdownLayoutInlineBuilder::Build(const MarkdownDomNode& parent,
       default: {
         InlineFrame child{static_cast<MarkdownDomNode*>(node->GetFirstChild()),
                           frame.style, offset_};
+        child.runs_before_style = paragraph_->GetChildCount();
         ApplyInlineStyle(*node, child);
+        child.runs_after_style = paragraph_->GetChildCount();
         stack.push_back(std::move(child));
         break;
       }

@@ -71,6 +71,9 @@ class L_EXPORT MarkdownLayoutTree {
     return child;
   }
 
+  // During construction, undo the last append without renumbering siblings.
+  void RemoveLastLeaf();
+
  private:
   void AppendNode(LayoutNode& parent, std::unique_ptr<LayoutNode> node);
   void CollectLineBottoms(const LayoutBlock& block, float parent_top);

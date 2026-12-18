@@ -50,13 +50,18 @@ class LayoutListItem final : public LayoutBlock {
   LayoutListItem() : LayoutBlock(LayoutNodeType::kListItem) {}
 
   std::optional<LayoutListMarker> marker_;
+  // A slice starting inside the item keeps the marker column for indentation.
+  bool hide_marker_{false};
+  bool HasVisibleMarker() const { return marker_ && !hide_marker_; }
   // Auto follows the first visible paragraph, including nested blocks.
   tttext::WriteDirection write_direction_{tttext::WriteDirection::kAuto};
 
   void ApplyRenderStyle(RenderBlock& block) const override;
 
  protected:
-  bool HasContent() const override { return marker_ || GetFirstChild(); }
+  bool HasContent() const override {
+    return HasVisibleMarker() || GetFirstChild();
+  }
   void LayoutChildren(LayoutContent& content, const LayoutConstraints& limits,
                       const LayoutEdges& insets) override;
   bool NeedsRenderBlock() const override;

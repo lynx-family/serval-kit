@@ -6,7 +6,9 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_PARSER_BUILDER_MARKDOWN_LAYOUT_TREE_BUILDER_H_
 
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "markdown/layout/markdown_layout_tree.h"
@@ -18,10 +20,12 @@ class L_EXPORT MarkdownLayoutTreeBuilder {
  public:
   // The caller keeps the DOM alive during Build and replacement data alive
   // through every layout pass. A placeholder without data uses the DOM node
-  // itself as its replacement data.
+  // itself as its replacement data. content_range is [start, end) in Unicode
+  // code points of the original source. Slicing leaves the DOM unchanged.
   static std::unique_ptr<MarkdownLayoutTree> Build(
       MarkdownDomNode* root, const MarkdownStyle& style,
-      MarkdownContext* context = nullptr);
+      MarkdownContext* context = nullptr,
+      Range content_range = {0, std::numeric_limits<int32_t>::max()});
 
   static LayoutSplit* AppendSplit(MarkdownLayoutTree& tree, LayoutNode* parent,
                                   const MarkdownSplitStyle& style);
@@ -44,6 +48,7 @@ class L_EXPORT MarkdownLayoutTreeBuilder {
                             const MarkdownStyle& style,
                             MarkdownContext* context);
 
+  bool IntersectsContent(const MarkdownDomNode& node) const;
   void BuildBlocks(MarkdownDomNode* root);
   LayoutQuote* AppendQuote(LayoutBlock* parent);
   void EnterList(BlockFrame& frame, const MarkdownDomList& list);
@@ -75,8 +80,10 @@ class L_EXPORT MarkdownLayoutTreeBuilder {
   const MarkdownStyle& style_;
   MarkdownContext* context_;
 
-  // Preorder DOM index used by replacement views. Synthetic layout nodes
-  // and structural table rows and cells do not advance it.
+  std::optional<Range> content_range_;
+
+  // Replacement IDs follow this build's traversal, skipping excluded subtrees,
+  // synthetic layout nodes and structural table rows and cells.
   int32_t node_id_{0};
 };
 

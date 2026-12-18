@@ -80,7 +80,7 @@ LayoutTableRow* AppendDomRow(MarkdownLayoutTableBuilder& builder,
 
 // Markers and lines have no measured geometry yet. Use their configured sizes.
 bool DrawsMarker(const LayoutListItem& item) {
-  if (!item.marker_) {
+  if (!item.HasVisibleMarker()) {
     return false;
   }
   const auto& content = item.marker_->content_;
@@ -169,7 +169,7 @@ bool StartsListItem(const LayoutParagraph& paragraph) {
     }
     const auto* parent = block->GetParent();
     if (parent->GetType() == LayoutNodeType::kListItem &&
-        static_cast<const LayoutListItem*>(parent)->marker_) {
+        static_cast<const LayoutListItem*>(parent)->HasVisibleMarker()) {
       return true;
     }
   }
@@ -184,6 +184,7 @@ struct MarkdownLayoutTreeBuilder::BlockFrame {
   const MarkdownBaseStylePart* base;
   const MarkdownDomList* list{nullptr};
   int32_t list_level{-1};
+  int32_t item_index{-1};
 };
 
 MarkdownLayoutTreeBuilder::MarkdownLayoutTreeBuilder(MarkdownLayoutTree& tree,
@@ -192,8 +193,8 @@ MarkdownLayoutTreeBuilder::MarkdownLayoutTreeBuilder(MarkdownLayoutTree& tree,
     : tree_(tree), style_(style), context_(context) {}
 
 std::unique_ptr<MarkdownLayoutTree> MarkdownLayoutTreeBuilder::Build(
-    MarkdownDomNode* root, const MarkdownStyle& style,
-    MarkdownContext* context) {
+    MarkdownDomNode* root, const MarkdownStyle& style, MarkdownContext* context,
+    Range content_range) {
   if (!root) {
     return nullptr;
   }
@@ -204,12 +205,31 @@ std::unique_ptr<MarkdownLayoutTree> MarkdownLayoutTreeBuilder::Build(
     tree->SetTruncationViewId(truncation.content_);
   }
   MarkdownLayoutTreeBuilder builder(*tree, style, context);
+  if (content_range.start_ > 0 ||
+      content_range.end_ != std::numeric_limits<int32_t>::max()) {
+    builder.content_range_ = content_range;
+  }
   builder.BuildBlocks(root);
   if (context && context->GetTrimParagraphSpaces()) {
     TrimEdge(tree->GetRoot(), /*top=*/true);
     TrimEdge(tree->GetRoot(), /*top=*/false);
   }
   return tree;
+}
+
+bool MarkdownLayoutTreeBuilder::IntersectsContent(
+    const MarkdownDomNode& node) const {
+  const auto source = node.GetSourceRange();
+  const auto range = *content_range_;
+  if (node.GetType() == Type::kTable || node.GetType() == Type::kSplit) {
+    return range.start_ <= source.start_ && source.start_ < range.end_;
+  }
+  // External DOM containers can leave source positions to their children.
+  if (source.start_ == source.end_ && node.GetFirstChild()) {
+    return true;
+  }
+  return std::max(range.start_, source.start_) <
+         std::min(range.end_, source.end_);
 }
 
 LayoutSplit* MarkdownLayoutTreeBuilder::AppendSplit(
@@ -260,10 +280,21 @@ void MarkdownLayoutTreeBuilder::BuildBlocks(MarkdownDomNode* root) {
     auto& frame = stack.back();
     auto* node = frame.next;
     if (!node) {
+      // A slice may intersect only the syntax around a container's children.
+      if (content_range_ && frame.parent != source &&
+          !frame.parent->GetFirstChild()) {
+        tree_.RemoveLastLeaf();
+      }
       stack.pop_back();
       continue;
     }
     frame.next = static_cast<MarkdownDomNode*>(node->GetNext());
+    if (node->GetType() == Type::kListItem) {
+      ++frame.item_index;
+    }
+    if (content_range_ && !IntersectsContent(*node)) {
+      continue;
+    }
     ++node_id_;
 
     // Only containers descend with an inherited block context. Leaves build
@@ -346,6 +377,7 @@ void MarkdownLayoutTreeBuilder::EnterList(BlockFrame& frame,
 
   frame.parent = block;
   frame.list = &list;
+  frame.item_index = -1;
   frame.list_level += 1 + list.GetExtraLevel();
   if (frame.base != &style_.quote_.base_) {
     frame.base = &base;
@@ -362,6 +394,11 @@ LayoutListItem* MarkdownLayoutTreeBuilder::AppendListItem(
 
   const auto& list = *frame.list;
   const auto& base = *frame.base;
+  if (const auto* first = node.GetFirstChild(); first && content_range_) {
+    item->hide_marker_ =
+        content_range_->start_ >
+        static_cast<const MarkdownDomNode*>(first)->GetSourceRange().start_;
+  }
   if (!list.IsTight()) {
     item->space_after_ = std::max(0.f, base.paragraph_space_);
   }
@@ -375,7 +412,7 @@ LayoutListItem* MarkdownLayoutTreeBuilder::AppendListItem(
     const auto type = MarkerType(
         style_.ordered_list_.ordered_list_.number_type_, frame.list_level);
     auto number = MarkdownParserEmbed::MarkdownNumberTypeToString(
-        type, list.GetStart() + item->GetIndexInParent());
+        type, list.GetStart() + frame.item_index);
     number += list.GetDelimiter() == ')' ? ')' : '.';
     const auto& marker = style_.ordered_list_number_;
     tttext::Style text;
@@ -436,29 +473,30 @@ void MarkdownLayoutTreeBuilder::BuildParagraph(
                          braces.border_, braces.background_);
     ++node_id_;  // Count the wrapper before visiting its inline children.
     inlines.Build(*only_child);
+  } else if (run_base == &paragraph_base) {
+    inlines.Build(node);
   } else {
-    if (run_base == &paragraph_base) {
-      inlines.Build(node);
-    } else {
-      tttext::Style text;
-      ApplyTextStyle(*run_base, text, /*include_background=*/false);
-      inlines.Build(node, text);
-    }
-    if (only_child && only_child->GetType() == Type::kInlineHtml) {
-      ApplyParagraphTag(static_cast<const MarkdownDomHtmlNode&>(*only_child),
-                        *paragraph);
-    } else if (single_child_paragraph &&
-               only_child->GetType() == Type::kImage) {
-      // Inline and block views also use the image syntax.
-      const auto* run =
-          static_cast<const LayoutPlaceholder*>(paragraph->GetFirstChild());
-      if (std::holds_alternative<LayoutPlaceholder::Image>(run->payload_)) {
-        paragraph->paragraph_style_.SetHorizontalAlign(
-            tttext::ParagraphHorizontalAlignment::kCenter);
-        paragraph->paragraph_style_.SetVerticalAlign(
-            tttext::ParagraphVerticalAlignment::kCenter);
-        paragraph->last_line_alignment_.reset();
-      }
+    tttext::Style text;
+    ApplyTextStyle(*run_base, text, /*include_background=*/false);
+    inlines.Build(node, text);
+  }
+  if (content_range_ && !paragraph->GetFirstChild()) {
+    tree_.RemoveLastLeaf();
+    return;
+  }
+  if (only_child && only_child->GetType() == Type::kInlineHtml) {
+    ApplyParagraphTag(static_cast<const MarkdownDomHtmlNode&>(*only_child),
+                      *paragraph);
+  } else if (single_child_paragraph && only_child->GetType() == Type::kImage) {
+    // Inline and block views also use the image syntax.
+    const auto* run =
+        static_cast<const LayoutPlaceholder*>(paragraph->GetFirstChild());
+    if (std::holds_alternative<LayoutPlaceholder::Image>(run->payload_)) {
+      paragraph->paragraph_style_.SetHorizontalAlign(
+          tttext::ParagraphHorizontalAlignment::kCenter);
+      paragraph->paragraph_style_.SetVerticalAlign(
+          tttext::ParagraphVerticalAlignment::kCenter);
+      paragraph->last_line_alignment_.reset();
     }
   }
   if (node.IsTight()) {

@@ -1,23 +1,23 @@
 # Markdown DOM Tree、Layout Tree、Render Tree 与 MarkdownDocument 能力对照
 
-基于 `p/ktz/markdown_new_dom_capi` 的 `aae8f5c` 及本次溢出策略标志改动，2026-12-17。
+基于 `p/ktz/markdown_new_dom_capi` 的 `f4d1d43` 及本次按源字符切片改动，2026-12-18。
 
 **新树可以独立完成 Markdown 和纯文本解析、在给定宽高和行数限制下排版、整页绘制和按字符数绘制前缀。当前 View 仍使用 Document，直接切换会丢失文档查询和交互能力。** 最先要定的是字符编号规则。即使列表画面相同，链接起点、复制结果和动画步数也可能不同。
 
-在 321 项原有行为中，**🟢 216 项具备，🟡 53 项行为有差异，🟡 19 项部分具备，🔴 33 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 32 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
+在 321 项原有行为中，**🟢 219 项具备，🟡 55 项行为有差异，🟡 19 项部分具备，🔴 28 项缺失**。另列 8 个未在仓库生产调用点找到的旧方法和 🟢 32 项新增或增强能力。下表按可单独验证的行为计数，同一处修复可能覆盖多行。各项未按使用频次、开发成本或风险加权，数量不能换算成迁移完成率。
 
 | 范围 | 合计 | 🟢 具备 | 🟡 差异 | 🟡 部分 | 🔴 缺失 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 解析、样式、布局和资源（A–I） | 197 | 150 | 38 | 3 | 6 |
+| 解析、样式、布局和资源（A–I） | 197 | 153 | 40 | 3 | 1 |
 | 文档查询与内容提取（J–L） | 49 | 35 | 6 | 5 | 3 |
 | 绘制、附件和动画度量（M–N） | 29 | 18 | 9 | 2 | 0 |
 | 滚动、视图和事件接入（O–R） | 46 | 13 | 0 | 9 | 24 |
-| **合计** | 321 | 216 | 53 | 19 | 33 |
+| **合计** | 321 | 219 | 55 | 19 | 28 |
 
 ## 比较范围
 
 - **现用链路**从 [MarkdownViewMeasurer::Measure](../src/markdown/view/markdown_view_measurer.cc#L138) 出发。[默认 Markdown](../src/markdown/parser/markdown_parser.cc#L1054) 走 Embed，外部 Parser 在启用 Provider 且命名匹配时经 Converter，纯文本另走 ParsePlainText。三者都进入 MarkdownDocument、MarkdownLayout、MarkdownPage。查询、绘制及 View 对这些结果的消费也在范围内。
-- **新树链路**从 [MarkdownParserDiscount::Parse](../src/markdown/parser/embed/markdown_parser_discount.cc#L414) 或外部 DOM 进入 [MarkdownLayoutTreeBuilder::Build](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L194)，随后 [Layout、Align 和 BuildRenderTree](../src/markdown/layout/markdown_layout_tree.cc#L16)，最后 [MarkdownRenderTree::Draw](../include/markdown/render/markdown_render_tree.h#L114)。[CMake 已编入相关源码](../src/CMakeLists.txt#L7)。[View 的提交对象](../src/markdown/view/markdown_view.cc#L353) 仍携带 Document，[绘制入口](../src/markdown/view/markdown_view_renderer.cc#L642) 仍取 Page。
+- **新树链路**从 [MarkdownParserDiscount::Parse](../src/markdown/parser/embed/markdown_parser_discount.cc#L414) 或外部 DOM 进入 [MarkdownLayoutTreeBuilder::Build](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L195)，随后 [Layout、Align 和 BuildRenderTree](../src/markdown/layout/markdown_layout_tree.cc#L16)，最后 [MarkdownRenderTree::Draw](../include/markdown/render/markdown_render_tree.h#L114)。[CMake 已编入相关源码](../src/CMakeLists.txt#L7)。[View 的提交对象](../src/markdown/view/markdown_view.cc#L353) 仍携带 Document，[绘制入口](../src/markdown/view/markdown_view_renderer.cc#L642) 仍取 Page。
 - **🟢 具备**表示新路径已能独立完成该行所述行为。**🟡 差异**表示两边都处理，但规则或结果有变化。**🟡 部分**表示已有局部实现，仍缺必要步骤。**🔴 缺失**表示新链路没有等价操作或输出。在 View 接入项中，缺失指现有消费者尚不能用新树完成该操作。只出现在设计稿中的能力不计入实现。
 - 默认以 Embed 为基准，外部解析器另见 H。源位置按 Unicode 码点计，字符区间采用左闭右开。全文解析字符、实际排版字符、动画已显示字符、复制出的字符串长度分别比较。未把同一语义的 getter、setter 和各平台转发重复计数。
 
@@ -25,8 +25,8 @@
 
 | 阶段 | 已有结果 | 迁移时还需要补齐 |
 | --- | --- | --- |
-| DOM Tree | 纯文本逐行建段、块和行内语法树、源区间、链接标题、图片元数据、含定界符的公式原文 | 按 content-range 裁剪 |
-| Layout Tree | 嵌套布局盒、块节点对齐后的绝对坐标、已排版的字符范围和行数、溢出时末元素的处理策略、按渲染字符数或打字机帧查询动态高度、段内源码映射、链接和块视图矩形 | 全文解析字符范围、逐行文本、按 ID 查询宿主对象 |
+| DOM Tree | 纯文本逐行建段、块和行内语法树、源区间、链接标题、图片元数据、含定界符的公式原文 | — |
+| Layout Tree | 构建时按原文码点区间切片、嵌套布局盒、块节点对齐后的绝对坐标、已排版的字符范围和行数、溢出时末元素的处理策略、按渲染字符数或打字机帧查询动态高度、段内源码映射、链接和块视图矩形 | 全文解析字符范围、逐行文本、按 ID 查询宿主对象 |
 | Render Tree | 整页绘制、按字符显示前缀、默认和自定义打字机光标、当前版本的原文和内容 ID、按全局或段内区间取文并展开替代文本、按全局区间修改文字颜色和背景色、按页面坐标查询字符下标和区间、源码与排版字符区间双向换算、全局链接与已加载图片的登记和视口查询、链接和图片及全局文字附件的点击查询、全局和段内文字附件、按区间查询字符框、选区行框和可见行框的外接矩形、节点实时全局偏移、绝对原点和块视图矩形快照、可横滚区域列表、视口裁剪、按点定位、横滚方向判断、偏移限幅、惯性滚动、重排时的偏移继承和横滚时段落内 drawable 的边界更新 | 选区交互与点击事件回调、逐行动画所需的几何数据、RegionView 分片接入 |
 
 ## 同输入实测
@@ -199,13 +199,13 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 
 ### 验证范围
 
-执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 447 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 71、LayoutTree 15、LayoutBlock 27、LayoutTable 10、RenderTree 104，共 243 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
+执行了 `source tools/envsetup.sh`、`./hab sync . --target testing` 和 `markdown/tools/run_unittests.sh`，35 套共 455 个 C++ 测试全部通过。其中 DOM 2、Discount 14、Builder 79、LayoutTree 15、LayoutBlock 27、LayoutTable 10、RenderTree 104，共 251 个。现有测试分别验证各层，尤其可参考[默认列表与图片复制](../testing/markdown/single_point_tests/markdown_parity_tests.cc#L60)、[自定义截断对齐](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L428)、[无 Align 时的截断边界](../testing/markdown/single_point_tests/markdown_view_renderer_tests.cc#L209)、[渲染版本与选区](../testing/markdown/single_point_tests/markdown_view_tests.cc#L418)。除上面的对跑样本和现有用例外，结论来自静态调用链核对，未做三端像素或性能对比。
 
 ## 分项统计与索引
 
 | 分组 | 合计 | 🟢 具备 | 🟡 差异 | 🟡 部分 | 🔴 缺失 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [A 输入与解析](#group-a) | 17 | 12 | 0 | 0 | 5 |
+| [A 输入与解析](#group-a) | 17 | 15 | 2 | 0 | 0 |
 | [B 文字与行内样式](#group-b) | 32 | 27 | 5 | 0 | 0 |
 | [C 段落与盒模型](#group-c) | 24 | 22 | 2 | 0 | 0 |
 | [D 标题、引用、代码与分隔线](#group-d) | 20 | 14 | 6 | 0 | 0 |
@@ -230,6 +230,8 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 
 ## A 输入与解析
 
+[`Build(root, style, context, {start, end})`](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L195) 按完整原文的 Unicode 码点取左闭右开区间，省略范围时构建全文。同一份 DOM 可重复切片。构建时直接跳过范围外的子树，退出时移除[只包含语法标记的空容器和行内间距](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2980)。普通文本按交集截取，[实体和图片](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2892)、公式及占位符与区间相交时整项保留。切片的排版字符从 0 开始，源码映射仍指向原文，`BuildRenderTree` 继续接收完整原文。
+
 | 编号 | 最小能力 | 结论 | Document 链路 | 三树链路 | 依据 |
 | --- | --- | --- | --- | --- | --- |
 | A01 | Markdown 全文 | 🟢 具备 | Embed 调用 Discount | Discount 生成 DOM，再交给 Builder | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L55) [新](../src/markdown/parser/embed/markdown_parser_discount.cc#L89) |
@@ -244,11 +246,11 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | A10 | 行内显式换行 | 🟢 具备 | 插入换行符 | BreakLine 写入换行符 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1296) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L37) |
 | A11 | 未闭合公式的流式解析 | 🟢 具备 | 未配对时按普通语法处理 | 复用行内解析器 | [旧](../testing/markdown/single_point_tests/markdown_view_measurer_tests.cc#L293) [新](../src/markdown/parser/embed/markdown_parser_discount.cc#L273) |
 | A12 | PlainText 源类型 | 🟢 具备 | 按行保留换行，不解释标记 | 通过 SourceType::kPlainText 输入，逐行建段并保留换行和源码范围 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1522) [新](../src/markdown/parser/embed/markdown_parser_discount.cc#L382) |
-| A13 | 正文源范围裁剪 | 🔴 缺失 | content-range 按源字符切片 | Parse 和 Build 都取完整输入 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1303) [新](../src/markdown/parser/embed/markdown_parser_discount.cc#L414) |
-| A14 | 代码块源范围裁剪 | 🔴 缺失 | 按每行与范围的交集取文本 | 遍历全部代码行 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L597) [新](../src/markdown/parser/embed/markdown_parser_discount.cc#L203) |
-| A15 | 表格源范围裁剪 | 🔴 缺失 | 按首行起点整表纳入 | 无该过滤 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L631) [新](../src/markdown/parser/embed/markdown_parser_discount.cc#L223) |
-| A16 | 列表中途起截 | 🔴 缺失 | 去掉范围外标记，保留缩进 | 无该过滤 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L650) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L353) |
-| A17 | 分隔线源范围裁剪 | 🔴 缺失 | 按已处理位置判断 | 遇到节点即构建 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L307) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L289) |
+| A13 | 正文源范围裁剪 | 🟢 具备 | content-range 按源字符切片 | Build 按原文码点区间截取文本，保留行内样式、链接和源码坐标 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L1303) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L134) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2825) |
+| A14 | 代码块源范围裁剪 | 🟡 差异 | 按行取交集，选中非末行文字后补换行 | 逐行裁剪，换行符自身也要落在区间内 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L597) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2869) |
+| A15 | 表格源范围裁剪 | 🟢 具备 | 按首行起点整表纳入 | 表格起点在区间内时构建整表 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L631) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2910) |
+| A16 | 列表中途起截 | 🟢 具备 | 去掉范围外标记，保留缩进 | 从项内开始时隐藏标记并保留缩进，后续项沿用原编号 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L650) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2935) |
+| A17 | 分隔线源范围裁剪 | 🟡 差异 | 按已处理位置判断 | 按分隔线自身的源码起点判断 | [旧](../src/markdown/parser/embed/markdown_parser_embed.cc#L307) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2922) |
 
 <a id="group-b"></a>
 
@@ -457,7 +459,7 @@ Render Tree 始终保留[表格行](../include/markdown/layout/markdown_layout_t
 | H03 | 外部表格逐格标头 | 🟢 具备 | 读取每格 IsHeader | 允许同一行混合表头与正文 | [旧](../src/markdown/parser/markdown_parser.cc#L351) [新](../src/markdown/parser/builder/markdown_layout_tree_builder.cc#L481) |
 | H04 | 外部单元格覆盖列对齐 | 🟢 具备 | 单格优先 | 单格、列、基础样式依次决议 | [旧](../src/markdown/parser/markdown_parser.cc#L359) [新](../src/markdown/parser/builder/markdown_layout_table_builder.cc#L21) |
 | H05 | 外部图片缺省尺寸 | 🟡 差异 | Converter 直接传 DOM 尺寸 | 缺省改取图片样式尺寸 | [旧](../src/markdown/parser/markdown_parser.cc#L474) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L218) |
-| H06 | 替换节点 ID | 🟢 具备 | 按遍历序列编号，表格结构节点单独处理 | 同样使用遍历序号，与布局节点 ID 独立 | [旧](../src/markdown/parser/markdown_parser.cc#L415) [新](../include/markdown/parser/builder/markdown_layout_tree_builder.h#L78) |
+| H06 | 替换节点 ID | 🟢 具备 | 按遍历序列编号，表格结构节点单独处理 | 按本次构建的遍历顺序编号，与布局节点 ID 独立。切片与全文的替换节点 ID 可能不同 | [旧](../src/markdown/parser/markdown_parser.cc#L415) [新](../include/markdown/parser/builder/markdown_layout_tree_builder.h#L85) [测试](../testing/markdown/single_point_tests/markdown_layout_tree_builder_tests.cc#L2956) |
 | H07 | 替换节点无 data | 🟢 具备 | 回退传节点地址 | 同样使用节点地址 | [旧](../src/markdown/parser/markdown_parser.cc#L202) [新](../src/markdown/parser/builder/markdown_layout_inline_builder.cc#L158) |
 | H08 | 替换数据存活期 | 🟡 差异 | 别名 shared_ptr 保留 Parser 至解析请求 | 借用裸指针，调用者须覆盖每轮排版 | [旧](../src/markdown/parser/markdown_parser.cc#L202) [新](../include/markdown/parser/builder/markdown_layout_tree_builder.h#L19) |
 | H09 | 行内替换加载 | 🟢 具备 | 向宿主传 data、ID 和尺寸 | 调用 LoadReplacementView | [旧](../src/markdown/layout/markdown_drawable_layout.cc#L85) [新](../src/markdown/layout/markdown_layout_inline.cc#L141) |

@@ -115,7 +115,7 @@ void LayoutListItem::LayoutChildren(LayoutContent& content,
   // Only a marker without a body may use the entire available width.
   const bool fits =
       GetFirstChild() ? advance < limits.width_ : advance <= limits.width_;
-  if (!fits || max_top < margin.top_) {
+  if (!fits || (!hide_marker_ && max_top < margin.top_)) {
     content.overflow_ = true;
     return;
   }
@@ -151,6 +151,10 @@ void LayoutListItem::LayoutChildren(LayoutContent& content,
       }
     }
   }
+  content.width_ += advance;
+  if (hide_marker_) {
+    return;
+  }
   // Mirror the gap along with the marker so it always faces the body.
   const float x =
       rtl ? limits.width_ - margin.left_ - size.width_ : margin.left_;
@@ -159,7 +163,6 @@ void LayoutListItem::LayoutChildren(LayoutContent& content,
   const float marker_top = std::clamp(y, margin.top_, max_top);
   marker_->rect_ = {insets.left_ + x, insets.top_ + marker_top, size.width_,
                     size.height_};
-  content.width_ += advance;
   content.height_ =
       std::max(content.height_, marker_top + size.height_ + margin.bottom_);
   if (!box_.placed_) {
@@ -169,12 +172,12 @@ void LayoutListItem::LayoutChildren(LayoutContent& content,
 }
 
 bool LayoutListItem::NeedsRenderBlock() const {
-  return marker_ || LayoutBlock::NeedsRenderBlock();
+  return HasVisibleMarker() || LayoutBlock::NeedsRenderBlock();
 }
 
 void LayoutListItem::ApplyRenderStyle(RenderBlock& block) const {
   LayoutBlock::ApplyRenderStyle(block);
-  if (marker_) {
+  if (HasVisibleMarker()) {
     block.marker_ = std::make_unique<RenderListMarker>();
     block.marker_->rect_ = marker_->rect_;
     block.marker_->drawable_ = marker_->drawable_;

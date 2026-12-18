@@ -5,6 +5,7 @@
 #include "markdown/layout/markdown_layout_tree.h"
 
 #include <algorithm>
+#include <cassert>
 #include <utility>
 
 #include "markdown/element/markdown_context.h"
@@ -160,6 +161,13 @@ void MarkdownLayoutTree::AppendNode(LayoutNode& parent,
   node->index_in_parent_ = parent.GetChildCount();
   nodes_.push_back(std::move(node));
   parent.AppendChild(nodes_.back().get());
+}
+
+void MarkdownLayoutTree::RemoveLastLeaf() {
+  auto* leaf = nodes_.back().get();
+  assert(leaf != GetRoot() && !leaf->GetFirstChild());
+  leaf->GetParent()->RemoveChild(leaf);
+  nodes_.pop_back();
 }
 
 }  // namespace serval::markdown

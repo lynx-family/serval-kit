@@ -2812,5 +2812,195 @@ TEST(MarkdownLayoutTreeBuilderTest, ScrollUpdatesImageAndFormulaBounds) {
   }
 }
 
+std::unique_ptr<MarkdownRenderTree> RenderSlice(MarkdownDomNode* root,
+                                                const std::string& source,
+                                                MarkdownContext* context,
+                                                Range range) {
+  auto layout =
+      MarkdownLayoutTreeBuilder::Build(root, MakeStyle(), context, range);
+  layout->Layout({500, 1000, -1, context});
+  return layout->BuildRenderTree(source);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, SourceSliceKeepsStylesAndSourceOffsets) {
+  auto context = CreateTestMarkdownSharedContext();
+  const std::string source = "前**甲😀乙**[丙丁](url)后";
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse(source);
+  auto layout = MarkdownLayoutTreeBuilder::Build(root, MakeStyle(),
+                                                 context.get(), {4, 10});
+  const auto* paragraph = layout->GetRoot()->GetFirstChild();
+  ASSERT_NE(paragraph, nullptr);
+  const auto* first =
+      static_cast<const LayoutText*>(paragraph->GetFirstChild());
+  ASSERT_NE(first, nullptr);
+  EXPECT_TRUE(first->style_.GetBold());
+  EXPECT_EQ(first->GetSourceRange().start_, 4);
+  EXPECT_EQ(first->GetSourceRange().end_, 6);
+  layout->Layout({500, 1000, -1, context.get()});
+  auto render = layout->BuildRenderTree(source);
+  EXPECT_EQ(render->GetSourceContent(), source);
+  EXPECT_EQ(render->GetText({0, 3}), "😀乙丙\n");
+  ASSERT_EQ(render->GetLinks().size(), 1u);
+  const auto& link = render->GetLinks().front();
+  EXPECT_EQ(link.url_, "url");
+  EXPECT_EQ(link.GetContent(), "丙");
+  EXPECT_EQ(link.range_.start_, 2);
+  EXPECT_EQ(link.range_.end_, 3);
+  const auto mapped = render->CharRangeToSourceRange({0, 3});
+  EXPECT_EQ(mapped.start_, 4);
+  EXPECT_EQ(mapped.end_, 10);
+  const auto chars = render->SourceRangeToCharRange({4, 10});
+  EXPECT_EQ(chars.start_, 0);
+  EXPECT_EQ(chars.end_, 3);
+
+  // Delimiters alone, empty ranges and ranges beyond the end add no blocks.
+  for (Range range : {Range{6, 9}, Range{4, 4}, Range{18, 30}}) {
+    auto empty = MarkdownLayoutTreeBuilder::Build(root, MakeStyle(),
+                                                  context.get(), range);
+    EXPECT_EQ(empty->GetRoot()->GetFirstChild(), nullptr);
+  }
+  auto full =
+      MarkdownLayoutTreeBuilder::Build(root, MakeStyle(), context.get());
+  full->Layout({500, 1000, -1, context.get()});
+  EXPECT_EQ(full->BuildRenderTree(source)->GetText({0, 7}), "前甲😀乙丙丁后\n");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, SourceSliceHandlesPlainTextAndQuotedCode) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount plain(SourceType::kPlainText);
+  const std::string text = "前😀\n甲乙\n\n丙";
+  auto render = RenderSlice(plain.Parse(text), text, context.get(), {1, 5});
+  EXPECT_EQ(render->GetText({0, 4}), "😀\n甲乙\n");
+  EXPECT_EQ(render->CharRangeToSourceRange({0, 4}).start_, 1);
+  EXPECT_EQ(render->CharRangeToSourceRange({0, 4}).end_, 5);
+  const std::string line = "前😀甲乙后";
+  render = RenderSlice(plain.Parse(line), line, context.get(), {1, 3});
+  EXPECT_EQ(render->GetText({0, 2}), "😀甲\n");
+
+  MarkdownParserDiscount parser;
+  const std::string code = "> ```cpp\n> **x**\n> \n> y\n> ```";
+  auto* root = parser.Parse(code);
+  render = RenderSlice(root, code, context.get(), {13, 23});
+  EXPECT_EQ(render->GetText({0, 6}), "x**\n\ny\n");
+  EXPECT_EQ(render->CharRangeToSourceRange({5, 6}).start_, 22);
+  render = RenderSlice(root, code, context.get(), {13, 16});
+  EXPECT_EQ(render->GetRoot()->GetCharRange().end_, 3);
+  EXPECT_EQ(render->CharRangeToSourceRange({0, 3}).end_, 16);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, SourceSliceKeepsWholeEntitiesAndImages) {
+  MockMarkdownResourceLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownParserDiscount parser;
+  const std::string source = "前&amp;![图](pic)尾";
+  auto* root = parser.Parse(source);
+  auto render = RenderSlice(root, source, context.get(), {3, 8});
+  EXPECT_EQ(render->GetText({0, 2}), "&图\n");
+  ASSERT_EQ(render->GetImages().size(), 1u);
+  EXPECT_EQ(render->GetImages().front().char_index_, 1);
+  EXPECT_EQ(render->CharRangeToSourceRange({0, 1}).start_, 1);
+  EXPECT_EQ(render->CharRangeToSourceRange({1, 2}).end_, 15);
+  render = RenderSlice(root, source, context.get(), {1, 6});
+  EXPECT_EQ(render->GetText({0, 1}), "&\n");
+  EXPECT_TRUE(render->GetImages().empty());
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, SourceSliceSelectsTablesByStart) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  const std::string source = "前\n\n|甲|乙|\n|-|-|\n|丙|丁|\n\n后";
+  auto* root = parser.Parse(source);
+  auto table = RenderSlice(root, source, context.get(), {3, 4});
+  EXPECT_EQ(table->GetText({0, 4}), "甲 乙\n丙 丁\n");
+  auto empty = MarkdownLayoutTreeBuilder::Build(root, MakeStyle(),
+                                                context.get(), {4, 8});
+  EXPECT_EQ(empty->GetRoot()->GetFirstChild(), nullptr);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, SourceSliceSelectsSeparatorByStart) {
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("前\n\n---\n\n后");
+  auto layout =
+      MarkdownLayoutTreeBuilder::Build(root, MakeStyle(), nullptr, {3, 4});
+  auto* split = layout->GetRoot()->GetFirstChild();
+  ASSERT_NE(split, nullptr);
+  EXPECT_EQ(split->GetType(), LayoutNodeType::kSplit);
+  EXPECT_EQ(split->GetNext(), nullptr);
+  layout = MarkdownLayoutTreeBuilder::Build(root, MakeStyle(), nullptr, {4, 6});
+  EXPECT_EQ(layout->GetRoot()->GetFirstChild(), nullptr);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, SourceSliceKeepsListNumbersAndIndent) {
+  auto context = CreateTestMarkdownSharedContext();
+  MarkdownParserDiscount parser;
+  const std::string source = "3. 甲乙\n4. 丙丁\n5. 戊己";
+  auto* root = parser.Parse(source);
+  auto items = RenderSlice(root, source, context.get(), {6, 17});
+  EXPECT_EQ(items->GetText({0, 4}), "4. 丙丁\n5. 戊己\n");
+  auto inside = RenderSlice(root, source, context.get(), {10, 17});
+  EXPECT_EQ(inside->GetText({0, 3}), "丁\n5. 戊己\n");
+  EXPECT_EQ(inside->GetTextBoundingRect({0, 1}).GetLeft(),
+            items->GetTextBoundingRect({0, 1}).GetLeft());
+
+  // Only the width of the hidden marker contributes to the layout.
+  auto style = MakeStyle();
+  style.ordered_list_number_.block_.margin_top_ = 100;
+  auto layout =
+      MarkdownLayoutTreeBuilder::Build(root, style, context.get(), {10, 11});
+  layout->Layout({500, 80, -1, context.get()});
+  EXPECT_EQ(layout->BuildRenderTree(source)->GetText({0, 1}), "丁\n");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, SourceSliceNumbersVisitedReplacements) {
+  MarkdownDomNode root(Type::kSource);
+  MarkdownDomNode paragraph(Type::kParagraph);
+  MarkdownDomImage image;
+  image.SetSourceRange({0, 9});
+  MarkdownDomRawText alt(Type::kRawText);
+  alt.SetText("图");
+  alt.SetSourceRange({2, 3});
+  image.AppendChild(&alt);
+  MarkdownDomPlaceHolder replacement;
+  replacement.SetSourceRange({9, 10});
+  root.AppendChild(&paragraph);
+  paragraph.AppendChild(&image);
+  paragraph.AppendChild(&replacement);
+  auto tree =
+      MarkdownLayoutTreeBuilder::Build(&root, MakeStyle(), nullptr, {9, 10});
+  const auto* p = tree->GetRoot()->GetFirstChild();
+  ASSERT_NE(p, nullptr);
+  const auto* run = static_cast<const LayoutPlaceholder*>(p->GetFirstChild());
+  ASSERT_NE(run, nullptr);
+  EXPECT_EQ(std::get<LayoutPlaceholder::Replacement>(run->payload_).node_id_,
+            3);
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, SourceSliceDropsEmptyScopesAndBlocks) {
+  auto style = MakeStyle();
+  style.inline_code_.block_.padding_left_ = 2;
+  style.inline_code_.block_.padding_right_ = 3;
+  MarkdownParserDiscount parser;
+  auto* root = parser.Parse("> - **`甲`**\n\n乙");
+  auto empty = MarkdownLayoutTreeBuilder::Build(root, style, nullptr, {4, 7});
+  EXPECT_EQ(empty->GetNodeCount(), 1u);
+  EXPECT_EQ(empty->GetRoot()->GetChildCount(), 0);
+
+  auto tail = MarkdownLayoutTreeBuilder::Build(root, style, nullptr, {8, 14});
+  ASSERT_EQ(tail->GetNodeCount(), 3u);
+  auto* paragraph = tail->GetRoot()->GetFirstChild();
+  ASSERT_NE(paragraph, nullptr);
+  EXPECT_EQ(paragraph->GetIndexInParent(), 0);
+  EXPECT_EQ(paragraph->GetId(), 1u);
+  EXPECT_EQ(static_cast<const LayoutText*>(paragraph->GetFirstChild())->text_,
+            "乙");
+
+  root = parser.Parse("甲`乙`丙");
+  auto prefix = MarkdownLayoutTreeBuilder::Build(root, style, nullptr, {0, 2});
+  ASSERT_EQ(prefix->GetNodeCount(), 3u);
+  EXPECT_EQ(static_cast<const LayoutText*>(prefix->GetNode(2))->text_, "甲");
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing
