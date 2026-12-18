@@ -3744,5 +3744,34 @@ TEST(MarkdownRenderTreeTest, RegistersReplacementViewsByNodeIdPerLayout) {
   EXPECT_TRUE(loader.loaded[0].expired());
 }
 
+TEST(MarkdownRenderTreeTest, UpdatesBlockBackgroundAndMarkerBounds) {
+  class Drawable final : public MarkdownBackgroundDrawable {
+   public:
+    MeasureResult OnMeasure(MeasureSpec) override { return {}; }
+    void SetBounds(RectF bounds) override { bounds_ = bounds; }
+    void DrawOnRect(tttext::ICanvasHelper*, RectF, tttext::Painter*) override {}
+    void DrawOnPath(tttext::ICanvasHelper*, MarkdownPath*, RectF,
+                    tttext::Painter*) override {}
+    RectF bounds_;
+  };
+  MarkdownRenderTree tree(RectF(5, 7, 100, 50));
+  auto* root = tree.GetRoot();
+  root->scroll_x_ = true;
+  root->content_width_ = 150;
+  auto background = std::make_shared<Drawable>();
+  root->background_drawable_ = background;
+  auto marker = std::make_shared<Drawable>();
+  root->marker_ = std::make_unique<RenderListMarker>();
+  root->marker_->drawable_ = marker;
+  root->marker_->rect_ = {3, 4, 12, 20};
+
+  tree.UpdateDrawableBounds();
+  EXPECT_EQ(background->bounds_, RectF(5, 7, 150, 50));
+  EXPECT_EQ(marker->bounds_, RectF(8, 11, 12, 20));
+  ASSERT_TRUE(root->SetScrollXOffset(-20));
+  EXPECT_EQ(background->bounds_, RectF(-15, 7, 150, 50));
+  EXPECT_EQ(marker->bounds_, RectF(-12, 11, 12, 20));
+}
+
 }  // namespace
 }  // namespace serval::markdown::testing

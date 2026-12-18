@@ -1702,6 +1702,10 @@ class AligningLoader final : public MockMarkdownResourceLoader {
                                                 bool) override {
     return LoadInlineView(text, width, -1);
   }
+  MarkdownReplacementView LoadReplacementView(void*, int32_t, float width,
+                                              float height) override {
+    return {LoadInlineView("replacement", width, height), "替换"};
+  }
   std::vector<std::shared_ptr<AlignedObject>> objects_;
 };
 
@@ -2709,6 +2713,13 @@ TEST(MarkdownLayoutTreeBuilderTest, ScrollUpdatesOnlyDescendantViewBounds) {
                   pos.x_ - 10 + table->GetScrollXOffset());
   EXPECT_EQ(cell->bounds_count_, 3);
   EXPECT_EQ(after->bounds_count_, 1);
+  const auto cell_bounds = cell->bounds_;
+  const auto after_bounds = after->bounds_;
+  tree->UpdateDrawableBounds();
+  EXPECT_EQ(cell->bounds_, cell_bounds);
+  EXPECT_EQ(after->bounds_, after_bounds);
+  EXPECT_EQ(cell->bounds_count_, 4);
+  EXPECT_EQ(after->bounds_count_, 2);
   EXPECT_EQ(cell->measure_count_, measures);
   EXPECT_EQ(cell->origins_.size(), 1u);
   for (const auto& object : loader.objects_) {
@@ -2766,6 +2777,10 @@ TEST(MarkdownLayoutTreeBuilderTest, ScrollKeepsTruncationBoundsInSyncWithDraw) {
   ASSERT_TRUE(tree->GetRoot()->SetScrollXOffset(-10));
   bounds.Offset(-10, 0);
   EXPECT_EQ(view->bounds_, bounds);
+  EXPECT_EQ(view->bounds_count_, 2);
+  tree->UpdateDrawableBounds();
+  EXPECT_EQ(view->bounds_, bounds);
+  EXPECT_EQ(view->bounds_count_, 3);
   MockMarkdownCanvas canvas(&loader);
   canvas.StartPaint();
   tree->Draw(&canvas, context.get());
@@ -2773,8 +2788,10 @@ TEST(MarkdownLayoutTreeBuilderTest, ScrollKeepsTruncationBoundsInSyncWithDraw) {
   EXPECT_EQ(view->bounds_, bounds);
   tree->UpdateTruncationBounds(1);
   EXPECT_TRUE(view->bounds_.IsEmpty());
+  const auto hidden_count = view->bounds_count_;
   ASSERT_TRUE(tree->GetRoot()->SetScrollXOffset(-20));
   EXPECT_TRUE(view->bounds_.IsEmpty());
+  EXPECT_EQ(view->bounds_count_, hidden_count);
   tree->UpdateTruncationBounds();
   bounds.Offset(-10, 0);
   EXPECT_EQ(view->bounds_, bounds);
@@ -2800,17 +2817,22 @@ TEST(MarkdownLayoutTreeBuilderTest, ScrollUpdatesImageAndFormulaBounds) {
   MarkdownLayoutTreeBuilder::AppendPlaceholder(
       layout, p, LayoutPlaceholder::Formula{"x+1"});
   layout.Layout({300, 200, -1, context.get()});
-  const PointF origin{12, 13};
-  layout.Align(origin);
   auto tree = layout.BuildRenderTree();
+  const PointF origin{12, 13};
   ASSERT_EQ(loader.objects_.size(), 3u);
-  for (float offset : {-30.f, -10.f, 0.f}) {
-    ASSERT_TRUE(tree->GetRoot()->SetScrollXOffset(offset));
+  auto check_bounds = [&](float offset) {
     for (const auto& object : loader.objects_) {
       ASSERT_EQ(object->origins_.size(), 1u);
       const auto pos = object->origins_.front() - origin;
       EXPECT_EQ(object->bounds_, RectF(pos.x_ + offset, pos.y_, 12, 20));
     }
+  };
+  tree->UpdateDrawableBounds();
+  layout.Align(origin);
+  check_bounds(0);
+  for (float offset : {-30.f, -10.f, 0.f}) {
+    ASSERT_TRUE(tree->GetRoot()->SetScrollXOffset(offset));
+    check_bounds(offset);
   }
 }
 
@@ -3002,6 +3024,87 @@ TEST(MarkdownLayoutTreeBuilderTest, SourceSliceDropsEmptyScopesAndBlocks) {
   auto prefix = MarkdownLayoutTreeBuilder::Build(root, style, nullptr, {0, 2});
   ASSERT_EQ(prefix->GetNodeCount(), 3u);
   EXPECT_EQ(static_cast<const LayoutText*>(prefix->GetNode(2))->text_, "甲");
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, UpdatesDrawableBoundsBeforeAlignOrDraw) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  MarkdownLayoutTree layout;
+  auto* root = layout.GetRoot();
+  root->box_style_.margin_ = {4, 7, 0, 3};
+  root->box_style_.padding_ = {5, 24, 0, 16};
+  auto* p = layout.AppendChild<LayoutParagraph>(root);
+  p->box_style_.padding_.left_ = 3;
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, p, LayoutPlaceholder::InlineView{"badge"});
+  auto* card = layout.AppendChild<LayoutParagraph>(root);
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, card, LayoutPlaceholder::InlineView{"card", true});
+  auto* replacement = layout.AppendChild<LayoutParagraph>(root);
+  MarkdownLayoutTreeBuilder::AppendPlaceholder(
+      layout, replacement, LayoutPlaceholder::Replacement{nullptr, 17, true});
+  layout.Layout({300, 500, -1, context.get()});
+  auto tree = layout.BuildRenderTree();
+  ASSERT_EQ(loader.objects_.size(), 3u);
+  tree->UpdateDrawableBounds();
+  const auto& badge = loader.objects_[0];
+  const auto& view = loader.objects_[1];
+  EXPECT_EQ(badge->bounds_.GetLeft(), 22);
+  EXPECT_EQ(view->bounds_.GetLeft(), 0);
+  EXPECT_EQ(view->bounds_.GetWidth(), 300);
+  for (const auto& object : loader.objects_) {
+    EXPECT_TRUE(object->origins_.empty());
+    EXPECT_EQ(object->bounds_count_, 1);
+  }
+
+  const PointF host{37, 51};
+  layout.Align(host);
+  MockMarkdownCanvas canvas(&loader);
+  canvas.StartPaint();
+  tree->Draw(&canvas, context.get(), 1);
+  canvas.EndPaint();
+  for (const auto& object : loader.objects_) {
+    ASSERT_EQ(object->origins_.size(), 1u);
+    const auto pos = object->origins_.front() - host;
+    EXPECT_EQ(object->bounds_, RectF(pos.x_, pos.y_, object->GetAdvance(), 20));
+    EXPECT_EQ(object->bounds_count_, 1);
+  }
+}
+
+TEST(MarkdownLayoutTreeBuilderTest, UpdatesTruncationAndCursorWithoutDrawing) {
+  AligningLoader loader;
+  auto context = CreateTestMarkdownSharedContext();
+  context->SetResourceLoader(&loader);
+  auto style = TruncationViewStyle();
+  style.typewriter_cursor_.typewriter_cursor_ = {"cursor",
+                                                 MarkdownVerticalAlign::kTop};
+  MarkdownParserDiscount parser;
+  auto layout = MarkdownLayoutTreeBuilder::Build(parser.Parse("甲乙\n\n丙"),
+                                                 style, context.get());
+  layout->Layout({100, 200, 1, context.get()});
+  auto tree = layout->BuildRenderTree();
+  ASSERT_EQ(loader.objects_.size(), 2u);
+  const auto& more = loader.objects_[0];
+  const auto& cursor = loader.objects_[1];
+  ASSERT_EQ(more->src_, "more");
+  ASSERT_EQ(cursor->src_, "cursor");
+  tree->UpdateDrawableBounds();
+  const auto full = more->bounds_;
+  EXPECT_FALSE(full.IsEmpty());
+  EXPECT_TRUE(cursor->bounds_.IsEmpty());
+  const auto frame = tree->PrepareTypewriterFrame(context.get(), 1, false);
+  ASSERT_EQ(frame.cursor_, cursor);
+  tree->UpdateDrawableBounds(frame);
+  EXPECT_EQ(cursor->bounds_, frame.cursor_rect_);
+  EXPECT_TRUE(more->bounds_.IsEmpty());
+  tree->UpdateDrawableBounds(1);
+  EXPECT_TRUE(cursor->bounds_.IsEmpty());
+  EXPECT_TRUE(more->bounds_.IsEmpty());
+  tree->UpdateDrawableBounds();
+  EXPECT_EQ(more->bounds_, full);
+  EXPECT_EQ(more->bounds_count_, 4);
+  EXPECT_EQ(cursor->bounds_count_, 4);
 }
 
 }  // namespace

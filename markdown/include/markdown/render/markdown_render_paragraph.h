@@ -85,7 +85,7 @@ class RenderParagraph final : public RenderNode {
  private:
   friend class MarkdownRenderTree;
 
-  void UpdateContentPosition() const override;
+  void UpdateDrawableBounds(bool scrolled) const override;
   void UpdateTruncationBounds() const;
 
   // The tree owns the style. Geometry and character positions are local to

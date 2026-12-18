@@ -173,6 +173,15 @@ class L_EXPORT MarkdownRenderTree {
     }
   };
 
+  // Publish page-space bounds on the render thread without Align or Draw.
+  // The prefix controls the truncation view. Pass a prepared frame to also
+  // position the custom cursor. All laid-out placeholders keep full bounds.
+  void UpdateDrawableBounds(
+      int32_t max_char_count = RenderNode::kAllChars) const {
+    UpdateDrawableBounds(TypewriterFrame{max_char_count});
+  }
+  void UpdateDrawableBounds(const TypewriterFrame& frame) const;
+
   void SetTypewriterCursor(const MarkdownTypewriterCursorStylePart& style,
                            std::shared_ptr<MarkdownDrawable> custom_cursor);
   // The cursor follows the next laid-out character. At the end of a stream
@@ -202,6 +211,7 @@ class L_EXPORT MarkdownRenderTree {
     return static_cast<RenderParagraph*>(nodes_[paragraph.GetId()].get());
   }
   void AppendNode(RenderBlock& parent, std::unique_ptr<RenderNode> node);
+  void UpdateFrameBounds(const TypewriterFrame& frame) const;
   void PrepareDefaultCursor(MarkdownContext* context, float text_size);
   RectF GetImageBounds(const MarkdownImage& image) const;
   std::vector<RectF> GetTextRects(Range range,

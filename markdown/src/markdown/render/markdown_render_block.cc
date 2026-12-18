@@ -237,15 +237,28 @@ bool RenderBlock::ApplyScrollXOffset(float offset) {
     return false;
   }
   scroll_x_offset_ = offset;
-  UpdateContentPosition();
+  UpdateDrawableBounds(/*scrolled=*/true);
   return true;
 }
 
-void RenderBlock::UpdateContentPosition() const {
+void RenderBlock::UpdateDrawableBounds(bool scrolled) const {
   const auto offset = GetGlobalContentOffset();
+  if (background_drawable_) {
+    background_drawable_->SetBounds(
+        {offset.x_, offset.y_,
+         scroll_x_ ? content_width_ : GetRect().GetWidth(),
+         GetRect().GetHeight()});
+  }
+  if (marker_) {
+    auto rect = marker_->rect_;
+    rect.Offset(offset.x_, offset.y_);
+    marker_->drawable_->SetBounds(rect);
+  }
   for (const auto* child : children_) {
-    child->UpdateGlobalOffset(offset);
-    child->UpdateContentPosition();
+    if (scrolled) {
+      child->UpdateGlobalOffset(offset);
+    }
+    child->UpdateDrawableBounds(scrolled);
   }
 }
 

@@ -324,6 +324,19 @@ void MarkdownRenderTree::DistributeAttachment(
   }
 }
 
+void MarkdownRenderTree::UpdateDrawableBounds(
+    const TypewriterFrame& frame) const {
+  GetRoot()->UpdateDrawableBounds(/*scrolled=*/false);
+  UpdateFrameBounds(frame);
+}
+
+void MarkdownRenderTree::UpdateFrameBounds(const TypewriterFrame& frame) const {
+  UpdateTruncationBounds(frame.max_char_count_);
+  if (!use_default_cursor_ && cursor_) {
+    cursor_->SetBounds(frame.cursor_rect_);
+  }
+}
+
 void MarkdownRenderTree::Draw(tttext::ICanvasHelper* canvas,
                               MarkdownContext* context,
                               int32_t max_char_count) const {
@@ -334,10 +347,7 @@ void MarkdownRenderTree::Draw(tttext::ICanvasHelper* canvas,
                               MarkdownContext* context,
                               const TypewriterFrame& frame) const {
   const auto max_char_count = frame.max_char_count_;
-  UpdateTruncationBounds(max_char_count);
-  if (!use_default_cursor_ && cursor_) {
-    cursor_->SetBounds(frame.cursor_rect_);
-  }
+  UpdateFrameBounds(frame);
   const auto visible_end =
       std::min(max_char_count, GetRoot()->GetCharRange().end_);
   std::vector<RenderParagraph*> touched;

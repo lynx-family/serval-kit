@@ -145,7 +145,8 @@ class RenderNode {
   virtual void DrawContent(tttext::ICanvasHelper* canvas,
                            MarkdownContext* context,
                            int32_t max_char_count) const = 0;
-  virtual void UpdateContentPosition() const = 0;
+  // Refresh the subtree. Only scrolling changes cached page offsets.
+  virtual void UpdateDrawableBounds(bool scrolled) const = 0;
   virtual Range HitTestPagePoint(PointF point, CharRangeType type) const = 0;
   // The separator belongs to the last complete paragraph in this subtree.
   virtual void AppendText(Range range, std::string& text,

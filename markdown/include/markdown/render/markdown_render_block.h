@@ -101,7 +101,7 @@ class RenderBlock final : public RenderNode {
 
   float MinScrollXOffset() const;
   bool ApplyScrollXOffset(float offset);
-  void UpdateContentPosition() const override;
+  void UpdateDrawableBounds(bool scrolled) const override;
   float scroll_x_offset_{0};
   float scroll_x_velocity_{0};
 

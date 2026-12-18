@@ -16,11 +16,12 @@
 
 namespace serval::markdown {
 
-void RenderParagraph::UpdateContentPosition() const {
+void RenderParagraph::UpdateDrawableBounds(bool scrolled) const {
   for (const auto& placeholder : placeholders_) {
     placeholder.drawable_->SetBounds(ToPageRect(placeholder.bounds_));
   }
-  if (truncation_ && truncation_visible_) {
+  // Full-tree updates publish truncation with the current typewriter frame.
+  if (scrolled && truncation_ && truncation_visible_) {
     UpdateTruncationBounds();
   }
 }
