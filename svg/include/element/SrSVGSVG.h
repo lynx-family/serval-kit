@@ -5,9 +5,9 @@
 #ifndef SVG_INCLUDE_ELEMENT_SRSVGSVG_H_
 #define SVG_INCLUDE_ELEMENT_SRSVGSVG_H_
 
+#include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 
 #include "SrSVGContainer.h"
 #include "SrSVGNode.h"
@@ -30,18 +30,20 @@ class SrSVGSVG : public SrSVGContainer {
   inline SrSVGPreserveAspectRatio preserveAspectRatio() const {
     return preserve_aspect_radio_;
   }
-  bool RenderChildAt(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
-                     size_t index) override;
-  bool RenderChildPathAt(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
-                         const std::vector<size_t>& path,
-                         size_t depth = 0) override;
-
- protected:
-  bool OnPrepareToRender(canvas::SrCanvas* canvas,
-                         SrSVGRenderContext& context) const override;
-  void OnRender(canvas::SrCanvas* canvas, SrSVGRenderContext& context) override;
+  std::unique_ptr<canvas::Path> AsPath(
+      canvas::PathFactory* factory, SrSVGRenderContext* context,
+      bool include_transform = true) const override;
 
  private:
+  struct ViewportMapping {
+    SrSVGBox viewport;
+    float element[6];
+    float content[6];
+  };
+  bool ResolveMapping(SrSVGRenderContext& context, canvas::PathFactory* factory,
+                      ViewportMapping& mapping) const;
+  bool ApplyTransform(canvas::SrCanvas* canvas,
+                      SrSVGRenderContext& context) const override;
   SrSVGBox ResolveViewport(const SrSVGRenderContext& parent) const;
   SrSVGBox UserSpace(const SrSVGBox& viewport) const;
   SrSVGPreserveAspectRatio preserve_aspect_radio_;

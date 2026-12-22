@@ -18,9 +18,8 @@ class SrSVGUse : public SrSVGNode {
  public:
   static SrSVGUse* Make() { return new SrSVGUse(); }
   bool ParseAndSetAttribute(const char* name, const char* value) override;
+  using SrSVGNode::OnPrepareToRender;
   void OnRender(canvas::SrCanvas* canvas, SrSVGRenderContext& context) override;
-  bool OnPrepareToRender(canvas::SrCanvas* canvas,
-                         SrSVGRenderContext& context) const override;
   bool HasChildren() const override;
   void AppendChild(SrSVGNodeBase*) override;
   std::unique_ptr<canvas::Path> AsPath(
@@ -34,6 +33,8 @@ class SrSVGUse : public SrSVGNode {
   const SrSVGLength& height() const { return height_; }
 
  private:
+  bool ApplyTransform(canvas::SrCanvas* canvas,
+                      SrSVGRenderContext& context) const override;
   bool InstanceTransform(float (&out)[6], const SrSVGRenderContext& context,
                          canvas::PathFactory* factory) const;
   void renderRealNode(SrSVGNodeBase* node, canvas::SrCanvas* canvas,

@@ -108,11 +108,11 @@ PUBLIC_TEXT_REPLACEMENTS = OrderedDict(
             "Skity can execute color matrices only inside supported linear filter chains.",
         ),
         (
-            "Use renders the referenced node directly from the ID map instead of delegating to platform DrawUse().",
+            "SrSVGUse::InstanceTransform includes the instance translation before clipping and expansion of the referenced node.",
             "",
         ),
         (
-            "Clip paths are converted to canvas clip operations through SrSVGNode::OnPrepareToRender().",
+            "SrSVGNode::OnPrepareToRender applies the clip in local coordinates. Group clips apply once unless a child explicitly requests inheritance.",
             "clipPath is supported through the renderer's clip pipeline.",
         ),
         (
@@ -124,7 +124,7 @@ PUBLIC_TEXT_REPLACEMENTS = OrderedDict(
             "CSS transform inside style has special handling on the root svg element.",
         ),
         (
-            "The root node sets the view box transform and then renders child containers.",
+            "The host sizes the root. SrSVGSVG::ResolveMapping shares nested viewport transforms between rendering and parent geometry queries.",
             "The root svg element applies viewBox and then renders its children.",
         ),
         (
@@ -249,7 +249,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 ),
                 parsed_but_not_rendered_attributes=OrderedDict(),
                 notes=[
-                    "The root node sets the view box transform and then renders child containers.",
+                    "The host sizes the root. SrSVGSVG::ResolveMapping shares nested viewport transforms between rendering and parent geometry queries.",
                     "CSS transform inside style is handled specially on the root svg node.",
                 ],
                 source_files=[
@@ -582,7 +582,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     ]
                 ),
                 notes=[
-                    "Use renders the referenced node directly from the ID map instead of delegating to platform DrawUse().",
+                    "SrSVGUse::InstanceTransform includes the instance translation before clipping and expansion of the referenced node.",
                 ],
                 source_files=[
                     "svg/src/parser/SrSVGDOM.cc",
@@ -974,7 +974,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     ]
                 ),
                 notes=[
-                    "Clip paths are converted to canvas clip operations through SrSVGNode::OnPrepareToRender().",
+                    "SrSVGNode::OnPrepareToRender applies the clip in local coordinates. Group clips apply once unless a child explicitly requests inheritance.",
                 ],
                 source_files=[
                     "svg/src/parser/SrSVGDOM.cc",

@@ -95,6 +95,8 @@ class SrSVGNodeBase {
   }
   virtual void AppendChild(SrSVGNodeBase*) {}
   SrSVGContainer* AsContainer();
+  // The default maps geometry into the parent's user space. Pass false for
+  // local bounds once this element's coordinate system is already in effect.
   virtual std::unique_ptr<canvas::Path> AsPath(
       canvas::PathFactory* path_factory, SrSVGRenderContext* context,
       bool include_transform = true) const {
@@ -369,6 +371,8 @@ class SrSVGNode : public SrSVGNodeBase {
                            SrSVGRenderContext& context) const;
   SrSVGLengthType LengthAxis(SrSVGLengthType axis,
                              const IDMapper* ids = nullptr) const;
+  virtual bool ApplyTransform(canvas::SrCanvas* canvas,
+                              SrSVGRenderContext& context) const;
   bool OnPrepareToRender(canvas::SrCanvas* canvas,
                          SrSVGRenderContext& context) const override;
   virtual void ClearAnimatedAttribute(const std::string& name);

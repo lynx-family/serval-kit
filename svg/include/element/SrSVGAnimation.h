@@ -207,7 +207,8 @@ class SrSVGAnimation final : public SrSVGNodeBase,
     kMotionReference
   };
   // An absent result rejects the edit. kNone is a valid, incomplete track.
-  std::optional<Source> ResolveSource(SrSVGParseError* error) const;
+  std::optional<Source> ResolveSource(
+      SrSVGParseError* error, std::vector<uint32_t>& path_vertices) const;
   struct PreparedSource {
     Source mode;
     bool valid;
@@ -234,10 +235,21 @@ class SrSVGAnimation final : public SrSVGNodeBase,
   std::string_view EffectiveCalcMode() const;
   bool HasValidKeys() const;
   static uint32_t MotionVertexCount(const SrPathData* path);
-  bool MatchesMotionKeys(const SrPathData* path) const;
+  bool IsToOnlyPath() const;
+  uint32_t PathVerticesAt(const SrSVGAnimationSample& state,
+                          uint32_t underlying) const;
+  bool RequiresMotionVertices() const;
+  bool MatchesMotionKeys(size_t vertices) const;
+  // Missing geometry is editable. Zero means no matching position can play.
+  std::optional<double> MotionPathEnd(const IDMapper* ids) const;
   void BindTarget(const SrSVGNodeBase* target);
   std::optional<SrSVGTag> target_tag_;
-  mutable std::optional<PreparedSource> source_;
+  struct SourceCache {
+    PreparedSource prepared;
+    // Only d tracks populate this list. Keep it out of per-frame copies.
+    std::vector<uint32_t> path_vertices;
+  };
+  mutable std::optional<SourceCache> source_;
 
   bool Evaluate(double seconds, const IDMapper* id_mapper,
                 const std::string& underlying, Effect* effect,

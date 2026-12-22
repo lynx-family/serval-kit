@@ -97,9 +97,13 @@ void SrSVGUse::AppendChild(SrSVGNodeBase*) {
   // Do nothing, <use> should not append any child.
 }
 
-bool SrSVGUse::OnPrepareToRender(canvas::SrCanvas* canvas,
-                                 SrSVGRenderContext& context) const {
-  return SrSVGNode::OnPrepareToRender(canvas, context);
+bool SrSVGUse::ApplyTransform(canvas::SrCanvas* canvas,
+                              SrSVGRenderContext& context) const {
+  float xform[6];
+  if (!InstanceTransform(xform, context, canvas->PathFactory()))
+    return false;
+  canvas->Transform(xform);
+  return true;
 }
 
 bool SrSVGUse::InstanceTransform(float (&out)[6],
@@ -139,51 +143,37 @@ std::unique_ptr<canvas::Path> SrSVGUse::AsPath(
     canvas::PathFactory* path_factory, SrSVGRenderContext* context,
     bool include_transform) const {
   parser::SrSVGRenderScope scope(context);
-  if (!context || !scope)
+  if (!context || !scope || !path_factory)
     return nullptr;
-  IDMapper* id_mapper = static_cast<IDMapper*>(context->id_mapper);
-  auto* traversal_state = GetTraversalState(context);
-  if (!id_mapper || href_.empty() || !traversal_state) {
+  const auto* ids = static_cast<const IDMapper*>(context->id_mapper);
+  auto* state = GetTraversalState(context);
+  if (!ids || href_.empty() || !state)
     return nullptr;
-  }
-  UseReferenceScope reference(*traversal_state, *this);
-  if (!reference) {
-    if (reference.IsCycle())
-      ReportUseCycle(traversal_state, href_,
-                     "Skipped recursive <use> path expansion.");
+  auto it = ids->find(href_);
+  if (it == ids->end() || !it->second ||
+      !IsSupportedUseTarget(it->second->Tag()))
     return nullptr;
-  }
 
-  auto it = id_mapper->find(href_);
-  if (it != id_mapper->end() && it->second) {
-    SrSVGNodeBase* referenced_node = it->second;
-    if (!IsSupportedUseTarget(referenced_node->Tag())) {
+  std::unique_ptr<canvas::Path> path;
+  {
+    UseReferenceScope reference(*state, *this);
+    if (!reference) {
+      if (reference.IsCycle())
+        ReportUseCycle(state, href_, "Skipped recursive <use> path expansion.");
       return nullptr;
     }
-
-    auto path = ChildPath(referenced_node, path_factory, context);
-    if (!path) {
-      return nullptr;
-    }
-    float x, y;
-    if (!resolve_serval_length(&x_, context, SR_SVG_LENGTH_TYPE_HORIZONTAL,
-                               &x) ||
-        !resolve_serval_length(&y_, context, SR_SVG_LENGTH_TYPE_VERTICAL, &y))
-      return nullptr;
-    float use_transform[6];
-    xform_set_translation(use_transform, x, y);
-    if (include_transform) {
-      float form[6];
-      ResolvedTransform(form, *context, path_factory);
-      if (!ComposeAffineTransform(form, use_transform, use_transform))
-        return nullptr;
-    }
-    SrSVGBox bounds;
-    if (!TryMapBounds(path->GetBounds(), use_transform, &bounds))
-      return nullptr;
-    return path->CreateTransformCopy(use_transform);
+    path = ChildPath(it->second, path_factory, context);
   }
-  return nullptr;
+  // A fill-box transform origin may query this use's local geometry again.
+  // Only expansion of the referenced subtree participates in cycle detection.
+  if (!path || !include_transform)
+    return path;
+  float transform[6];
+  SrSVGBox bounds;
+  if (!InstanceTransform(transform, *context, path_factory) ||
+      !TryMapBounds(path->GetBounds(), transform, &bounds))
+    return nullptr;
+  return path->CreateTransformCopy(transform);
 }
 
 void SrSVGUse::renderRealNode(SrSVGNodeBase* nodeBase, canvas::SrCanvas* canvas,
@@ -192,10 +182,6 @@ void SrSVGUse::renderRealNode(SrSVGNodeBase* nodeBase, canvas::SrCanvas* canvas,
       !IsSupportedUseTarget(nodeBase->Tag())) {
     return;
   }
-  float xform[6];
-  if (!InstanceTransform(xform, context, canvas->PathFactory()))
-    return;
-  canvas->Transform(xform);
   SrSVGNode* node = static_cast<SrSVGNode*>(nodeBase);
   ScopedRenderInheritance inheritance(*node, *this, context);
 

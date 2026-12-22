@@ -52,6 +52,10 @@ add_executable(gradient_update_runner gradient_update_runner.mm)
 target_link_libraries(gradient_update_runner PRIVATE serval_skity_test_backend "-framework Foundation")
 add_test(NAME SkityGradientUpdates COMMAND gradient_update_runner)
 
+add_executable(viewport_update_runner viewport_update_runner.mm)
+target_link_libraries(viewport_update_runner PRIVATE serval_skity_test_backend "-framework Foundation")
+add_test(NAME SkityViewportUpdates COMMAND viewport_update_runner)
+
 if(EXISTS "${SKITY_BUILD_DIR}/CMakeCache.txt")
   load_cache("${SKITY_BUILD_DIR}" READ_WITH_PREFIX DEPENDENCY_ SKITY_MTL_BACKEND)
 endif()

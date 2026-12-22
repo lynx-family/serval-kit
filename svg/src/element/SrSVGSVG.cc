@@ -4,48 +4,14 @@
 
 #include "element/SrSVGSVG.h"
 
-#include <algorithm>
-#include <cmath>
-
 #include "element/SrSVGContainer.h"
 #include "element/SrSVGTypes.h"
-#include "parser/SrSVGTraversalState.h"
-#include "utils/SrFloatComparison.h"
 #include "utils/SrSVGLog.h"
+#include "utils/SrSVGPatternUtils.h"
 
 namespace serval {
 namespace svg {
 namespace element {
-
-namespace {
-
-void ApplyOriginWrappedTransform(canvas::SrCanvas* canvas,
-                                 const float (&transform)[6], float origin_x,
-                                 float origin_y) {
-  float centered[6];
-  xform_identity(centered);
-  xform_pre_translate(centered, origin_x, origin_y);
-  xform_multiply(centered, transform);
-  xform_pre_translate(centered, -origin_x, -origin_y);
-  if (std::all_of(centered, centered + 6,
-                  [](float value) { return std::isfinite(value); })) {
-    canvas->Transform(centered);
-  } else {
-    canvas->Transform(transform);
-  }
-}
-
-void ResolveRootCssOrigin(const SrSVGSVG& svg, SrSVGRenderContext& context,
-                          canvas::PathFactory* path_factory, float* x,
-                          float* y) {
-  if (svg.ResolveTransformOrigin(x, y, context, path_factory)) {
-    return;
-  }
-  *x = context.view_box.left + context.view_box.width * 0.5f;
-  *y = context.view_box.top + context.view_box.height * 0.5f;
-}
-
-}  // namespace
 
 SrSVGSVG::SrSVGSVG(SrSVGTag tag)
     : SrSVGContainer(tag),
@@ -142,89 +108,82 @@ SrSVGBox SrSVGSVG::DefinitionViewBox(const SrSVGRenderContext& context) const {
   return UserSpace(ResolveViewport(DefinitionContext(context)));
 }
 
-bool SrSVGSVG::OnPrepareToRender(canvas::SrCanvas* canvas,
-                                 SrSVGRenderContext& context) const {
-  const auto viewport = ResolveViewport(context);
-  const auto box = UserSpace(viewport);
-  float xform[6];
-  if (!resolve_serval_view_box_transform(&viewport, &box,
-                                         preserve_aspect_radio_, xform))
+bool SrSVGSVG::ResolveMapping(SrSVGRenderContext& context,
+                              canvas::PathFactory* factory,
+                              ViewportMapping& mapping) const {
+  mapping.viewport = ResolveViewport(context);
+  const auto box = UserSpace(mapping.viewport);
+  if (!resolve_serval_view_box_transform(
+          &mapping.viewport, &box, preserve_aspect_radio_, mapping.content))
     return false;
-  if (!authored_parent_) {
-    // SetViewBox also clears the backing surface on iOS and Skity.
-    canvas->SetViewBox(viewport.left, viewport.top, viewport.width,
-                       viewport.height);
-  } else {
-    auto* factory = canvas->PathFactory();
-    if (!factory)
-      return false;
-    auto clip = factory->CreateRect(viewport.left, viewport.top, 0, 0,
-                                    viewport.width, viewport.height);
-    if (!clip)
-      return false;
-    canvas->ClipPath(clip.get(), SR_SVG_FILL);
-  }
-  // Keep view_port in host units for offscreen budgets. The enclosing
-  // render scope restores the parent's percentage basis on exit.
+  // Keep view_port in host units for offscreen budgets. Geometry queries
+  // use a copy and the render scope restores the caller's percentage basis.
   context.view_box = box;
-  canvas->Transform(xform);
+  ResolvedTransform(mapping.element, context, factory);
+  if (has_css_transform_) {
+    float x = 0, y = 0;
+    if (!ResolveTransformOrigin(&x, &y, context, factory) &&
+        !authored_parent_) {
+      x = box.left + box.width * .5f;
+      y = box.top + box.height * .5f;
+    }
+    float centered[6];
+    xform_identity(centered);
+    xform_pre_translate(centered, x, y);
+    xform_multiply(centered, css_transform_);
+    xform_pre_translate(centered, -x, -y);
+    if (!ComposeAffineTransform(centered, mapping.element, mapping.element))
+      return ComposeAffineTransform(css_transform_, mapping.element,
+                                    mapping.element);
+  }
   return true;
 }
 
-void SrSVGSVG::OnRender(canvas::SrCanvas* canvas, SrSVGRenderContext& context) {
-  if (has_css_transform_) {
-    float origin_x = 0.f;
-    float origin_y = 0.f;
-    ResolveRootCssOrigin(*this, context, canvas->PathFactory(), &origin_x,
-                         &origin_y);
-    ApplyOriginWrappedTransform(canvas, css_transform_, origin_x, origin_y);
+bool SrSVGSVG::ApplyTransform(canvas::SrCanvas* canvas,
+                              SrSVGRenderContext& context) const {
+  ViewportMapping mapping;
+  auto* factory = canvas->PathFactory();
+  if (!ResolveMapping(context, factory, mapping))
+    return false;
+  const auto& viewport = mapping.viewport;
+  if (!authored_parent_) {
+    // Only the host root initializes the surface. Keep its existing order.
+    canvas->SetViewBox(viewport.left, viewport.top, viewport.width,
+                       viewport.height);
+    canvas->Transform(mapping.content);
+    canvas->Transform(mapping.element);
+    return true;
   }
-  SrSVGContainer::OnRender(canvas, context);
+  if (!factory)
+    return false;
+  auto clip = factory->CreateRect(viewport.left, viewport.top, 0, 0,
+                                  viewport.width, viewport.height);
+  if (!clip)
+    return false;
+  // A nested SVG moves as a unit, including the viewport clip.
+  canvas->Transform(mapping.element);
+  canvas->ClipPath(clip.get(), SR_SVG_FILL);
+  canvas->Transform(mapping.content);
+  return true;
 }
 
-bool SrSVGSVG::RenderChildAt(canvas::SrCanvas* canvas,
-                             SrSVGRenderContext& context, size_t index) {
-  parser::SrSVGViewBoxScope view_box_scope(context);
-  canvas->Save();
-  canvas->SetRenderContext(&context);
-  if (!OnPrepareToRender(canvas, context)) {
-    canvas->Restore();
-    return false;
-  }
-  if (has_css_transform_) {
-    float origin_x = 0.f;
-    float origin_y = 0.f;
-    ResolveRootCssOrigin(*this, context, canvas->PathFactory(), &origin_x,
-                         &origin_y);
-    ApplyOriginWrappedTransform(canvas, css_transform_, origin_x, origin_y);
-  }
-  bool rendered = SrSVGContainer::RenderChildAt(canvas, context, index);
-  canvas->Restore();
-  return rendered;
-}
-
-bool SrSVGSVG::RenderChildPathAt(canvas::SrCanvas* canvas,
-                                 SrSVGRenderContext& context,
-                                 const std::vector<size_t>& path,
-                                 size_t depth) {
-  parser::SrSVGViewBoxScope view_box_scope(context);
-  canvas->Save();
-  canvas->SetRenderContext(&context);
-  if (!OnPrepareToRender(canvas, context)) {
-    canvas->Restore();
-    return false;
-  }
-  if (has_css_transform_) {
-    float origin_x = 0.f;
-    float origin_y = 0.f;
-    ResolveRootCssOrigin(*this, context, canvas->PathFactory(), &origin_x,
-                         &origin_y);
-    ApplyOriginWrappedTransform(canvas, css_transform_, origin_x, origin_y);
-  }
-  bool rendered =
-      SrSVGContainer::RenderChildPathAt(canvas, context, path, depth);
-  canvas->Restore();
-  return rendered;
+std::unique_ptr<canvas::Path> SrSVGSVG::AsPath(canvas::PathFactory* factory,
+                                               SrSVGRenderContext* context,
+                                               bool include_transform) const {
+  if (!include_transform || !authored_parent_)
+    return SrSVGContainer::AsPath(factory, context, include_transform);
+  if (!context || !factory)
+    return nullptr;
+  auto local = *context;
+  ViewportMapping mapping;
+  if (!ResolveMapping(local, factory, mapping))
+    return nullptr;
+  auto path = SrSVGContainer::AsPath(factory, &local, false);
+  if (!path || !ComposeAffineTransform(mapping.element, mapping.content,
+                                       mapping.content))
+    return nullptr;
+  path->Transform(mapping.content);
+  return path;
 }
 
 }  // namespace element

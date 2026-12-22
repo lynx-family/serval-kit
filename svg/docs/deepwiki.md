@@ -212,11 +212,13 @@ For splines, `keyTimes` selects the curve applied to overall progress.
 Explicit `keyPoints` specify distances at the corresponding times.
 
 At commit, geometry tracks and ID bindings settle before motion keys are
-checked. An explicit key edit that conflicts with a bound static path
-preserves the previous declarations. References can bind later and animated
-paths can change the available vertices. Editing the path itself can suspend
-or resume a discrete `mpath` track. Coordinate-only edits leave the clock
-intact, even when the number of move commands changes.
+checked. `ResolveSource` records the vertex counts of effective `d` endpoints
+while validating them. `MotionPathEnd` uses those counts for both explicit key
+edits and frame scheduling. Missing geometry can bind later. Impossible keys
+on a bound path leave the previous declarations intact. At the last geometry
+change, frozen and constant tracks compose in sampling order. Only a matching
+path can keep motion running past that point. Editing the path can suspend or
+resume discrete motion. Coordinate-only edits leave the clock intact.
 
 Parent-first sampling uses `DefinitionContext` to read the nearest SVG
 viewport for each target, including a viewBox sampled in the same frame.
@@ -226,11 +228,10 @@ drawing transform and object bounds. Gradient percentages use normalized
 fractions for `objectBoundingBox`. `ScopedInstanceResampling` handles
 `<use>` and marker instances. `ScopedRenderInheritance` supplies the
 rendering parent, so local stroke fields take precedence over inherited
-ones, including an explicit `stroke-dasharray="none"`. Each render scope
-carries the resolved stroke fields, clip and mask references of its parent.
-This avoids a walk up the tree per shape and preserves the stroke metadata
-visible to canvases even for fill-only draws. Referenced definitions outside that traversal still
-resolve their authored ancestors.
+ones, including an explicit `stroke-dasharray="none"`. A group's clip and
+mask apply once to its contents. The child consults the parent's effect
+reference only for an explicit `inherit`. Referenced definitions outside
+that traversal still resolve their authored ancestors.
 
 A font-size animation uses the parent's computed size for this frame.
 Text coordinates resolve `em` and `ex` after sampling the text's own size.
@@ -263,8 +264,8 @@ Important consequence:
 
 Important inheritance / reference systems:
 
-- groups and root containers propagate fill, stroke, color, mask, clip-path,
-  stroke width, and opacity-related state to children
+- groups and root containers propagate fill, stroke, color, stroke width,
+  fill opacity and stroke opacity to children
 - reusable IDs are collected while parsing in `SrSVGDOM.cc`
 - `url(#id)` references are resolved through an `IDMapper`
 - gradients, masks, clip paths, filters, and `<use>` all depend on this map
@@ -466,12 +467,25 @@ iOS and Skity.
 
 A nested `svg` resolves each dimension against its parent user space. A
 missing dimension defaults to 100%. A zero width or height suppresses that
-subtree. The canvas clips in parent units before applying the nested
-`viewBox` transform. Without a `viewBox`, the resolved size determines
+subtree. `SrSVGSVG::ResolveMapping` supplies the same viewport and matrices
+for drawing and parent geometry queries. The element transform moves the
+entire viewport, then the canvas clips and applies the nested `viewBox`.
+Without a `viewBox`, the resolved size determines
 the child percentage basis. The host viewport remains available for surface
 budgets. The enclosing scope restores the parent coordinates for siblings.
 Referenced resources use the same sizing rule along their authored SVG
 ancestry. See [the nested viewport fixture](../test_cases/nested-viewport.svg).
+
+`OnPrepareToRender` establishes local coordinates before clipping. For
+`use`, these include the instance translation. In that coordinate system,
+clip, mask and filter bounds use `AsPath(..., false)` to avoid applying the
+element transform twice. A parent's geometry query uses the default
+`AsPath` mapping. [SkityViewportUpdates](../testing/skity/viewport_update_runner.mm)
+checks the resulting pixels after size changes, animation and attribute removal.
+
+`transform-origin` is an SVG presentation attribute. For `transform-box`,
+use an inline CSS declaration or a property supplied by the host. XML loading
+ignores a bare `transform-box` attribute, including one that follows `style`.
 
 ### `<use>`
 

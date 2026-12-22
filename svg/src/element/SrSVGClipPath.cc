@@ -16,12 +16,7 @@ bool SrSVGClipPath::ParseAndSetAttribute(const char* name, const char* value) {
   if (strcmp(name, "clipPathUnits") == 0) {
     return ParseCoordinateUnits(value, clip_path_units_);
   } else if (strcmp(name, "clip-rule") == 0) {
-    if (strcmp(value, "evenodd") == 0) {
-      clip_rule_ = SR_SVG_EO_FILL;
-    } else {
-      clip_rule_ = SR_SVG_FILL;
-    }
-    return true;
+    return ParseFillRule(value, clip_rule_);
   }
   return SrSVGContainer::ParseAndSetAttribute(name, value);
 }
