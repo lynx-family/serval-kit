@@ -358,7 +358,8 @@ void MarkdownParserEmbed::SetParagraphStyle(
   if (base_style_part.text_overflow_ == MarkdownTextOverflow::kEllipsis) {
     if (!document->GetTruncationText().empty()) {
       const auto text = U16StringToU8(document->GetTruncationText());
-      textra_paragraph_style_set_ellipsis(style, text.data(), text.size());
+      textra_paragraph_style_set_ellipsis(style, text.data(),
+                                          static_cast<uint32_t>(text.size()));
     } else if (auto* delegate = document->GetTruncationHandle()) {
       textra_paragraph_style_set_ellipsis_delegate(style, delegate);
     } else if (document->truncation_placeholder_) {
@@ -1371,7 +1372,8 @@ void MarkdownParserEmbed::AppendFormula(MarkdownFormulaNode* node,
   };
   const auto markdown_start = markdown_offset + source_offset();
   context_.line_index_ += std::count(text.begin(), text.end(), '\n');
-  const auto markdown_end = markdown_offset + text.size() + source_offset();
+  const auto markdown_end =
+      static_cast<int32_t>(markdown_offset + text.size() + source_offset());
   document_->markdown_index_to_char_index_.emplace_back(
       Range{MarkdownSourceByteIndexToCharIndex(markdown_start),
             MarkdownSourceByteIndexToCharIndex(markdown_end)},
