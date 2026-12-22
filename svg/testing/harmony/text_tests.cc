@@ -361,6 +361,24 @@ int RunHarmonyTextTests() {
   passed &= FactoryLifetimeAndReset();
   passed &= OrderedTextPaints();
   passed &= OrderedBidiPaints();
+  {
+    Surface actual, expected;
+    passed &= RenderSVG(
+        actual,
+        "<defs><clipPath id='c'><path style='clip-rule:evenodd' "
+        "d='M0 0H80V80H0Z M20 20H60V60H20Z'/>"
+        "<rect x='50' y='20' width='50' height='40'/></clipPath></defs>"
+        "<g clip-path='url(#c)'><text y='60' font-size='60'>HHH</text></g>");
+    // Equivalent silhouette made only of non-overlapping winding rectangles.
+    passed &= RenderSVG(
+        expected,
+        "<defs><clipPath id='c'><rect width='80' height='20'/>"
+        "<rect y='60' width='80' height='20'/><rect y='20' width='20' "
+        "height='40'/>"
+        "<rect x='50' y='20' width='50' height='40'/></clipPath></defs>"
+        "<g clip-path='url(#c)'><text y='60' font-size='60'>HHH</text></g>");
+    passed &= SamePixels("child clip-rule over text", actual, expected);
+  }
   passed &= BoundedBidiPaints();
   std::printf("TEXT_TESTS_RESULT=%s\n", passed ? "PASS" : "FAIL");
   report += std::string("TEXT_TESTS_RESULT=") + (passed ? "PASS\n" : "FAIL\n");

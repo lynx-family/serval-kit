@@ -37,11 +37,16 @@ class SrWinPath : public canvas::Path {
       const float (&xform)[6]) const override;
   void Transform(const float (&xform)[6]) override;
   void SetFillType(SrSVGFillRule rule) override;
+  SrSVGFillRule ClipFillRule() const override;
   ::skity::Path* GetSkityPath() { return &path_; }
   const ::skity::Path* GetSkityPath() const { return &path_; }
 
  private:
+  friend class SrPathFactorySkity;
+  friend class SrSkityCanvas;
   ::skity::Path path_;
+  // Clip unions must not flatten curves until the device transform is known.
+  std::vector<::skity::Path> clip_siblings_;
 };
 
 class SrPathFactorySkity : public canvas::PathFactory {
@@ -56,6 +61,8 @@ class SrPathFactorySkity : public canvas::PathFactory {
                                            float args[],
                                            uint64_t n_args) override;
   void Op(canvas::Path* path1, canvas::Path* path2, canvas::OP type) override;
+  void UnionClipPath(canvas::Path* dst,
+                     std::unique_ptr<canvas::Path> child) override;
   std::unique_ptr<canvas::Path> CreateStrokePath(const canvas::Path* path,
                                                  float width,
                                                  SrSVGStrokeCap cap,
@@ -138,6 +145,7 @@ class SrSkityCanvas : public canvas::SrCanvas {
   void Translate(float x, float y) override;
   void Transform(const float (&form)[6]) override;
   void ClipPath(canvas::Path* path, SrSVGFillRule clip_rule) override;
+  void ClipUnion(canvas::Path* path) override;
   bool SupportsFilters() const override { return true; }
   bool SupportsFilterModel(const canvas::SrFilterModel& filter) const override;
   void SaveLayer(const SrSVGBox* bounds = nullptr) override;

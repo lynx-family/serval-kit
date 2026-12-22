@@ -257,9 +257,6 @@ void SrSVGText::OnRender(canvas::SrCanvas* canvas,
   if (opacity <= 0.f) {
     return;
   }
-  float xform[6];
-  ResolvedTransform(xform, context, canvas->PathFactory());
-  canvas->Transform(xform);
   SrSVGTextStyle style;
   style.color = ResolveEffectiveColor(*this, context);
   InheritFontProperties(style.weight, style.italic, style.families);
@@ -308,11 +305,7 @@ void SrSVGText::OnRender(canvas::SrCanvas* canvas,
 
 bool SrSVGText::OnPrepareToRender(canvas::SrCanvas* canvas,
                                   SrSVGRenderContext& context) const {
-  SrSVGNode::OnPrepareToRender(canvas, context);
-  if (!HasChildren()) {
-    return false;
-  }
-  return true;
+  return HasChildren() && SrSVGNode::OnPrepareToRender(canvas, context);
 }
 
 bool SrSVGText::ParseTextAnchor(const char* value, SrTextAnchor& out) {

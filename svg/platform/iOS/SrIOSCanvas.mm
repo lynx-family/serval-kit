@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
+#include <utility>
 
 #include "element/SrSVGTypes.h"
 #include "parser/SrSVGArray.h"
@@ -1120,18 +1122,6 @@ void SrIOSCanvas::Transform(const float (&form)[6]) {
   CGContextConcatCTM(_context, transform);
 }
 
-void SrIOSCanvas::ClipPath(canvas::Path* path, SrSVGFillRule clip_rule) {
-  PathQuartz2D* path_q2d = static_cast<PathQuartz2D*>(path);
-  if (path_q2d) {
-    CGContextAddPath(_context, path_q2d->GetPath());
-    if (clip_rule == SR_SVG_EO_FILL) {
-      CGContextEOClip(_context);
-    } else {
-      CGContextClip(_context);
-    }
-  }
-}
-
 void SrIOSCanvas::SaveLayer(const SrSVGBox* bounds) {
   (void)bounds;
   // CGContextBeginTransparencyLayer creates an off-screen buffer for compositing.
@@ -1199,6 +1189,115 @@ static bool GetInverseLayerTransform(CGContextRef context,
   }
   *inverse = candidate;
   return true;
+}
+
+void SrIOSCanvas::ClipPath(canvas::Path* path, SrSVGFillRule clip_rule) {
+  if (!path)
+    return;
+  auto* clip = static_cast<PathQuartz2D*>(path);
+  const bool even_odd = clip_rule == SR_SVG_EO_FILL;
+  if (clip->extra_clip_paths_.empty()) {
+    CGContextAddPath(_context, clip->GetPath());
+    if (even_odd)
+      CGContextEOClip(_context);
+    else
+      CGContextClip(_context);
+    return;
+  }
+
+  // Union binary subpixel samples before averaging their coverage. Blending
+  // antialiased siblings at device resolution leaves a seam on shared edges.
+  parser::SrSVGOffscreenScope scope(current_render_context_
+                                        ? *current_render_context_
+                                        : SrSVGRenderContext{});
+  size_t w, h;
+  CGAffineTransform inverse;
+  if (!GetLayerSize(_context, &w, &h) ||
+      !GetInverseLayerTransform(_context, &inverse)) {
+    CGContextClipToRect(_context, CGRectZero);
+    return;
+  }
+  // Reuse a strip rather than allocating a 16x larger image. Account for
+  // the strip and two gray outputs (bitmap and snapshot) in RGBA units.
+  const size_t rows = std::min<size_t>(128, std::max<size_t>(1, h / 4));
+  auto reserve = [&](size_t scale) {
+    const size_t samples = scale * scale;
+    const size_t bytes = 2 * h + rows * samples;  // per column
+    return scope.Reserve(*this, (bytes + 4 * h - 1) / (4 * h), samples);
+  };
+  size_t scale = 4;
+  if (!reserve(scale))
+    scale = 2;  // Keep antialiasing on large surfaces within the frame budget.
+  if (scale == 2 && !reserve(scale)) {
+    CGContextClipToRect(_context, CGRectZero);
+    return;
+  }
+  CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+  if (!gray) {
+    CGContextClipToRect(_context, CGRectZero);
+    return;
+  }
+  CGContextRef mask =
+      CGBitmapContextCreate(nullptr, w, h, 8, w, gray, kCGImageAlphaNone);
+  CGContextRef samples = CGBitmapContextCreate(
+      nullptr, w * scale, rows * scale, 8, w * scale, gray, kCGImageAlphaNone);
+  CGColorSpaceRelease(gray);
+  if (!mask || !samples) {
+    if (mask)
+      CGContextRelease(mask);
+    if (samples)
+      CGContextRelease(samples);
+    CGContextClipToRect(_context, CGRectZero);
+    return;
+  }
+  const auto ctm = CGContextGetCTM(_context);
+  const CGRect bounds = CGRectMake(0, 0, w, h);
+  CGContextSetShouldAntialias(samples, false);
+  CGContextSetGrayFillColor(samples, 1, 1);
+  auto paint = [&](const canvas::Path* child) {
+    CGContextAddPath(samples,
+                     static_cast<const PathQuartz2D*>(child)->GetPath());
+    CGContextDrawPath(samples, child->ClipFillRule() == SR_SVG_EO_FILL
+                                   ? kCGPathEOFill
+                                   : kCGPathFill);
+  };
+  auto* src = static_cast<uint8_t*>(CGBitmapContextGetData(samples));
+  auto* dst = static_cast<uint8_t*>(CGBitmapContextGetData(mask));
+  const size_t stride = CGBitmapContextGetBytesPerRow(samples);
+  for (size_t top = 0; top < h; top += rows) {
+    std::memset(src, 0, rows * scale * stride);
+    CGContextSaveGState(samples);
+    CGContextScaleCTM(samples, scale, scale);
+    // Bitmap rows start at the top, while Quartz user space starts at the
+    // bottom. Align the top of each strip, including the partial last strip.
+    CGContextTranslateCTM(samples, 0, static_cast<CGFloat>(top + rows) - h);
+    CGContextConcatCTM(samples, ctm);
+    paint(clip);
+    for (const auto& child : clip->extra_clip_paths_)
+      paint(child.get());
+    CGContextRestoreGState(samples);
+    CGContextFlush(samples);
+    for (size_t y = 0; y < std::min(rows, h - top); ++y) {
+      for (size_t x = 0; x < w; ++x) {
+        unsigned sum = 0;
+        for (size_t sy = 0; sy < scale; ++sy)
+          for (size_t sx = 0; sx < scale; ++sx)
+            sum += src[(y * scale + sy) * stride + x * scale + sx];
+        dst[(top + y) * w + x] = (sum + scale * scale / 2) / (scale * scale);
+      }
+    }
+  }
+  CGContextRelease(samples);
+  CGImageRef image = CGBitmapContextCreateImage(mask);
+  CGContextRelease(mask);
+  if (!image) {
+    CGContextClipToRect(_context, CGRectZero);
+    return;
+  }
+  CGContextConcatCTM(_context, inverse);
+  CGContextClipToMask(_context, bounds, image);
+  CGContextConcatCTM(_context, ctm);
+  CGImageRelease(image);
 }
 
 void SrIOSCanvas::BeginFilterLayer(const SrSVGBox* bounds,
@@ -1422,8 +1521,11 @@ std::unique_ptr<canvas::Path> PathQuartz2D::CreateTransformCopy(
   CGMutablePathRef path =
       CGPathCreateMutableCopyByTransformingPath(path_, &transform);
   auto ret = std::make_unique<PathQuartz2D>(path);
+  ret->SetFillType(fill_rule_);
   CGPathRelease(path);
-  return std::move(ret);
+  for (const auto& child : extra_clip_paths_)
+    ret->extra_clip_paths_.push_back(child->CreateTransformCopy(xform));
+  return ret;
 }
 
 void PathQuartz2D::Transform(const float (&xform)[6]) {
@@ -1432,11 +1534,17 @@ void PathQuartz2D::Transform(const float (&xform)[6]) {
   CGMutablePathRef path =
       CGPathCreateMutableCopyByTransformingPath(path_, &transform);
   CGPathRelease(path_);
-  const_cast<PathQuartz2D*>(this)->path_ = path;
+  path_ = path;
+  for (auto& child : extra_clip_paths_)
+    child->Transform(xform);
 }
 
 SrSVGBox PathQuartz2D::GetBounds() const {
   CGRect bounds = CGPathGetBoundingBox(path_);
+  for (const auto& child : extra_clip_paths_) {
+    auto* part = static_cast<const PathQuartz2D*>(child.get());
+    bounds = CGRectUnion(bounds, CGPathGetBoundingBox(part->GetPath()));
+  }
   return (SrSVGBox){.left = (float)bounds.origin.x,
                     .top = (float)bounds.origin.y,
                     .width = (float)bounds.size.width,
@@ -1473,6 +1581,59 @@ std::unique_ptr<canvas::Path> PathFactoryQuartz2D::CreateMutable() {
   auto ret = std::make_unique<PathQuartz2D>(path);
   CGPathRelease(path);
   return ret;
+}
+
+void PathFactoryQuartz2D::UnionClipPath(canvas::Path* dst,
+                                        std::unique_ptr<canvas::Path> child) {
+  auto* clip = static_cast<PathQuartz2D*>(dst);
+  const auto rule = child->ClipFillRule();
+  auto* part = static_cast<PathQuartz2D*>(child.get());
+  if (!part->extra_clip_paths_.empty()) {
+    // A nested container can already be a raster-fallback union. Flatten its
+    // owned silhouettes instead of dropping all but the first CGPath.
+    auto extras = std::move(part->extra_clip_paths_);
+    UnionClipPath(dst, std::move(child));
+    for (auto& extra : extras)
+      UnionClipPath(dst, std::move(extra));
+    return;
+  }
+  const auto path = part->GetPath();
+  if (CGPathIsEmpty(path))
+    return;
+  if (CGPathIsEmpty(clip->path_)) {
+    clip->AddPath(child.get());
+    clip->SetFillType(rule);
+    return;
+  }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 160000
+  if (@available(iOS 16.0, *)) {
+    if (clip->extra_clip_paths_.empty()) {
+      // Core Graphics accepts one fill rule for both operands. Normalize the
+      // accumulator first if the next sibling uses a different rule.
+      CGPathRef left =
+          clip->ClipFillRule() == rule
+              ? CGPathRetain(clip->path_)
+              : CGPathCreateCopyByNormalizing(
+                    clip->path_, clip->ClipFillRule() == SR_SVG_EO_FILL);
+      CGPathRef result = left ? CGPathCreateCopyByUnioningPath(
+                                    left, path, rule == SR_SVG_EO_FILL)
+                              : nullptr;
+      if (left)
+        CGPathRelease(left);
+      if (result) {
+        CGMutablePathRef combined = CGPathCreateMutableCopy(result);
+        CGPathRelease(result);
+        if (combined) {
+          CGPathRelease(clip->path_);
+          clip->path_ = combined;
+          clip->SetFillType(SR_SVG_FILL);
+          return;
+        }
+      }
+    }
+  }
+#endif
+  clip->extra_clip_paths_.push_back(std::move(child));
 }
 
 void PathFactoryQuartz2D::Op(canvas::Path* path1, canvas::Path* path2,

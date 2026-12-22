@@ -21,7 +21,6 @@ class SrSVGClipPath : public SrSVGContainer {
   inline SrSVGObjectBoundingBoxUnitType clip_path_units() const {
     return clip_path_units_;
   };
-  SrSVGFillRule clip_rule() const { return clip_rule_; }
 
  protected:
   explicit SrSVGClipPath(SrSVGTag t) : SrSVGContainer(t){};
@@ -29,8 +28,6 @@ class SrSVGClipPath : public SrSVGContainer {
  private:
   SrSVGObjectBoundingBoxUnitType clip_path_units_{
       SR_SVG_OBB_UNIT_TYPE_USER_SPACE_ON_USE};
-  // default to nonzero
-  SrSVGFillRule clip_rule_ = SR_SVG_FILL;
 };
 
 }  // namespace element

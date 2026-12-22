@@ -44,6 +44,8 @@ This skill should answer:
 - Treat unlisted tags and unlisted attributes as unsupported unless the public
   contract says otherwise.
 - If support is partial, say so plainly.
+- Inside `clipPath`, each shape can override the inherited `clip-rule`. Use
+  `evenodd` for a same-winding hole; overlapping sibling silhouettes are unioned.
 - For SMIL, check the target attribute and timing as well as the tag. Distinguish
   an animated view from a static export; a snapshot does not demonstrate playback.
 - If platform support differs, say so plainly.

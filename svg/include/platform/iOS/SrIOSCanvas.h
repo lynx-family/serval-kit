@@ -40,10 +40,15 @@ class PathQuartz2D : public canvas::Path {
   void Transform(const float (&xform)[6]) override;
   void SetFillType(SrSVGFillRule rule) override { fill_rule_ = rule; }
   SrSVGFillRule GetFillType() const { return fill_rule_; }
+  SrSVGFillRule ClipFillRule() const override { return fill_rule_; }
 
  private:
+  friend class PathFactoryQuartz2D;
+  friend class SrIOSCanvas;
   CGMutablePathRef path_;
   SrSVGFillRule fill_rule_ = SR_SVG_FILL;
+  // Populated only when Core Graphics cannot union the clip as a vector path.
+  std::vector<std::unique_ptr<canvas::Path>> extra_clip_paths_;
 };
 
 class PathFactoryQuartz2D : public canvas::PathFactory {
@@ -58,6 +63,8 @@ class PathFactoryQuartz2D : public canvas::PathFactory {
                                            float args[],
                                            uint64_t n_args) override;
   void Op(canvas::Path* path1, canvas::Path* path2, canvas::OP type) override;
+  void UnionClipPath(canvas::Path* dst,
+                     std::unique_ptr<canvas::Path> child) override;
   std::unique_ptr<canvas::Path> CreateStrokePath(const canvas::Path* path,
                                                  float width,
                                                  SrSVGStrokeCap cap,

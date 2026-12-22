@@ -116,6 +116,9 @@ Always evaluate all layers:
 - For gradient stops, check both gradient builders, the stop's own color,
   explicit inheritance from the gradient and restoration after sampling.
 - Be explicit when a tag is parsed but not rendered.
+- Compare full and selected-child rendering under a group mask. For clip
+  unions, test different `clip-rule` values on overlapping siblings and use
+  instances, including the older Core Graphics mask fallback.
 - Be explicit when something only works on one backend.
 - If you infer behavior from code rather than from a sample, say so.
 - For pattern images, check the host image loader as well as tile transforms,

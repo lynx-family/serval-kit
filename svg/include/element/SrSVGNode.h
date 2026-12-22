@@ -82,6 +82,7 @@ enum class SrSVGTag {
 class SrSVGNodeBase {
   friend class parser::SrSVGDOM;
   friend struct parser::SrSVGXmlAttributes;
+  friend class SrSVGContainer;
 
  public:
   virtual ~SrSVGNodeBase() = default;
@@ -95,6 +96,8 @@ class SrSVGNodeBase {
   }
   virtual void AppendChild(SrSVGNodeBase*) {}
   SrSVGContainer* AsContainer();
+  // The default maps geometry into the parent's user space. Pass false for
+  // local bounds once this element's coordinate system is already in effect.
   virtual std::unique_ptr<canvas::Path> AsPath(
       canvas::PathFactory* path_factory, SrSVGRenderContext* context,
       bool include_transform = true) const {
@@ -152,6 +155,10 @@ class SrSVGNodeBase {
   std::string id_;
 
  private:
+  using PaintContent = void (*)(SrSVGNodeBase&, canvas::SrCanvas*,
+                                SrSVGRenderContext&, void*);
+  void RenderWithContent(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
+                         PaintContent paint, void* data);
   // Only the parser and DOM commit base values. Samples and restoration
   // use the typed setter without replacing a declaration.
   enum class AttributeSource { kXml, kInlineStyle, kDynamic };
@@ -220,6 +227,7 @@ class SrSVGNode : public SrSVGNodeBase {
                  SavedField<std::optional<SrSVGColor>>,
                  SavedField<std::optional<float>>,
                  SavedField<std::optional<bool>>,
+                 SavedField<std::optional<SrSVGFillRule>>,
                  SavedField<std::optional<std::vector<std::string>>>,
                  SavedField<std::optional<SrSVGStrokeCap>>,
                  SavedField<std::optional<SrSVGStrokeJoin>>,
@@ -338,9 +346,17 @@ class SrSVGNode : public SrSVGNodeBase {
                          canvas::PathFactory* path_factory) const;
 
   bool IsSVGNode() const override { return true; }
+  SrSVGFillRule clip_rule() const;
+  // Clip queries carry the rule through the instance tree alongside the geometry.
+  virtual std::unique_ptr<canvas::Path> AsClipPath(canvas::PathFactory* factory,
+                                                   SrSVGRenderContext* context,
+                                                   SrSVGFillRule rule) const;
 
  protected:
   explicit SrSVGNode(SrSVGTag tag) : SrSVGNodeBase(tag) {}
+  SrSVGFillRule InheritClipRule(SrSVGFillRule inherited) const {
+    return clip_rule_.value_or(inherited);
+  }
 
   // Called only for persistent node fields. During XML loading or ordinary
   // DOM edits there is no active sample and no extra storage is allocated.
@@ -377,19 +393,23 @@ class SrSVGNode : public SrSVGNodeBase {
                                        const SrSVGRenderContext& context);
   SrSVGPaint PaintFallback(const char* name,
                            const SrSVGRenderContext& context) const;
-  std::unique_ptr<canvas::Path> ChildPath(SrSVGNodeBase* child,
-                                          canvas::PathFactory* factory,
-                                          SrSVGRenderContext* context) const;
+  std::unique_ptr<canvas::Path> ChildPath(
+      SrSVGNodeBase* child, canvas::PathFactory* factory,
+      SrSVGRenderContext* context,
+      std::optional<SrSVGFillRule> clip_rule = std::nullopt) const;
 
   void PreparePaintServers(canvas::SrCanvas* canvas,
                            SrSVGRenderContext& context) const;
   SrSVGLengthType LengthAxis(SrSVGLengthType axis,
                              const IDMapper* ids = nullptr) const;
+  virtual bool ApplyTransform(canvas::SrCanvas* canvas,
+                              SrSVGRenderContext& context) const;
   bool OnPrepareToRender(canvas::SrCanvas* canvas,
                          SrSVGRenderContext& context) const override;
   virtual void ClearAnimatedAttribute(const std::string& name);
 
  private:
+  std::optional<SrSVGFillRule> clip_rule_;
   const ScopedRenderInheritance* render_inheritance_{nullptr};
   const SrSVGPaint* EffectPaint(SrSVGPaint* SrSVGNode::*field) const;
   void ApplyClip(canvas::SrCanvas* canvas, SrSVGRenderContext& context) const;

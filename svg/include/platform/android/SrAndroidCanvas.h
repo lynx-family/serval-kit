@@ -79,6 +79,7 @@ class SrAndroidCanvas : public canvas::SrCanvas {
                  const SrSVGPreserveAspectRatio& preserve_aspect_radio,
                  float opacity = 1.f) override;
   void ClipPath(canvas::Path* path, SrSVGFillRule clip_rule) override;
+  void ClipUnion(canvas::Path* path) override;
   void ClipRect(float left, float top, float right, float bottom);
   bool SupportsFilters() const override { return true; }
   bool SupportsFilterModel(const canvas::SrFilterModel& filter) const override;
@@ -146,6 +147,7 @@ class SrAndroidCanvas : public canvas::SrCanvas {
   inline static CachedMethodId g_SVGRender_draw_{nullptr};
   inline static CachedMethodId g_SVGRender_draw_image_{nullptr};
   inline static CachedMethodId g_SVGRender_clipPath_{nullptr};
+  inline static CachedMethodId g_SVGRender_clipUnion_{nullptr};
   inline static CachedMethodId g_SVGRender_clipRect_{nullptr};
   inline static CachedMethodId g_SVGRender_saveLayer_{nullptr};
   inline static CachedMethodId g_SVGRender_restoreLayer_{nullptr};
