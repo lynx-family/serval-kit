@@ -8,6 +8,7 @@
 #include "markdown/utils/textra_line_metrics.h"
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -99,8 +100,8 @@ class MarkdownTextParagraph {
     return count;
   }
   void AppendText(const textra_style_t* style, std::string_view text) {
-    Record(
-        textra_paragraph_add_text_run(get(), style, text.data(), text.size()));
+    Record(textra_paragraph_add_text_run(get(), style, text.data(),
+                                         static_cast<uint32_t>(text.size())));
   }
   void AppendObject(const textra_style_t* style,
                     std::shared_ptr<MarkdownInlineObject> object,
