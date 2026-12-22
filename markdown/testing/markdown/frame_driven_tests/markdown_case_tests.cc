@@ -37,6 +37,7 @@ void ExpectMap(const ValueMap& result, const ValueMap& truth) {
   if (result.size() != truth.size())
     return;
   for (const auto& [key, value] : result) {
+    SCOPED_TRACE(key);
     auto v2 = truth.find(key);
     EXPECT_NE(v2, truth.end());
     if (v2 == truth.end())
@@ -49,6 +50,7 @@ void ExpectArray(const ValueArray& result, const ValueArray& truth) {
   if (result.size() != truth.size())
     return;
   for (size_t i = 0; i < result.size(); i++) {
+    SCOPED_TRACE(i);
     ExpectValue(result[i], truth[i]);
   }
 }
@@ -98,6 +100,7 @@ void RunSingleCase(MarkdownCaseEntry& single_case) {
   resource_loader.SetMainView(&main_view);
   MarkdownFrameDriver driver(&main_view, &canvas);
   const auto& result = driver.RunSteps(single_case.steps);
+  EXPECT_EQ(canvas.Status(), TEXTRA_STATUS_OK);
   if (single_case.attributes.generate_ground_truth) {
     auto result_json = SerializeJson(result);
     std::ofstream output(single_case.directory / "ground_truth.json");

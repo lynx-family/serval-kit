@@ -6,7 +6,6 @@
 #define MARKDOWN_INCLUDE_MARKDOWN_LAYOUT_MARKDOWN_SELECTION_H_
 #include <algorithm>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "markdown/element/markdown_page.h"
@@ -66,67 +65,6 @@ class L_EXPORT MarkdownSelection {
     return {
         "。", "？", "\n", "\r", "！", "……", ". ", "? ", "! ", "; ", "；",
     };
-  }
-  static int FindClosestMarkdownRegionLineIndexOrRowIndex(
-      MarkdownPageRegion* region, float y) {
-    y -= region->rect_.GetTop();
-    if (region->element_->GetType() == MarkdownElementType::kParagraph) {
-      return FindRegionLineIndex(
-          reinterpret_cast<MarkdownPageParagraphRegion*>(region)->region_.get(),
-          y);
-    } else if (region->element_->GetType() == MarkdownElementType::kTable) {
-      return FindTableRowIndex(
-          reinterpret_cast<MarkdownPageTableRegion*>(region)->table_.get(), y);
-    } else {
-      return -1;
-    }
-  }
-  static int FindClosestMarkdownRegionCharIndexOrColumnIndex(
-      MarkdownPageRegion* region, int line_index, float x) {
-    x -= region->rect_.GetLeft() +
-         (region->scroll_x_ ? region->scroll_x_offset_ : 0.f);
-    if (region->element_->GetType() == MarkdownElementType::kParagraph) {
-      return GetCharPosInLineByX(
-          reinterpret_cast<MarkdownPageParagraphRegion*>(region)->region_.get(),
-          line_index, x);
-    } else if (region->element_->GetType() == MarkdownElementType::kTable) {
-      return FindTableColumnIndex(
-          reinterpret_cast<MarkdownPageTableRegion*>(region)->table_.get(), x);
-    }
-    return -1;
-  }
-  static std::pair<int, int> FindCellLineAndCharIndex(
-      MarkdownPageTableRegion* region, int row_index, int column_index,
-      PointF pos) {
-    if (region->table_ == nullptr) {
-      return {-1, -1};
-    }
-    auto& cell = region->table_->GetCell(row_index, column_index);
-    if (cell.region_ == nullptr) {
-      return {0, 0};
-    }
-    pos -= PointF{region->rect_.GetLeft() + cell.cell_rect_.GetLeft(),
-                  region->rect_.GetTop() + cell.cell_rect_.GetTop()} +
-           cell.region_offset_;
-    if (region->scroll_x_) {
-      pos.x_ -= region->scroll_x_offset_;
-    }
-    auto line_index = FindRegionLineIndex(cell.region_.get(), pos.y_);
-    auto char_index =
-        GetCharPosInLineByX(cell.region_.get(), line_index, pos.x_);
-    return {line_index, char_index};
-  }
-  static int GetCharPosInLineByX(MarkdownTextRegion* region, uint32_t index,
-                                 float x) {
-    uint32_t position = 0;
-    if (!region || textra_text_line_hit_test(region->get(), index, x,
-                                             &position) != TEXTRA_STATUS_OK)
-      return 0;
-    const auto line = region->Line(index);
-    if (line.end_char <= line.start_char)
-      return 0;
-    return std::clamp(static_cast<int>(position - line.start_char), 0,
-                      static_cast<int>(line.end_char - line.start_char - 1));
   }
   static int FindRegionLineIndex(MarkdownTextRegion* region, float y);
   static int FindTableRowIndex(MarkdownTableRegion* table, float y);

@@ -12,79 +12,66 @@ namespace serval::markdown {
 Range MarkdownSelection::GetCharRangeByPoint(
     const serval::markdown::MarkdownPage* page, PointF point,
     CharRangeType type) {
-  if (!page || page->regions_.empty()) {
-    return {0, 0};
+  const int region_index = FindClosestRegionIndex(page, point.y_);
+  if (region_index < 0)
+    return {};
+  const auto& region = page->regions_[region_index];
+  point.x_ -= region->rect_.GetLeft() +
+              (region->scroll_x_ ? region->scroll_x_offset_ : 0.f);
+  point.y_ -= region->rect_.GetTop();
+
+  const auto& element = region->element_;
+  int32_t start = element->GetCharStart();
+  int32_t count = element->GetCharCount();
+  MarkdownTextRegion* text = nullptr;
+  if (element->GetType() == MarkdownElementType::kParagraph) {
+    text =
+        static_cast<MarkdownPageParagraphRegion*>(region.get())->region_.get();
+    if (!text || text->Empty())
+      return {};
+  } else if (element->GetType() == MarkdownElementType::kTable) {
+    auto* table =
+        static_cast<MarkdownPageTableRegion*>(region.get())->table_.get();
+    if (!table || table->Empty())
+      return {};
+    const int row = FindTableRowIndex(table, point.y_);
+    const int column = FindTableColumnIndex(table, point.x_);
+    const auto* content =
+        static_cast<MarkdownTableElement*>(element.get())->GetTable();
+    const auto& cell = content->GetCell(row, column);
+    start += cell.char_start_;
+    count = cell.char_count_;
+    // An empty cell has a document position but owns no character.
+    if (count == 0)
+      return {start, start};
+    const auto& layout = table->GetCell(row, column);
+    text = layout.region_.get();
+    point -= PointF{layout.cell_rect_.GetLeft(), layout.cell_rect_.GetTop()} +
+             layout.region_offset_;
+  } else {
+    return {};
   }
-  auto region_index = FindClosestRegionIndex(page, point.y_);
-  if (region_index < 0 ||
-      region_index >= static_cast<int32_t>(page->regions_.size())) {
-    return {0, 0};
+
+  if (type == CharRangeType::kParagraph)
+    return {start, start + count};
+  const int line = FindRegionLineIndex(text, point.y_);
+  if (line < 0)
+    return {};
+  uint32_t position = 0;
+  if (textra_text_line_hit_test(text->get(), line, point.x_, &position) !=
+      TEXTRA_STATUS_OK)
+    return {};
+  // Textra returns a paragraph offset and may hit the end of a wrapped line.
+  const auto metrics = text->Line(line);
+  if (metrics.end_char == metrics.start_char)
+    return {};
+  position = std::min(position, metrics.end_char - 1);
+  if (type == CharRangeType::kSentence) {
+    const auto sentence = GetSentenceOfChar(text->paragraph, position);
+    return {start + sentence.start_, start + sentence.end_};
   }
-  auto& region = page->regions_[region_index];
-  auto line_index =
-      FindClosestMarkdownRegionLineIndexOrRowIndex(region.get(), point.y_);
-  auto char_index = FindClosestMarkdownRegionCharIndexOrColumnIndex(
-      region.get(), line_index, point.x_);
-  Range range{0, 0};
-  if (region->element_->GetType() == MarkdownElementType::kParagraph) {
-    auto* content =
-        reinterpret_cast<MarkdownParagraphElement*>(region->element_.get());
-    auto* para_region =
-        reinterpret_cast<MarkdownPageParagraphRegion*>(region.get());
-    if (type == CharRangeType::kChar || type == CharRangeType::kWord) {
-      auto char_pos = content->GetCharStart() +
-                      para_region->region_->Line(line_index).start_char +
-                      char_index;
-      range.start_ = char_pos;
-      range.end_ = char_pos + 1;
-    } else if (type == CharRangeType::kParagraph) {
-      range.start_ = static_cast<int32_t>(content->GetCharStart());
-      range.end_ = static_cast<int32_t>(content->GetCharStart() +
-                                        content->GetCharCount());
-    } else if (type == CharRangeType::kSentence) {
-      auto pos_in_para =
-          para_region->region_->Line(line_index).start_char + char_index;
-      range = GetSentenceOfChar(content->GetParagraph(), pos_in_para);
-      range.start_ += static_cast<int32_t>(content->GetCharStart());
-      range.end_ += static_cast<int32_t>(content->GetCharStart());
-    }
-  } else if (region->element_->GetType() == MarkdownElementType::kTable) {
-    auto* table = reinterpret_cast<MarkdownPageTableRegion*>(region.get());
-    auto* content =
-        reinterpret_cast<MarkdownTableElement*>(region->element_.get());
-    auto [cell_line_index, cell_char_index] =
-        FindCellLineAndCharIndex(table, line_index, char_index, point);
-    auto& cell = content->GetTable()->GetCell(line_index, char_index);
-    auto& region_cell = table->table_->GetCell(line_index, char_index);
-    if (!cell.element_ || region_cell.region_ == nullptr) {
-      range.start_ = static_cast<int32_t>(cell.char_start_);
-      range.end_ = range.start_ + 1;
-      return range;
-    } else {
-      if (type == CharRangeType::kChar || type == CharRangeType::kWord) {
-        auto char_pos = content->GetCharStart() + cell.char_start_ +
-                        region_cell.region_->Line(cell_line_index).start_char +
-                        cell_char_index;
-        range.start_ = static_cast<int32_t>(char_pos);
-        range.end_ = static_cast<int32_t>(char_pos + 1);
-      } else if (type == CharRangeType::kParagraph) {
-        range.start_ =
-            static_cast<int32_t>(content->GetCharStart() + cell.char_start_);
-        range.end_ = static_cast<int32_t>(content->GetCharStart() +
-                                          cell.char_start_ + cell.char_count_);
-      } else if (type == CharRangeType::kSentence) {
-        auto pos_in_para =
-            region_cell.region_->Line(cell_line_index).start_char +
-            cell_char_index;
-        range = GetSentenceOfChar(cell.GetParagraph(), pos_in_para);
-        range.start_ +=
-            static_cast<int32_t>(content->GetCharStart() + cell.char_start_);
-        range.end_ +=
-            static_cast<int32_t>(content->GetCharStart() + cell.char_start_);
-      }
-    }
-  }
-  return range;
+  const int32_t index = start + static_cast<int32_t>(position);
+  return {index, index + 1};
 }
 
 int MarkdownSelection::FindClosestRegionIndex(
