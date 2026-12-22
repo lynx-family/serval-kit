@@ -229,12 +229,9 @@ void MarkdownView::SetSelectionHighlightColor(uint32_t color) {
 MeasureResult MarkdownView::OnMeasure(MeasureSpec spec) {
   measurer_.Measure(spec);
   if (measurer_.DidLayoutInLastMeasure()) {
-    auto before_views = GetInlineViews();
     layout_data_.document_ = measurer_.GetDocument();
     UpdateTextAttachments();
     draw_end_sent_ = false;
-    auto after_views = GetInlineViews();
-    RemoveUnusedViews(before_views, after_views);
     animator_.SetMaxAnimationStep(GetCharCount());
     animator_.SetLineExpandLineEndSteps(GetLineExpandAnimationSteps());
   }
@@ -385,6 +382,7 @@ void MarkdownView::ConsumeRendererBundleIfNeeded() {
     exposure_skip_counter_ = 0;
   }
   if (renderer_data_.document_.get() != bundle->document_.get()) {
+    RemoveUnusedViews(bundle->document_.get());
     renderer_.SetDocument(bundle->document_);
     renderer_data_.document_ = bundle->document_;
     gesture_.SetDocument(bundle->document_);
@@ -479,35 +477,31 @@ void MarkdownView::UpdateExposure() {
   }
   renderer_data_.exposure_links_ = std::move(current_links);
 }
-std::set<MarkdownPlatformView*> MarkdownView::GetInlineViews() const {
-  if (layout_data_.document_ == nullptr) {
-    return {};
-  }
-  std::set<MarkdownPlatformView*> views;
-  for (auto& image : layout_data_.document_->GetImages()) {
-    if (image.image_ != nullptr) {
-      views.emplace(static_cast<MarkdownPlatformView*>(image.image_));
-    }
-  }
-  for (auto& inline_view : layout_data_.document_->GetInlineViews()) {
-    if (inline_view.view_ != nullptr) {
-      views.emplace(static_cast<MarkdownPlatformView*>(inline_view.view_));
-    }
-  }
-  return views;
-}
 
-void MarkdownView::RemoveUnusedViews(
-    const std::set<MarkdownPlatformView*>& before,
-    const std::set<MarkdownPlatformView*>& after) const {
-  if (handle_ == nullptr) {
+void MarkdownView::RemoveUnusedViews(MarkdownDocument* next_document) const {
+  const auto& current = renderer_data_.document_;
+  if (handle_ == nullptr || current == nullptr) {
     return;
   }
-  std::vector<MarkdownPlatformView*> diff;
-  std::set_difference(before.begin(), before.end(), after.begin(), after.end(),
-                      std::inserter(diff, diff.begin()));
-  for (const auto& view : diff) {
-    handle_->RemoveSubView(view);
+  std::unordered_set<MarkdownDrawable*> unused;
+  for (const auto& image : current->GetImages()) {
+    unused.insert(image.image_);
+  }
+  for (const auto& view : current->GetInlineViews()) {
+    unused.insert(view.view_);
+  }
+  if (next_document != nullptr) {
+    for (const auto& image : next_document->GetImages()) {
+      unused.erase(image.image_);
+    }
+    for (const auto& view : next_document->GetInlineViews()) {
+      unused.erase(view.view_);
+    }
+  }
+  for (auto* drawable : unused) {
+    if (auto* view = drawable->AsPlatformView()) {
+      handle_->RemoveSubView(view);
+    }
   }
 }
 

@@ -28,7 +28,7 @@ std::shared_ptr<MarkdownDocument> CreateDocumentWithQuoteBorder(
       "another paragraph after quote");
   measurer.Measure({.width_ = 240,
                     .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
-                    .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
+                    .height_ = MaxLayoutSize,
                     .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE});
   return measurer.GetDocument();
 }

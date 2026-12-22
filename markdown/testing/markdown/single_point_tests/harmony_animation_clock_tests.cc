@@ -43,7 +43,7 @@ class ClockDrivenDocument {
   static MeasureSpec Spec() {
     return {.width_ = 200,
             .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
-            .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
+            .height_ = MaxLayoutSize,
             .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE};
   }
 

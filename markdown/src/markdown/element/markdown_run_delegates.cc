@@ -52,8 +52,7 @@ MeasureResult MarkdownRefDelegate::OnMeasure(MeasureSpec spec) {
   textra_paragraph_style_set_horizontal_alignment(
       paragraph->style(), TEXTRA_HORIZONTAL_ALIGNMENT_LEFT);
   page_ = LayoutMarkdownText(context_->GetTextLayout(), paragraph, spec.width_,
-                             MeasureSpec::LAYOUT_MAX_SIZE,
-                             TEXTRA_LAYOUT_MODE_AT_MOST,
+                             MaxLayoutSize, TEXTRA_LAYOUT_MODE_AT_MOST,
                              TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
   if (!page_ || page_->Empty()) {
     page_.reset();
@@ -143,10 +142,9 @@ MeasureResult MarkdownTextDelegate::OnMeasure(MeasureSpec spec) {
     return measure_result_;
   }
   const auto engine = context_->GetTextLayout();
-  page_ = LayoutMarkdownText(engine, text_.get(), width,
-                             height_ > 0 ? height_ : TEXTRA_LAYOUT_MAX_EXTENT,
-                             TEXTRA_LAYOUT_MODE_AT_MOST,
-                             TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
+  page_ = LayoutMarkdownText(
+      engine, text_.get(), width, height_ > 0 ? height_ : MaxLayoutSize,
+      TEXTRA_LAYOUT_MODE_AT_MOST, TEXTRA_LAYOUT_MODE_AT_MOST, true, true);
   if (!page_)
     return {};
   if (width_ <= 0 || height_ <= 0) {
@@ -290,9 +288,9 @@ MeasureResult ImageWithCaption::OnMeasure(MeasureSpec spec) {
   image_->Measure(spec);
   if (layout_width_ != spec.width_ && context_ != nullptr) {
     const auto engine = context_->GetTextLayout();
-    region_ = LayoutMarkdownText(
-        engine, caption_.get(), spec.width_, MeasureSpec::LAYOUT_MAX_SIZE,
-        TEXTRA_LAYOUT_MODE_AT_MOST, TEXTRA_LAYOUT_MODE_AT_MOST, false);
+    region_ = LayoutMarkdownText(engine, caption_.get(), spec.width_,
+                                 MaxLayoutSize, TEXTRA_LAYOUT_MODE_AT_MOST,
+                                 TEXTRA_LAYOUT_MODE_AT_MOST, false);
     if (region_) {
       const auto width = region_->Width();
       const auto height = region_->Height();

@@ -8,7 +8,6 @@
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -177,10 +176,8 @@ class L_EXPORT MarkdownView final : public MarkdownDrawable {
   void UpdateTextAttachments();
   void PublishRendererBundle();
   void ConsumeRendererBundleIfNeeded();
+  void RemoveUnusedViews(MarkdownDocument* next_document) const;
 
-  std::set<MarkdownPlatformView*> GetInlineViews() const;
-  void RemoveUnusedViews(const std::set<MarkdownPlatformView*>& before,
-                         const std::set<MarkdownPlatformView*>& after) const;
   std::vector<int32_t> GetLineExpandAnimationSteps() const;
   bool IsStepAnimatedHeightEnabled() const;
   bool IsAnimationComplete() const;

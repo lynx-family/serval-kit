@@ -373,7 +373,7 @@ class MarkdownMeasureHostIOS final
   serval::markdown::MeasureSpec spec{
       .width_ = static_cast<float>(maxWidth),
       .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
-      .height_ = serval::markdown::MeasureSpec::LAYOUT_MAX_SIZE,
+      .height_ = serval::markdown::MaxLayoutSize,
       .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE,
   };
   const auto result = measurer.Measure(spec);

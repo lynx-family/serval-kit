@@ -17,8 +17,6 @@
 - (void)updateGifViews:(NSSet<UIView*>*)gifViews;
 @end
 
-const float kServalMarkdownMaxSize = 1e8;
-
 @implementation MarkdownCustomDrawView
 
 - (instancetype)init {
@@ -86,8 +84,8 @@ const float kServalMarkdownMaxSize = 1e8;
   ServalMarkdownLayoutMode heightMode =
       hasHeight ? kServalMarkdownLayoutModeAtMost
                 : kServalMarkdownLayoutModeIndefinite;
-  CGFloat width = hasWidth ? size.width : kServalMarkdownMaxSize;
-  CGFloat height = hasHeight ? size.height : kServalMarkdownMaxSize;
+  CGFloat width = hasWidth ? size.width : serval::markdown::MaxLayoutSize;
+  CGFloat height = hasHeight ? size.height : serval::markdown::MaxLayoutSize;
   const auto result = [self measureByWidth:width
                                  WidthMode:widthMode
                                     Height:height
@@ -101,10 +99,10 @@ const float kServalMarkdownMaxSize = 1e8;
   ServalMarkdownLayoutMode widthMode = hasWidth
                                            ? kServalMarkdownLayoutModeDefinite
                                            : kServalMarkdownLayoutModeAtMost;
-  CGFloat width = hasWidth ? size.width : kServalMarkdownMaxSize;
+  CGFloat width = hasWidth ? size.width : serval::markdown::MaxLayoutSize;
   const auto result = [self measureByWidth:width
                                  WidthMode:widthMode
-                                    Height:kServalMarkdownMaxSize
+                                    Height:serval::markdown::MaxLayoutSize
                                 HeightMode:kServalMarkdownLayoutModeAtMost];
   return CGSizeMake(result.width, result.height);
 }
@@ -125,8 +123,9 @@ const float kServalMarkdownMaxSize = 1e8;
           ? kServalMarkdownLayoutModeDefinite
           : (hasHeight ? kServalMarkdownLayoutModeAtMost
                        : kServalMarkdownLayoutModeIndefinite);
-  CGFloat width = hasWidth ? targetSize.width : kServalMarkdownMaxSize;
-  CGFloat height = hasHeight ? targetSize.height : kServalMarkdownMaxSize;
+  CGFloat width = hasWidth ? targetSize.width : serval::markdown::MaxLayoutSize;
+  CGFloat height =
+      hasHeight ? targetSize.height : serval::markdown::MaxLayoutSize;
   const auto result = [self measureByWidth:width
                                  WidthMode:widthMode
                                     Height:height

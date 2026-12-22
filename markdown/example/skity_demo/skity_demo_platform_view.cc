@@ -56,7 +56,7 @@ MeasureResult SkityDemoPlatformView::OnMeasure(MeasureSpec spec) {
 
 SkityDemoMainView::SkityDemoMainView()
     : view_rect_in_screen_(
-          RectF::MakeLTWH(0, 0, kSkityDemoWidth, kSkityDemoHeight)) {}
+          RectF::MakeLTWH(0, 0, kSkityDemoWidth, MaxLayoutSize)) {}
 
 void SkityDemoMainView::RequestMeasure() {
   needs_measure_ = true;

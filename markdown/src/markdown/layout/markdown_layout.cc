@@ -23,6 +23,8 @@ std::pair<float, float> MarkdownLayout::Layout(float width, float height,
                                                int text_max_lines) {
   if (document_ == nullptr)
     return {0, 0};
+  width = std::min(width, MaxLayoutSize);
+  height = std::min(height, MaxLayoutSize);
   current_layout_bottom_ = paddings_.bottom_;
   max_width_ = width;
   max_height_ = height - paddings_.top_ - paddings_.bottom_;
@@ -38,7 +40,8 @@ std::pair<float, float> MarkdownLayout::Layout(float width, float height,
            text_max_lines > 0 ? (text_max_lines - page_->GetLineCount()) : -1,
            &para == &(document_->para_vec_.back()));
   }
-  page_->layout_height_ += paddings_.bottom_;
+  page_->layout_height_ =
+      std::min(page_->layout_height_ + paddings_.bottom_, MaxLayoutSize);
   if (page_->FullFilled() && document_->event_ != nullptr &&
       !page_->regions_.empty()) {
     document_->event_->OnTextOverflow(
@@ -231,7 +234,7 @@ std::unique_ptr<MarkdownPageRegion> MarkdownLayout::LayoutElement(
   if (paragraph.ScrollX()) {
     region_width = paragraph.GetBlockStyle().max_width_ > 0
                        ? paragraph.GetBlockStyle().max_width_
-                       : TEXTRA_LAYOUT_MAX_EXTENT;
+                       : MaxLayoutSize;
   }
   float region_bottom = 0;
   float region_right = 0;
@@ -320,7 +323,7 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
   auto table_region = std::make_unique<MarkdownTableRegion>(rows, columns);
   float cell_max_width = table->cell_block_style_.max_width_;
   if (cell_max_width <= 0) {
-    cell_max_width = TEXTRA_LAYOUT_MAX_EXTENT;
+    cell_max_width = MaxLayoutSize;
   }
   const float cell_width = std::min(delegate_width, cell_max_width);
   // pre-layout
@@ -335,9 +338,8 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
           row, column,
           MarkdownTableRegionCell{
               LayoutParagraph(context, cell.GetParagraph(), width,
-                              TEXTRA_LAYOUT_MODE_AT_MOST,
-                              TEXTRA_LAYOUT_MAX_EXTENT, -1, overflow, nullptr,
-                              false),
+                              TEXTRA_LAYOUT_MODE_AT_MOST, MaxLayoutSize, -1,
+                              overflow, nullptr, false),
               {},
               {}});
     }
@@ -371,7 +373,7 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
       rest_width -= column_max_width[large_column_start_index];
     }
   }
-  float max_region_width = TEXTRA_LAYOUT_MAX_EXTENT;
+  float max_region_width = MaxLayoutSize;
   if (large_column_start_index < column_max_width.size()) {
     max_region_width =
         rest_width / (column_max_width.size() - large_column_start_index);
@@ -408,8 +410,8 @@ std::unique_ptr<MarkdownTableRegion> MarkdownLayout::LayoutTable(
       }
       cell.region_ =
           LayoutParagraph(context, content.GetParagraph(), column_width,
-                          TEXTRA_LAYOUT_MODE_DEFINITE, TEXTRA_LAYOUT_MAX_EXTENT,
-                          -1, overflow, nullptr, false);
+                          TEXTRA_LAYOUT_MODE_DEFINITE, MaxLayoutSize, -1,
+                          overflow, nullptr, false);
     }
   }
 
@@ -485,8 +487,8 @@ std::unique_ptr<MarkdownTextRegion> MarkdownLayout::LayoutParagraph(
   auto region = std::make_unique<MarkdownTextRegion>();
   region->engine = std::move(engine);
   region->paragraph = paragraph;
-  region->width = std::clamp(width, 0.f, TEXTRA_LAYOUT_MAX_EXTENT);
-  region->height = std::clamp(height, 0.f, TEXTRA_LAYOUT_MAX_EXTENT);
+  region->width = std::clamp(width, 0.f, MaxLayoutSize);
+  region->height = std::clamp(height, 0.f, MaxLayoutSize);
   region->width_mode = width_mode;
   region->height_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
   textra_layout_region_options_t options{};

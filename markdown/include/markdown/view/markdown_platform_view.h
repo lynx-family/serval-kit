@@ -52,6 +52,7 @@ class MarkdownCustomViewHandle {
 class MarkdownPlatformView : public MarkdownDrawable {
  public:
   ~MarkdownPlatformView() override = default;
+  MarkdownPlatformView* AsPlatformView() final { return this; }
 
   virtual void RequestDraw() = 0;
 

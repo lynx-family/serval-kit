@@ -502,7 +502,7 @@ void SkityDemo::MeasureAndAlignIfNeeded() {
     const auto result =
         markdown_view_->Measure({.width_ = layout_width,
                                  .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
-                                 .height_ = kSkityDemoHeight,
+                                 .height_ = MaxLayoutSize,
                                  .height_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST});
     content_height_ = std::max(result.height_, ViewportHeight());
     ClampScrollY();

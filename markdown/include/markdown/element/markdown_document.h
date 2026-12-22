@@ -4,6 +4,7 @@
 
 #ifndef MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_DOCUMENT_H_
 #define MARKDOWN_INCLUDE_MARKDOWN_ELEMENT_MARKDOWN_DOCUMENT_H_
+#include <algorithm>
 #include <limits>
 #include <map>
 #include <memory>
@@ -79,8 +80,8 @@ class L_EXPORT MarkdownDocument {
   void SetMarkdownContentRange(Range range) { content_range_ = range; }
   Range GetMarkdownContentRange() const { return content_range_; }
   void SetMaxSize(float width, float height) {
-    max_width_ = width;
-    max_height_ = height;
+    max_width_ = std::min(width, MaxLayoutSize);
+    max_height_ = std::min(height, MaxLayoutSize);
   }
   float GetMaxWidth() const { return max_width_; }
   float GetMaxHeight() const { return max_height_; }
@@ -210,8 +211,8 @@ class L_EXPORT MarkdownDocument {
   Utf16SourceOffsets source_offsets_;
   std::string content_id_;
   Range content_range_{0, std::numeric_limits<int32_t>::max()};
-  float max_width_{std::numeric_limits<float>::max()};
-  float max_height_{std::numeric_limits<float>::max()};
+  float max_width_{MaxLayoutSize};
+  float max_height_{MaxLayoutSize};
   int32_t max_lines_{-1};
   std::vector<std::shared_ptr<MarkdownElement>> para_vec_;
   std::vector<MarkdownLink> links_;

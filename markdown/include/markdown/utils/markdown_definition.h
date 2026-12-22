@@ -146,6 +146,8 @@ class SizeF {
   float height_{0};
 };
 
+inline constexpr float MaxLayoutSize = 9e5f;
+
 struct MeasureResult {
   float width_{0};
   float height_{0};

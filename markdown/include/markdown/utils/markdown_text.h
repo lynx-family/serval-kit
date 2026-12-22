@@ -16,8 +16,11 @@
 #include <vector>
 
 #include "markdown/draw/markdown_capi_canvas.h"
+#include "markdown/utils/markdown_definition.h"
 
 namespace serval::markdown {
+static_assert(MaxLayoutSize < TEXTRA_LAYOUT_MAX_EXTENT);
+
 using MarkdownTextEngine = std::shared_ptr<textra_text_layout_t>;
 
 inline MarkdownTextEngine CreateNativeMarkdownEngine() {
@@ -233,8 +236,8 @@ inline std::unique_ptr<MarkdownTextRegion> LayoutMarkdownText(
   auto region = std::make_unique<MarkdownTextRegion>();
   region->engine = engine;
   region->paragraph = paragraph;
-  region->width = std::clamp(width, 0.f, TEXTRA_LAYOUT_MAX_EXTENT);
-  region->height = std::clamp(height, 0.f, TEXTRA_LAYOUT_MAX_EXTENT);
+  region->width = std::clamp(width, 0.f, MaxLayoutSize);
+  region->height = std::clamp(height, 0.f, MaxLayoutSize);
   region->width_mode = width_mode;
   region->height_mode = height_mode;
   textra_layout_region_options_t options{};
