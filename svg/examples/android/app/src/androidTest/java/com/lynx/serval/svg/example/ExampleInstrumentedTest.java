@@ -338,6 +338,33 @@ public class ExampleInstrumentedTest {
   }
 
   @Test
+  public void clipRule_preservesHolesAndUnionsOverlappingChildren() {
+    String content =
+        "<svg viewBox='0 0 100 100'><defs>"
+        + "<clipPath id='clip' clip-rule='evenodd'>"
+        + "<path d='M5 5H95V95H5Z M20 20H80V80H20Z'/>"
+        + "<rect x='40' y='40' width='55' height='20'/>"
+        + "<set attributeName='clip-rule' to='nonzero' dur='1s'/>"
+        + "</clipPath></defs>"
+        + "<rect width='100' height='100' clip-path='url(#clip)'/></svg>";
+    Rect viewPort = new Rect(0, 0, 100, 100);
+    try (SVGRender.SVGSession session =
+             new SVGRender().createSession(content)) {
+      assertTrue(session.isValid());
+      for (double time : new double[] {1.0, 0.5, 1.5}) {
+        Bitmap frame = renderFrame(session, viewPort, time);
+        assertEquals("hole at t=" + time,
+                     time < 1 ? Color.BLACK : Color.TRANSPARENT,
+                     frame.getPixel(30, 50));
+        assertEquals("second child", Color.BLACK, frame.getPixel(50, 50));
+        assertEquals("overlap", Color.BLACK, frame.getPixel(90, 50));
+        assertEquals("outside", Color.TRANSPARENT, frame.getPixel(98, 50));
+        frame.recycle();
+      }
+    }
+  }
+
+  @Test
   public void defaultFill_preservesFillRuleAndOpacity() {
     String content =
         "<svg viewBox='0 0 100 100'>"

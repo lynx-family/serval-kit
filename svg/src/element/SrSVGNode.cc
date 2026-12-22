@@ -796,7 +796,8 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
         filter->content.iri[0] == '#') {
       SrSVGBox bounds{0.f, 0.f, 0.f, 0.f};
       bool has_bounds = false;
-      if (auto path = svg_node->AsPath(canvas->PathFactory(), &context)) {
+      if (auto path =
+              svg_node->AsPath(canvas->PathFactory(), &context, false)) {
         bounds = path->GetBounds();
         has_bounds = serval_svg_valid_box(&bounds);
 
@@ -896,7 +897,8 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
           if (mask_scope) {
             SrSVGBox bounds{0.f, 0.f, 0.f, 0.f};
             bool has_bounds = false;
-            if (auto path = svg_node->AsPath(canvas->PathFactory(), &context)) {
+            if (auto path =
+                    svg_node->AsPath(canvas->PathFactory(), &context, false)) {
               bounds = path->GetBounds();
               has_bounds = serval_svg_valid_box(&bounds);
             }
@@ -1680,15 +1682,23 @@ SrSVGNode* SrSVGNode::ResolvePaintServer(const SrSVGPaint* paint,
   }
 }
 
-// Legacy content propagates mask and clip references through groups.
-// A referenced mask can enter the traversal below its authored parent.
+// The canvas already carries the group's clip and mask. Only an explicit
+// inherit requests a second application in the child's coordinate system.
 const SrSVGPaint* SrSVGNode::EffectPaint(SrSVGPaint* SrSVGNode::*field) const {
   for (auto* node = this; node; node = node->InheritanceParent()) {
     if (node->*field)
       return node->*field;
-    if (const auto* scope = node->render_inheritance_)
-      return field == &SrSVGNode::mask_ ? scope->parent_mask_
-                                        : scope->parent_clip_;
+    const auto* scope = node->render_inheritance_;
+    const bool mask = field == &SrSVGNode::mask_;
+    const auto* parent =
+        scope ? (mask ? scope->parent_mask_ : scope->parent_clip_) : nullptr;
+    if (scope && !parent)
+      return nullptr;
+    const auto* value = node->PresentationValue(mask ? "mask" : "clip-path");
+    if (!value || *value != "inherit")
+      return nullptr;
+    if (scope)
+      return parent;
   }
   return nullptr;
 }
@@ -1708,7 +1718,7 @@ void SrSVGNode::ApplyClip(canvas::SrCanvas* canvas,
         auto path = clip->AsPath(canvas->PathFactory(), &lengths);
         if (path && clip->clip_path_units() ==
                         SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX) {
-          if (auto node_path = AsPath(canvas->PathFactory(), &context)) {
+          if (auto node_path = AsPath(canvas->PathFactory(), &context, false)) {
             const SrSVGBox box = node_path->GetBounds();
             if (std::isfinite(box.left) && std::isfinite(box.top) &&
                 std::isfinite(box.width) && std::isfinite(box.height)) {
@@ -1738,10 +1748,22 @@ void SrSVGNode::PreparePaintServers(canvas::SrCanvas* canvas,
   }
 }
 
+bool SrSVGNode::ApplyTransform(canvas::SrCanvas* canvas,
+                               SrSVGRenderContext& context) const {
+  float xform[6];
+  ResolvedTransform(xform, context, canvas->PathFactory());
+  canvas->Transform(xform);
+  return true;
+}
+
 bool SrSVGNode::OnPrepareToRender(canvas::SrCanvas* canvas,
                                   SrSVGRenderContext& context) const {
+  // All effects and the drawing operation use the same local coordinates.
+  if (!ApplyTransform(canvas, context))
+    return false;
   ApplyClip(canvas, context);
-  PreparePaintServers(canvas, context);
+  if (Tag() != SrSVGTag::kSvg)
+    PreparePaintServers(canvas, context);
   return true;
 }
 
@@ -2014,6 +2036,10 @@ bool SrSVGNodeBase::SetBaseAttribute(const char* name, const char* value,
   if (key == "style" && source != AttributeSource::kXml)
     return false;
   if (source != AttributeSource::kXml && key == "id")
+    return false;
+  // CSS Transforms defines transform-origin as an SVG presentation attribute.
+  // transform-box only comes from CSS, including individual host style edits.
+  if (source == AttributeSource::kXml && key == "transform-box")
     return false;
   if (source == AttributeSource::kDynamic &&
       !IsValidPaintDeclaration(key, value))

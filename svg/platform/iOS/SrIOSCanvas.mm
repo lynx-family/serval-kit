@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <utility>
 
 #include "element/SrSVGTypes.h"
 #include "parser/SrSVGArray.h"
@@ -1120,18 +1121,6 @@ void SrIOSCanvas::Transform(const float (&form)[6]) {
   CGContextConcatCTM(_context, transform);
 }
 
-void SrIOSCanvas::ClipPath(canvas::Path* path, SrSVGFillRule clip_rule) {
-  PathQuartz2D* path_q2d = static_cast<PathQuartz2D*>(path);
-  if (path_q2d) {
-    CGContextAddPath(_context, path_q2d->GetPath());
-    if (clip_rule == SR_SVG_EO_FILL) {
-      CGContextEOClip(_context);
-    } else {
-      CGContextClip(_context);
-    }
-  }
-}
-
 void SrIOSCanvas::SaveLayer(const SrSVGBox* bounds) {
   (void)bounds;
   // CGContextBeginTransparencyLayer creates an off-screen buffer for compositing.
@@ -1199,6 +1188,66 @@ static bool GetInverseLayerTransform(CGContextRef context,
   }
   *inverse = candidate;
   return true;
+}
+
+void SrIOSCanvas::ClipPath(canvas::Path* path, SrSVGFillRule clip_rule) {
+  if (!path)
+    return;
+  auto* clip = static_cast<PathQuartz2D*>(path);
+  const bool even_odd = clip_rule == SR_SVG_EO_FILL;
+  if (clip->extra_clip_paths_.empty()) {
+    CGContextAddPath(_context, clip->GetPath());
+    if (even_odd)
+      CGContextEOClip(_context);
+    else
+      CGContextClip(_context);
+    return;
+  }
+
+  // Older Core Graphics versions have no path union. Paint each silhouette
+  // separately into one device-space mask so siblings cannot cancel out.
+  parser::SrSVGOffscreenScope scope(current_render_context_
+                                        ? *current_render_context_
+                                        : SrSVGRenderContext{});
+  size_t w, h;
+  CGAffineTransform inverse;
+  if (!GetLayerSize(_context, &w, &h) ||
+      !GetInverseLayerTransform(_context, &inverse) ||
+      !scope.Reserve(*this, 1)) {
+    CGContextClipToRect(_context, CGRectZero);
+    return;
+  }
+  CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+  CGContextRef mask =
+      CGBitmapContextCreate(nullptr, w, h, 8, 0, gray, kCGImageAlphaNone);
+  CGColorSpaceRelease(gray);
+  if (!mask) {
+    CGContextClipToRect(_context, CGRectZero);
+    return;
+  }
+  const auto ctm = CGContextGetCTM(_context);
+  const CGRect bounds = CGRectMake(0, 0, w, h);
+  CGContextSetGrayFillColor(mask, 0, 1);
+  CGContextFillRect(mask, bounds);
+  CGContextConcatCTM(mask, ctm);
+  CGContextSetGrayFillColor(mask, 1, 1);
+  auto paint = [&](const canvas::Path* child) {
+    CGContextAddPath(mask, static_cast<const PathQuartz2D*>(child)->GetPath());
+    CGContextDrawPath(mask, even_odd ? kCGPathEOFill : kCGPathFill);
+  };
+  paint(clip);
+  for (const auto& child : clip->extra_clip_paths_)
+    paint(child.get());
+  CGImageRef image = CGBitmapContextCreateImage(mask);
+  CGContextRelease(mask);
+  if (!image) {
+    CGContextClipToRect(_context, CGRectZero);
+    return;
+  }
+  CGContextConcatCTM(_context, inverse);
+  CGContextClipToMask(_context, bounds, image);
+  CGContextConcatCTM(_context, ctm);
+  CGImageRelease(image);
 }
 
 void SrIOSCanvas::BeginFilterLayer(const SrSVGBox* bounds,
@@ -1423,7 +1472,9 @@ std::unique_ptr<canvas::Path> PathQuartz2D::CreateTransformCopy(
       CGPathCreateMutableCopyByTransformingPath(path_, &transform);
   auto ret = std::make_unique<PathQuartz2D>(path);
   CGPathRelease(path);
-  return std::move(ret);
+  for (const auto& child : extra_clip_paths_)
+    ret->extra_clip_paths_.push_back(child->CreateTransformCopy(xform));
+  return ret;
 }
 
 void PathQuartz2D::Transform(const float (&xform)[6]) {
@@ -1432,11 +1483,17 @@ void PathQuartz2D::Transform(const float (&xform)[6]) {
   CGMutablePathRef path =
       CGPathCreateMutableCopyByTransformingPath(path_, &transform);
   CGPathRelease(path_);
-  const_cast<PathQuartz2D*>(this)->path_ = path;
+  path_ = path;
+  for (auto& child : extra_clip_paths_)
+    child->Transform(xform);
 }
 
 SrSVGBox PathQuartz2D::GetBounds() const {
   CGRect bounds = CGPathGetBoundingBox(path_);
+  for (const auto& child : extra_clip_paths_) {
+    auto* part = static_cast<const PathQuartz2D*>(child.get());
+    bounds = CGRectUnion(bounds, CGPathGetBoundingBox(part->GetPath()));
+  }
   return (SrSVGBox){.left = (float)bounds.origin.x,
                     .top = (float)bounds.origin.y,
                     .width = (float)bounds.size.width,
@@ -1473,6 +1530,37 @@ std::unique_ptr<canvas::Path> PathFactoryQuartz2D::CreateMutable() {
   auto ret = std::make_unique<PathQuartz2D>(path);
   CGPathRelease(path);
   return ret;
+}
+
+void PathFactoryQuartz2D::UnionClipPath(canvas::Path* dst,
+                                        std::unique_ptr<canvas::Path> child,
+                                        SrSVGFillRule rule) {
+  auto* clip = static_cast<PathQuartz2D*>(dst);
+  const auto path = static_cast<PathQuartz2D*>(child.get())->GetPath();
+  if (CGPathIsEmpty(path))
+    return;
+  if (CGPathIsEmpty(clip->path_)) {
+    clip->AddPath(child.get());
+    return;
+  }
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 160000
+  if (@available(iOS 16.0, *)) {
+    if (clip->extra_clip_paths_.empty()) {
+      CGPathRef result = CGPathCreateCopyByUnioningPath(clip->path_, path,
+                                                        rule == SR_SVG_EO_FILL);
+      if (result) {
+        CGMutablePathRef combined = CGPathCreateMutableCopy(result);
+        CGPathRelease(result);
+        if (combined) {
+          CGPathRelease(clip->path_);
+          clip->path_ = combined;
+          return;
+        }
+      }
+    }
+  }
+#endif
+  clip->extra_clip_paths_.push_back(std::move(child));
 }
 
 void PathFactoryQuartz2D::Op(canvas::Path* path1, canvas::Path* path2,

@@ -160,6 +160,13 @@ class PathFactory {
                                                  SrSVGStrokeCap cap,
                                                  SrSVGStrokeJoin join,
                                                  float miter_limit) = 0;
+  // Resolve the clip rule within each child before unioning its silhouette.
+  // Backends without boolean path operations can keep the children separate.
+  virtual void UnionClipPath(Path* dst, std::unique_ptr<Path> child,
+                             SrSVGFillRule rule) {
+    child->SetFillType(rule);
+    Op(dst, child.get(), OP::UNION);
+  }
 };
 
 class GradientModel {

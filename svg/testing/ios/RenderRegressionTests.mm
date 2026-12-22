@@ -76,6 +76,51 @@ static UIImage* RenderView(NSString* svg) {
 
 @implementation RenderRegressionTests
 
+- (void)testClipPathUnionsOverlappingChildren {
+  NSString* expected = Wrap(@"<rect x='20' y='20' width='100' height='100'/>");
+  for (NSString* clip in @[
+         @"<clipPath id='c' clip-rule='evenodd'>"
+          "<rect width='60' height='100'/>"
+          "<rect x='40' width='60' height='100'/></clipPath>",
+         // Opposite winding across children must not cancel under nonzero.
+         @"<clipPath id='c' clip-rule='nonzero'>"
+          "<path d='M0 0H60V100H0Z'/><path d='M40 0V100H100V0Z'/>"
+          "</clipPath>",
+         @"<clipPath id='c' clip-rule='evenodd' "
+          "clipPathUnits='objectBoundingBox'>"
+          "<rect width='.5' height='1'/><rect x='.3' width='.5' height='1'/>"
+          "<rect x='.6' width='.4' height='1'/></clipPath>"
+       ]) {
+    NSString* svg = Wrap([NSString
+        stringWithFormat:@"<defs>%@</defs><rect transform='translate(20 20)' "
+                          "width='100' height='100' clip-path='url(#c)'/>",
+                         clip]);
+    XCTAssertEqualObjects(Pixels(Render(svg, 0)), Pixels(Render(expected, 0)),
+                          @"%@", clip);
+  }
+}
+
+- (void)testClipPathUnionsEachSilhouetteAfterSamplingClipRule {
+  NSString* svg = Wrap(@"<defs><clipPath id='c' clip-rule='evenodd'>"
+                        "<path d='M5 5H95V95H5Z M20 20H80V80H20Z'/>"
+                        "<rect x='40' y='40' width='55' height='20'/>"
+                        "<set attributeName='clip-rule' to='nonzero' dur='1s'/>"
+                        "</clipPath></defs>"
+                        "<rect width='100' height='100' clip-path='url(#c)'/>");
+  // Paint the two silhouettes separately to get an independent reference.
+  NSData* ring = Pixels(Render(
+      Wrap(@"<path fill-rule='evenodd' d='M5 5H95V95H5Z M20 20H80V80H20Z'/>"
+            "<rect x='40' y='40' width='55' height='20'/>"),
+      0));
+  NSData* solid =
+      Pixels(Render(Wrap(@"<rect x='5' y='5' width='90' height='90'/>"), 0));
+  XCTAssertNotEqualObjects(ring, solid);
+  for (NSNumber* time in @[@1, @0.5, @1.5]) {
+    XCTAssertEqualObjects(Pixels(Render(svg, time.doubleValue)),
+                          time.doubleValue < 1 ? solid : ring, @"t=%@", time);
+  }
+}
+
 - (void)testMixedTextAnchorsMatchDrawnWidth {
   const NSInteger anchorX = 160;
   for (NSString* anchor in @[@"start", @"middle", @"end"]) {

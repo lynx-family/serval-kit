@@ -90,6 +90,8 @@ void SrSVGPattern::OnRender(canvas::SrCanvas* canvas,
 
 void SrSVGPattern::RenderContent(canvas::SrCanvas* canvas,
                                  SrSVGRenderContext& context) const {
+  // Tile rendering bypasses the paint server's normal Render entry point.
+  ApplyTransform(canvas, context);
   const_cast<SrSVGPattern*>(this)->SrSVGContainer::OnRender(canvas, context);
 }
 

@@ -87,7 +87,7 @@
         "parsed_but_not_rendered": {}
       },
       "notes": [
-        "The root node sets the view box transform and then renders child containers.",
+        "The host sizes the root. SrSVGSVG::ResolveMapping shares nested viewport transforms between rendering and parent geometry queries.",
         "CSS transform inside style is handled specially on the root svg node."
       ],
       "examples": [
@@ -4057,7 +4057,7 @@
         }
       },
       "notes": [
-        "Use renders the referenced node directly from the ID map instead of delegating to platform DrawUse()."
+        "SrSVGUse::InstanceTransform includes the instance translation before clipping and expansion of the referenced node."
       ],
       "examples": [
         "examples/android/app/src/main/assets/svg/currentcolor-fill-opacity-use.svg",
@@ -5287,7 +5287,7 @@
         }
       },
       "notes": [
-        "Clip paths are converted to canvas clip operations through SrSVGNode::OnPrepareToRender()."
+        "SrSVGNode::OnPrepareToRender applies the clip in local coordinates. Group clips apply once unless a child explicitly requests inheritance."
       ],
       "examples": [
         "examples/android/app/src/main/assets/svg/clip_path.svg",
