@@ -6,7 +6,7 @@
 
 #import "markdown/platform/ios/MarkdownPlatformView.h"
 
-static const CGFloat kMarkdownMaxMeasureSize = 1e8;
+#include "markdown/utils/markdown_definition.h"
 
 @interface MarkdownPlatformView () {
   void* _nativePlatformView;
@@ -57,28 +57,20 @@ static const CGFloat kMarkdownMaxMeasureSize = 1e8;
          WidthMode:(ServalMarkdownLayoutMode)widthMode
             Height:(CGFloat)height
         HeightMode:(ServalMarkdownLayoutMode)heightMode {
-  CGFloat maxWidth = kMarkdownMaxMeasureSize;
-  CGFloat maxHeight = kMarkdownMaxMeasureSize;
-  CGFloat targetWidth = width;
-  CGFloat targetHeight = height;
-  if (widthMode == kServalMarkdownLayoutModeIndefinite) {
-    targetWidth = maxWidth;
-  }
-  if (heightMode == kServalMarkdownLayoutModeIndefinite) {
-    targetHeight = maxHeight;
-  }
+  CGFloat targetWidth = widthMode == kServalMarkdownLayoutModeIndefinite
+                            ? serval::markdown::MaxLayoutSize
+                            : MIN(width, serval::markdown::MaxLayoutSize);
+  CGFloat targetHeight = heightMode == kServalMarkdownLayoutModeIndefinite
+                             ? serval::markdown::MaxLayoutSize
+                             : MIN(height, serval::markdown::MaxLayoutSize);
   CGSize size = CGSizeMake(targetWidth, targetHeight);
   CGSize fit = [self sizeThatFits:size];
-  if (widthMode == kServalMarkdownLayoutModeDefinite) {
-    fit.width = width;
-  } else if (widthMode == kServalMarkdownLayoutModeAtMost) {
-    fit.width = MIN(fit.width, width);
-  }
-  if (heightMode == kServalMarkdownLayoutModeDefinite) {
-    fit.height = height;
-  } else if (heightMode == kServalMarkdownLayoutModeAtMost) {
-    fit.height = MIN(fit.height, height);
-  }
+  fit.width = widthMode == kServalMarkdownLayoutModeDefinite
+                  ? targetWidth
+                  : MIN(fit.width, targetWidth);
+  fit.height = heightMode == kServalMarkdownLayoutModeDefinite
+                   ? targetHeight
+                   : MIN(fit.height, targetHeight);
   return {static_cast<float>(fit.width), static_cast<float>(fit.height),
           static_cast<float>(fit.height)};
 }

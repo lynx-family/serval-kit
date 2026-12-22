@@ -10,12 +10,12 @@
 namespace serval::markdown {
 
 class MarkdownPath;
+class MarkdownPlatformView;
 
 struct MeasureSpec {
-  static constexpr float LAYOUT_MAX_SIZE = 1e5;
-  float width_{LAYOUT_MAX_SIZE};
+  float width_{MaxLayoutSize};
   textra_layout_mode_t width_mode_{TEXTRA_LAYOUT_MODE_INDEFINITE};
-  float height_{LAYOUT_MAX_SIZE};
+  float height_{MaxLayoutSize};
   textra_layout_mode_t height_mode_{TEXTRA_LAYOUT_MODE_INDEFINITE};
 };
 
@@ -40,6 +40,7 @@ class MarkdownDrawable : public MarkdownInlineObject {
   }
   virtual void Align(float x, float y) {}
   virtual void SetBounds(RectF bounds) {}
+  virtual MarkdownPlatformView* AsPlatformView() { return nullptr; }
   virtual MarkdownVerticalAlign GetVerticalAlign() const {
     return MarkdownVerticalAlign::kBaseline;
   }

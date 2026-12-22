@@ -58,7 +58,7 @@ struct MarkdownAttributes {
   MarkdownCaseValuePtr ground_truth;
 
   float width{500};
-  float height{1e6};
+  float height{MaxLayoutSize};
   RectF visible_rect{RectF::MakeLTRB(0, 0, std::numeric_limits<float>::max(),
                                      std::numeric_limits<float>::max())};
 

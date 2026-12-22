@@ -482,10 +482,10 @@ void MarkdownLinearGradientDrawable::DrawOnPath(MarkdownCanvas* canvas,
 
 MeasureResult MarkdownLinearGradientDrawable::OnMeasure(MeasureSpec spec) {
   const float width = spec.width_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE
-                          ? MeasureSpec::LAYOUT_MAX_SIZE
+                          ? MaxLayoutSize
                           : std::max(spec.width_, 0.f);
   const float height = spec.height_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE
-                           ? MeasureSpec::LAYOUT_MAX_SIZE
+                           ? MaxLayoutSize
                            : std::max(spec.height_, 0.f);
   return {.width_ = width, .height_ = height, .baseline_ = height};
 }
@@ -526,10 +526,10 @@ void MarkdownBackgroundImageDrawable::DrawOnPath(MarkdownCanvas* canvas,
 
 MeasureResult MarkdownBackgroundImageDrawable::OnMeasure(MeasureSpec spec) {
   const float width = spec.width_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE
-                          ? MeasureSpec::LAYOUT_MAX_SIZE
+                          ? MaxLayoutSize
                           : std::max(spec.width_, 0.f);
   const float height = spec.height_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE
-                           ? MeasureSpec::LAYOUT_MAX_SIZE
+                           ? MaxLayoutSize
                            : std::max(spec.height_, 0.f);
   auto image = EnsureImage(width, height);
   if (image == nullptr) {

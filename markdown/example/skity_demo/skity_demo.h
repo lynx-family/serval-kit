@@ -100,7 +100,7 @@ class SkityDemo final : public MarkdownEventListener {
   size_t case_index_{0};
   bool animation_enabled_{true};
   float content_width_{kSkityDemoWidth};
-  float viewport_height_{kSkityDemoHeight};
+  float viewport_height_{MaxLayoutSize};
   float content_height_{0.f};
   float scroll_y_{0.f};
   bool pointer_down_{false};

@@ -136,11 +136,13 @@ void MarkdownViewMeasurer::InitialDocument() {
 SizeF MarkdownViewMeasurer::Measure(MeasureSpec spec) {
   did_layout_in_last_measure_ = false;
 
-  if (spec.width_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE && spec.width_ <= 0) {
-    spec.width_ = MeasureSpec::LAYOUT_MAX_SIZE;
+  if ((spec.width_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE && spec.width_ <= 0) ||
+      spec.width_ > MaxLayoutSize) {
+    spec.width_ = MaxLayoutSize;
   }
-  if (spec.height_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE) {
-    spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
+  if (spec.height_mode_ == TEXTRA_LAYOUT_MODE_INDEFINITE ||
+      spec.height_ > MaxLayoutSize) {
+    spec.height_ = MaxLayoutSize;
   }
 
   if (max_height_ > 0) {

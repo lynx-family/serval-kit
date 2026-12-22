@@ -14,7 +14,6 @@
 namespace serval::markdown::example {
 
 constexpr float kSkityDemoWidth = 720.f;
-constexpr float kSkityDemoHeight = 100000.f;
 
 struct SkityDemoConfig {
   std::filesystem::path font_root;

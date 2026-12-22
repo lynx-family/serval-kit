@@ -5,7 +5,6 @@
 #include "markdown/parser/embed/markdown_parser_embed.h"
 
 #include <algorithm>
-#include <limits>
 #include <utility>
 
 #include "discount/discount_lite/discount_markdown.h"
@@ -875,8 +874,8 @@ float MarkdownParserEmbed::AppendOrderedListNumber() {
       std::string_view(number_str.c_str(),
                        static_cast<uint32_t>(number_str.length())));
   auto [width, _] = MarkdownLayout::MeasureParagraph(
-      document_->GetContextPtr(), tmp_para.get(),
-      std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), -1);
+      document_->GetContextPtr(), tmp_para.get(), MaxLayoutSize, MaxLayoutSize,
+      -1);
   return width + style_.ordered_list_number_.block_.margin_left_ +
          style_.ordered_list_number_.block_.margin_right_;
 }

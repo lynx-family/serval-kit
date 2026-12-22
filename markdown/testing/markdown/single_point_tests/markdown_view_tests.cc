@@ -6,6 +6,7 @@
 
 #include "../mock_platform/markdown_tests_platform.h"
 #include "../mock_platform/mock_markdown_platform_view.h"
+#include "../mock_platform/mock_markdown_resource_loader.h"
 #include "markdown/markdown_event_listener.h"
 #include "markdown/markdown_exposure_listener.h"
 
@@ -38,7 +39,7 @@ MeasureSpec MakeMeasureSpec() {
   return {
       .width_ = 200,
       .width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE,
-      .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
+      .height_ = MaxLayoutSize,
       .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE,
   };
 }
@@ -263,6 +264,80 @@ TEST(MarkdownViewTest, ContentIDComesFromRenderedDocument) {
 
   view->OnRendererFrame(1);
   EXPECT_EQ(view->GetContentID(), "updated-content-id");
+}
+
+TEST(MarkdownViewTest, RemovesUnusedInlineViewsOnlyOnRendererFrame) {
+  testing::MockMarkdownResourceLoader loader;
+  testing::MockMarkdownMainView main_view(
+      testing::CreateTestMarkdownSharedContext());
+  loader.SetMainView(&main_view);
+  auto* view = main_view.GetMarkdownView();
+  view->SetResourceLoader(&loader);
+  view->SetContent("![](inlineview://first)");
+  main_view.Measure(MakeMeasureSpec());
+  view->OnRendererFrame(0);
+  ASSERT_EQ(main_view.GetSubviewCount(), 1u);
+
+  view->SetContent("text only");
+  main_view.Measure(MakeMeasureSpec());
+  view->OnLayoutFrame(1);
+  EXPECT_EQ(main_view.GetSubviewCount(), 1u);
+
+  view->OnRendererFrame(1);
+  EXPECT_EQ(main_view.GetSubviewCount(), 0u);
+}
+
+TEST(MarkdownViewTest, SkipsImagesWithoutPlatformViewsDuringRemoval) {
+  testing::MockMarkdownResourceLoader loader;
+  class MainView final : public testing::MockMarkdownMainView {
+   public:
+    using MockMarkdownMainView::MockMarkdownMainView;
+    void RemoveSubView(MarkdownPlatformView*) override {
+      ADD_FAILURE() << "Unexpected subview removal for a drawable image";
+    }
+  } main_view(testing::CreateTestMarkdownSharedContext());
+  auto* view = main_view.GetMarkdownView();
+  view->SetResourceLoader(&loader);
+  view->SetContent("![](image)");
+  main_view.Measure(MakeMeasureSpec());
+  view->OnRendererFrame(0);
+  ASSERT_EQ(view->GetAllImageUrl(), (std::vector<std::string>{"image"}));
+
+  view->SetContent("text only");
+  main_view.Measure(MakeMeasureSpec());
+  view->OnRendererFrame(1);
+}
+
+TEST(MarkdownViewTest, KeepsReusedImageAndDefersRemovalWhilePaused) {
+  class ImageLoader final : public testing::MockMarkdownResourceLoader {
+   public:
+    std::shared_ptr<MarkdownDrawable> LoadImage(const char*, float, float,
+                                                float, float, float) override {
+      return image_;
+    }
+    std::shared_ptr<testing::MockInlineView> image_;
+  } loader;
+  testing::MockMarkdownMainView main_view(
+      testing::CreateTestMarkdownSharedContext());
+  loader.image_ = main_view.CreateInlineSubView("image", 200, 30);
+  auto* view = main_view.GetMarkdownView();
+  view->SetResourceLoader(&loader);
+  view->SetContent("![](image)");
+  main_view.Measure(MakeMeasureSpec());
+  view->OnRendererFrame(0);
+
+  view->SetContent("updated ![](image)");
+  main_view.Measure(MakeMeasureSpec());
+  view->OnRendererFrame(1);
+  EXPECT_TRUE(main_view.ContainsSubview(loader.image_.get()));
+
+  view->PauseRenderUpdate();
+  view->SetContent("text only");
+  main_view.Measure(MakeMeasureSpec());
+  view->OnRendererFrame(2);
+  EXPECT_TRUE(main_view.ContainsSubview(loader.image_.get()));
+  view->ResumeRenderUpdate();
+  EXPECT_FALSE(main_view.ContainsSubview(loader.image_.get()));
 }
 
 TEST(MarkdownViewTest, AnimationRedrawWaitsForRendererFrameWithoutRegionViews) {

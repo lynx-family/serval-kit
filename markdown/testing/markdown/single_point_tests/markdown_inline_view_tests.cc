@@ -162,8 +162,7 @@ TEST_P(MarkdownInlineViewTest, AlignsUsingSurroundingFontSizeAfterRelayout) {
       measurer.Align();
 
       EXPECT_FLOAT_EQ(loader.view_->last_spec_.width_, width);
-      EXPECT_FLOAT_EQ(loader.view_->last_spec_.height_,
-                      MeasureSpec::LAYOUT_MAX_SIZE);
+      EXPECT_FLOAT_EQ(loader.view_->last_spec_.height_, MaxLayoutSize);
       auto document = measurer.GetDocument();
       ASSERT_EQ(document->GetInlineViews().size(), 1u);
       auto* region = static_cast<MarkdownPageParagraphRegion*>(

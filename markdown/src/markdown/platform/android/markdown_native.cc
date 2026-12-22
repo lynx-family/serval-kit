@@ -31,6 +31,7 @@ using serval::markdown::MarkdownClassCache;
 using serval::markdown::MarkdownDrawable;
 using serval::markdown::MarkdownJavaCanvasHelper;
 using serval::markdown::MarkdownJNIUtils;
+using serval::markdown::MaxLayoutSize;
 using serval::markdown::MeasureSpec;
 using serval::markdown::android::ToJavaText;
 extern "C" JNIEXPORT jlong JNICALL
@@ -176,7 +177,7 @@ Java_com_lynx_markdown_MarkdownMeasurer_nativeMeasureLegacy(
   MeasureSpec spec{
       .width_ = max_width,
       .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
-      .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
+      .height_ = MaxLayoutSize,
       .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE,
   };
   const auto size = measurer.Measure(spec);

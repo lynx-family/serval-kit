@@ -763,11 +763,11 @@ void MarkdownConverter::UpdateListItemMarker(MarkdownDomListItem* item) {
     para->SetStyle(context_.GetCurrentState().paragraph_style_.get());
     para->AppendText(new_style.get(), number_str);
     const auto& block = style.ordered_list_number_.block_;
-    width = MarkdownLayout::MeasureParagraph(
-                document_->GetContextPtr(), para.get(),
-                MeasureSpec::LAYOUT_MAX_SIZE, MeasureSpec::LAYOUT_MAX_SIZE, -1)
-                .first +
-            block.margin_left_ + block.margin_right_;
+    width =
+        MarkdownLayout::MeasureParagraph(document_->GetContextPtr(), para.get(),
+                                         MaxLayoutSize, MaxLayoutSize, -1)
+            .first +
+        block.margin_left_ + block.margin_right_;
     marker = std::make_shared<MarkdownTextDelegate>(
         document_->GetContextPtr(), std::move(para), block, 0, 0);
   } else {

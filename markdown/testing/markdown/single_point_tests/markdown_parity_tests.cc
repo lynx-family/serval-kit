@@ -13,7 +13,7 @@ namespace {
 MeasureSpec ParityMeasureSpec() {
   return {.width_ = 500,
           .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
-          .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
+          .height_ = MaxLayoutSize,
           .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE};
 }
 class ParityViewTest : public ::testing::Test {

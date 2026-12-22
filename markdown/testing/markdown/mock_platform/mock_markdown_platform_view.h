@@ -170,8 +170,7 @@ class MockMarkdownMainView : public MockMarkdownCustomView,
   bool ContainsSubview(MarkdownPlatformView* subview) const;
 
   static RectF MakeDefaultViewRectInScreen() {
-    const float max = MeasureSpec::LAYOUT_MAX_SIZE;
-    return RectF::MakeLTRB(0, 0, max, max);
+    return RectF::MakeWH(MaxLayoutSize, MaxLayoutSize);
   }
   std::shared_ptr<MockMarkdownCustomView> CreateSubview(bool insert_front);
 

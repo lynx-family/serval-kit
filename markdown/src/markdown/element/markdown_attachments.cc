@@ -47,9 +47,9 @@ void MarkdownTextAttachment::DrawOnMultiLines(
     canvas->Save();
     const float left = offset_width == 0 ? 0 : r.GetLeft();
     const float right = FloatsEqual(offset_width + r.GetWidth(), total_width)
-                            ? TEXTRA_LAYOUT_MAX_EXTENT
+                            ? MaxLayoutSize
                             : r.GetRight();
-    canvas->ClipRect(left, 0, right, TEXTRA_LAYOUT_MAX_EXTENT, false);
+    canvas->ClipRect(left, 0, right, MaxLayoutSize, false);
     DrawOnRect(canvas,
                RectF::MakeLTWH(r.GetLeft() - offset_width, r.GetTop(),
                                total_width, r.GetHeight()),

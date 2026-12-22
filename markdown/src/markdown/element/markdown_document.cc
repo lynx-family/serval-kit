@@ -336,8 +336,8 @@ void MarkdownDocument::UpdateTruncation(float width) {
     truncation_text_ = U8StringToU16(truncation.content_);
   } else if (truncation.truncation_type_ == MarkdownTruncationType::kView &&
              loader_) {
-    truncation_delegate_ = loader_->LoadInlineView(
-        truncation.content_.c_str(), width, MeasureSpec::LAYOUT_MAX_SIZE);
+    truncation_delegate_ = loader_->LoadInlineView(truncation.content_.c_str(),
+                                                   width, MaxLayoutSize);
     if (truncation_delegate_) {
       truncation_handle_ = BindInlineObject(truncation_delegate_);
     }

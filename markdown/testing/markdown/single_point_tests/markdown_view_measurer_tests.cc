@@ -359,12 +359,42 @@ TEST(MarkdownViewMeasurerTest, MeasurePlainTextBasic) {
   MeasureSpec spec;
   spec.width_ = 200;
   spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
-  spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
+  spec.height_ = MaxLayoutSize;
   spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
   auto size = measurer.Measure(spec);
   EXPECT_GT(size.width_, 0);
   EXPECT_GT(size.height_, 0);
   EXPECT_LE(size.width_, 200);
+}
+
+TEST(MarkdownViewMeasurerTest, CapsLongDocumentsBelowTextraLimit) {
+  auto context = testing::CreateTestMarkdownSharedContext();
+  MarkdownViewMeasurer measurer(context);
+  auto style = MarkdownStyleReader::ReadStyle({}, nullptr, context.get());
+  // Large margins put the third line between the Markdown and Textra limits.
+  style.normal_text_.block_.margin_top_ = 310000.f;
+  measurer.SetStyle(style);
+  measurer.SetSourceType(SourceType::kPlainText);
+  for (auto mode : {TEXTRA_LAYOUT_MODE_INDEFINITE, TEXTRA_LAYOUT_MODE_AT_MOST,
+                    TEXTRA_LAYOUT_MODE_DEFINITE}) {
+    SCOPED_TRACE(mode);
+    measurer.SetContent("first\nsecond\nthird");
+    MeasureSpec spec{.width_ = TEXTRA_LAYOUT_MAX_EXTENT,
+                     .width_mode_ = mode,
+                     .height_ = TEXTRA_LAYOUT_MAX_EXTENT,
+                     .height_mode_ = mode};
+    const auto size = measurer.Measure(spec);
+    const auto page = measurer.GetDocument()->GetPage();
+    EXPECT_FLOAT_EQ(page->GetMaxWidth(), MaxLayoutSize);
+    EXPECT_FLOAT_EQ(page->GetMaxHeight(), MaxLayoutSize);
+    EXPECT_EQ(page->GetLineCount(), 2);
+    EXPECT_GT(size.height_, 6e5f);
+    EXPECT_LE(size.height_, MaxLayoutSize);
+  }
+
+  measurer.SetMaxHeight(5e5f);
+  measurer.Measure({});
+  EXPECT_EQ(measurer.GetDocument()->GetPage()->GetLineCount(), 1);
 }
 
 TEST(MarkdownViewMeasurerTest, PaintRangeAcrossPlainTextParagraphs) {
@@ -516,7 +546,7 @@ TEST(MarkdownViewMeasurerTest, ContentRangeAffectsHeight) {
   MeasureSpec spec;
   spec.width_ = 200;
   spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
-  spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
+  spec.height_ = MaxLayoutSize;
   spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
   auto full = measurer.Measure(spec);
 
@@ -544,7 +574,7 @@ TEST(MarkdownViewMeasurerTest, AlignCustomTruncationViewAtLastLineEnd) {
   MeasureSpec spec;
   spec.width_ = 300;
   spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
-  spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
+  spec.height_ = MaxLayoutSize;
   spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
   measurer.Measure(spec);
 
@@ -569,7 +599,7 @@ TEST(MarkdownViewMeasurerTest, ReportsLineEndIndicesAndContents) {
   MeasureSpec spec;
   spec.width_ = 200;
   spec.width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST;
-  spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
+  spec.height_ = MaxLayoutSize;
   spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
 
   measurer.Measure(spec);
@@ -595,7 +625,7 @@ TEST(MarkdownViewMeasurerTest, LineEndIndicesRespectMaxLines) {
   MeasureSpec spec;
   spec.width_ = 200;
   spec.width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST;
-  spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
+  spec.height_ = MaxLayoutSize;
   spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
 
   measurer.Measure(spec);
@@ -617,7 +647,7 @@ TEST(MarkdownViewMeasurerTest, CharHitPastWrappedLineEndStaysOnCurrentLine) {
   MeasureSpec spec;
   spec.width_ = 50;
   spec.width_mode_ = TEXTRA_LAYOUT_MODE_DEFINITE;
-  spec.height_ = MeasureSpec::LAYOUT_MAX_SIZE;
+  spec.height_ = MaxLayoutSize;
   spec.height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE;
 
   measurer.Measure(spec);
@@ -703,7 +733,7 @@ TEST(MarkdownViewMeasurerTest, CodeBlockPreservesBlankLines) {
       measurer.SetContent("```\n" + content + "\n" + suffix);
       measurer.Measure({.width_ = 320,
                         .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
-                        .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
+                        .height_ = MaxLayoutSize,
                         .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE});
       const auto& elements = measurer.GetDocument()->GetParagraphs();
       ASSERT_EQ(elements.size(), 1u);
@@ -729,7 +759,7 @@ TEST(MarkdownViewMeasurerTest, CodeBlockBlankLinesRespectContentRange) {
                               static_cast<int32_t>(start + content.size())});
     measurer.Measure({.width_ = 320,
                       .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
-                      .height_ = MeasureSpec::LAYOUT_MAX_SIZE,
+                      .height_ = MaxLayoutSize,
                       .height_mode_ = TEXTRA_LAYOUT_MODE_INDEFINITE});
     const auto& elements = measurer.GetDocument()->GetParagraphs();
     ASSERT_EQ(elements.size(), 1u);

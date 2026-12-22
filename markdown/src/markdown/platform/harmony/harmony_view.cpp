@@ -185,14 +185,14 @@ MeasureResult HarmonyView::OnMeasure(MeasureSpec spec) {
 MeasureResult HarmonyView::MeasureNode(ArkUI_NodeHandle node,
                                        MeasureSpec spec) {
   auto* constraint = OH_ArkUI_LayoutConstraint_Create();
-  OH_ArkUI_LayoutConstraint_SetPercentReferenceWidth(
-      constraint, static_cast<int32_t>(std::min(1e5f, spec.width_)));
+  const auto max_width =
+      static_cast<int32_t>(std::min(MaxLayoutSize, spec.width_));
+  OH_ArkUI_LayoutConstraint_SetPercentReferenceWidth(constraint, max_width);
   OH_ArkUI_LayoutConstraint_SetPercentReferenceHeight(
-      constraint, static_cast<int32_t>(std::min(1e5f, spec.height_)));
-  OH_ArkUI_LayoutConstraint_SetMaxWidth(
-      constraint, static_cast<int32_t>(std::min(1e5f, spec.width_)));
+      constraint, static_cast<int32_t>(std::min(MaxLayoutSize, spec.height_)));
+  OH_ArkUI_LayoutConstraint_SetMaxWidth(constraint, max_width);
   OH_ArkUI_LayoutConstraint_SetMaxHeight(constraint,
-                                         static_cast<int32_t>(1e5f));
+                                         static_cast<int32_t>(MaxLayoutSize));
   OH_ArkUI_LayoutConstraint_SetMinWidth(constraint, 0);
   OH_ArkUI_LayoutConstraint_SetMinHeight(constraint, 0);
   api_->measureNode(node, constraint);
@@ -260,14 +260,16 @@ void EtsViewHolder::OnMeasure(ArkUI_LayoutConstraint* constraint) {
     child_measure_result_ = {.width_ = static_cast<float>(size.width),
                              .height_ = static_cast<float>(size.height)};
   }
-  if (child_measure_result_.width_ > 1e5f ||
-      child_measure_result_.height_ > 1e5f) {
+  if (child_measure_result_.width_ > MaxLayoutSize ||
+      child_measure_result_.height_ > MaxLayoutSize) {
     OH_LOG_Print(LOG_APP, LOG_ERROR, 100, "NativeServalMarkdown",
                  "ets view measure too large, width:%f, height:%f",
                  child_measure_result_.width_, child_measure_result_.height_);
   }
-  child_measure_result_.width_ = std::min(1e5f, child_measure_result_.width_);
-  child_measure_result_.height_ = std::min(1e5f, child_measure_result_.height_);
+  child_measure_result_.width_ =
+      std::min(MaxLayoutSize, child_measure_result_.width_);
+  child_measure_result_.height_ =
+      std::min(MaxLayoutSize, child_measure_result_.height_);
   child_measure_result_.baseline_ = child_measure_result_.height_ / 2;
   SetMeasuredSize(static_cast<int32_t>(child_measure_result_.width_),
                   static_cast<int32_t>(child_measure_result_.height_));
@@ -292,17 +294,17 @@ void HarmonyCustomView::OnMeasure(ArkUI_LayoutConstraint* constraint) {
                    .width_mode_ = TEXTRA_LAYOUT_MODE_AT_MOST,
                    .height_ = static_cast<float>(max_height)};
   auto size = MeasureDrawable(spec);
-  if (size.width_ > 1e5f || size.height_ > 1e5f || size.width_ == 0 ||
-      size.height_ == 0) {
+  if (size.width_ > MaxLayoutSize || size.height_ > MaxLayoutSize ||
+      size.width_ == 0 || size.height_ == 0) {
     OH_LOG_Print(LOG_APP, LOG_ERROR, 100, "NativeServalMarkdown",
                  "custom view measure error, size:(%{public}f, %{public}f), "
                  "constraint:(%{public}d,%{public}d)",
                  size.width_, size.height_, max_width, max_height);
   }
   SetMeasuredSize(static_cast<int32_t>(
-                      std::max(1.f, std::ceil(std::min(1e5f, size.width_)))),
+                      std::ceil(std::clamp(size.width_, 1.f, MaxLayoutSize))),
                   static_cast<int32_t>(
-                      std::max(1.f, std::ceil(std::min(1e5f, size.height_)))));
+                      std::ceil(std::clamp(size.height_, 1.f, MaxLayoutSize))));
 }
 void HarmonyCustomView::OnLayout(int32_t offset_x, int32_t offset_y) {
   SetLayoutPosition(offset_x, offset_y);
