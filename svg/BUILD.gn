@@ -52,9 +52,11 @@ source_set("serval-svg") {
     "include/renderer/SrSVGAnimatedRenderer.h",
     "include/renderer/SrSVGPlaybackState.h",
     "include/utils/SrSVGArc.h",
+    "include/utils/SrSVGInlineStyle.h",
     "include/utils/SrSVGMath.h",
     "include/utils/SrSVGNumber.h",
     "include/utils/SrSVGPatternUtils.h",
+    "include/utils/SrSVGString.h",
 
     # skity
     "include/platform/skity/SrSkityCanvas.h",

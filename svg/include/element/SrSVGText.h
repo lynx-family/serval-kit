@@ -7,6 +7,7 @@
 #include <list>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "canvas/SrParagraph.h"
 #include "element/SrSVGNode.h"
@@ -19,6 +20,13 @@ struct SrSVGTextStyle {
   const SrSVGPaint* fill{nullptr};
   uint32_t color{NSVG_RGBA(0, 0, 0, 255)};
   float font_size{14.f};
+  float weight{400};
+  bool italic{false};
+  std::vector<std::string> families;
+  const SrSVGPaint* stroke{nullptr};
+  // Descendant text runs inherit user units, not the declaring node's em/ex.
+  float resolved_stroke_width{1.f};
+  float stroke_opacity{1.f};
   float fill_opacity{1.f};
   bool preserve_space{false};
 };

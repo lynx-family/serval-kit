@@ -8,6 +8,7 @@ import android.graphics.Bitmap;
 import android.graphics.DashPathEffect;
 import android.graphics.Matrix;
 import android.graphics.Path;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.text.BoringLayout;
 import android.text.Layout;
@@ -20,7 +21,7 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.text.style.AbsoluteSizeSpan;
 import android.text.style.ForegroundColorSpan;
-import android.text.style.StyleSpan;
+import android.text.style.MetricAffectingSpan;
 import android.util.Log;
 import androidx.annotation.Nullable;
 import com.lynx.serval.svg.model.FillPaintModel;
@@ -178,6 +179,45 @@ public class SVGRenderEngine {
 
   public static void appendSpan(SpannableStringBuilder builder, String str,
                                 int color, float textSize) {
+    appendSpan(builder, str, color, textSize, 400, false, null, 0, 0);
+  }
+
+  // Older callers supplied a single paint, used as the outline when width > 0.
+  public static void appendSpan(SpannableStringBuilder builder, String str,
+                                int color, float textSize, int weight,
+                                boolean italic, @Nullable String[] families,
+                                float outlineWidth) {
+    appendSpan(builder, str, outlineWidth > 0 ? 0 : color, textSize, weight,
+               italic, families, outlineWidth, color);
+  }
+
+  private static Typeface resolveTextFamily(String[] families) {
+    // Compare like with like: an unknown name uses the fallback of the
+    // String overload, which need not equal Typeface.DEFAULT on OEM devices.
+    final Typeface fallback = Typeface.create((String)null, Typeface.NORMAL);
+    for (String name : families) {
+      if (name == null || name.isEmpty())
+        continue;
+      switch (name) {
+        case "system-ui":
+          return Typeface.DEFAULT;
+        case "sans-serif":
+        case "serif":
+        case "monospace":
+          return Typeface.create(name, Typeface.NORMAL);
+        default:
+          Typeface face = Typeface.create(name, Typeface.NORMAL);
+          if (!fallback.equals(face))
+            return face;
+      }
+    }
+    return Typeface.DEFAULT;
+  }
+
+  public static void appendSpan(SpannableStringBuilder builder, String str,
+                                int color, float textSize, int weight,
+                                boolean italic, @Nullable String[] families,
+                                float outlineWidth, int outlineColor) {
     if (TextUtils.isEmpty(str)) {
       return;
     }
@@ -187,9 +227,31 @@ public class SVGRenderEngine {
     // set color
     spannableString.setSpan(new ForegroundColorSpan(color), 0, len,
                             Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-    // set bold
-    //TODO(@hujing.1) set typeFace
-    //   spannableString.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    if (families != null || weight != 400 || italic) {
+      Typeface base =
+          families == null ? Typeface.DEFAULT : resolveTextFamily(families);
+      final Typeface face =
+          Build.VERSION.SDK_INT >= 28
+              ? Typeface.create(base, weight, italic)
+              : Typeface.create(
+                    base, (weight >= 600 ? Typeface.BOLD : Typeface.NORMAL) |
+                              (italic ? Typeface.ITALIC : Typeface.NORMAL));
+      spannableString.setSpan(new MetricAffectingSpan() {
+        @Override
+        public void updateMeasureState(TextPaint paint) {
+          paint.setTypeface(face);
+        }
+        @Override
+        public void updateDrawState(TextPaint paint) {
+          updateMeasureState(paint);
+        }
+      }, 0, len, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+    if (outlineWidth > 0) {
+      spannableString.setSpan(
+          new SVGTextCanvas.Outline(outlineColor, outlineWidth), 0, len,
+          Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
     //set size
     spannableString.setSpan(new AbsoluteSizeSpan((int)textSize, true), 0, len,
                             Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);

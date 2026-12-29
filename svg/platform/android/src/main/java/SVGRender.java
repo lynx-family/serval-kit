@@ -664,33 +664,38 @@ public class SVGRender {
     // Android layouts draw from the top. Place the first baseline at SVG y.
     BoringLayout.Metrics boringMetrics =
         BoringLayout.isBoring(builder, textPaint);
-    if (boringMetrics == null) {
-      float width = Layout.getDesiredWidth(builder, textPaint);
-      StaticLayout staticLayout =
-          new StaticLayout(builder, textPaint, (int)Math.ceil(width),
-                           Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
-      if (textAnchor == 1) {  // middle
-        x = x - width / 2f;
-      } else if (textAnchor == 2) {  // end
-        x = x - width;
-      }
-      if (staticLayout.getLineCount() > 0) {
-        mPictureCanvas.translate(x, y - staticLayout.getLineBaseline(0));
-      }
-      staticLayout.draw(mPictureCanvas);
-    } else {
-      //TODO(@hujing.1) alignment
-      BoringLayout boringLayout = BoringLayout.make(
-          builder, textPaint, Integer.MAX_VALUE, Layout.Alignment.ALIGN_NORMAL,
-          1.0f, 0.0f, boringMetrics, false);
+    int save = mPictureCanvas.save();
+    try {
+      if (boringMetrics == null) {
+        float width = Layout.getDesiredWidth(builder, textPaint);
+        StaticLayout staticLayout =
+            new StaticLayout(builder, textPaint, (int)Math.ceil(width),
+                             Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, false);
+        if (textAnchor == 1) {  // middle
+          x = x - width / 2f;
+        } else if (textAnchor == 2) {  // end
+          x = x - width;
+        }
+        if (staticLayout.getLineCount() > 0) {
+          mPictureCanvas.translate(x, y - staticLayout.getLineBaseline(0));
+        }
+        SVGTextCanvas.draw(staticLayout, mPictureCanvas, builder);
+      } else {
+        //TODO(@hujing.1) alignment
+        BoringLayout boringLayout = BoringLayout.make(
+            builder, textPaint, Integer.MAX_VALUE,
+            Layout.Alignment.ALIGN_NORMAL, 1.0f, 0.0f, boringMetrics, false);
 
-      if (textAnchor == 1) {  // middle
-        x = x - boringMetrics.width / 2;
-      } else if (textAnchor == 2) {  // bottom
-        x = x - boringMetrics.width;
+        if (textAnchor == 1) {  // middle
+          x = x - boringMetrics.width / 2;
+        } else if (textAnchor == 2) {  // bottom
+          x = x - boringMetrics.width;
+        }
+        mPictureCanvas.translate(x, y - boringLayout.getLineBaseline(0));
+        SVGTextCanvas.draw(boringLayout, mPictureCanvas, builder);
       }
-      mPictureCanvas.translate(x, y - boringLayout.getLineBaseline(0));
-      boringLayout.draw(mPictureCanvas);
+    } finally {
+      mPictureCanvas.restoreToCount(save);
     }
   }
 

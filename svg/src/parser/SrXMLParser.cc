@@ -35,8 +35,8 @@ static bool IsXmlCharacter(uint32_t code_point) {
 
 // Read the reference after '&'. Leave unrecognized or invalid references
 // literal, as the parser has historically done.
-static size_t DecodeTextReference(std::string_view reference,
-                                  uint32_t& code_point) {
+static size_t DecodeXmlReference(std::string_view reference,
+                                 uint32_t& code_point) {
   if (reference.empty() || reference.front() != '#') {
     static constexpr std::pair<std::string_view, char> kNamedReferences[] = {
         {"amp;", '&'},  {"lt;", '<'},    {"gt;", '>'},
@@ -85,6 +85,20 @@ static void AppendUtf8(SrSVGArray<char>& text, uint32_t code_point) {
   text.push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
 }
 
+// The caller reserves the raw byte count. References never grow the buffer
+// and are decoded once (in particular, &amp;quot; is not a quote).
+static bool AppendReference(SrSVGArray<char>& out, std::string_view input,
+                            size_t& index) {
+  uint32_t code_point;
+  const size_t consumed =
+      DecodeXmlReference(input.substr(index + 1), code_point);
+  if (!consumed)
+    return false;
+  AppendUtf8(out, code_point);
+  index += consumed;
+  return true;
+}
+
 struct ParsingContext {
   explicit ParsingContext(SrXMLParser* parser) : fParser(parser) {}
   ~ParsingContext() = default;
@@ -118,16 +132,9 @@ struct ParsingContext {
     buffered_source_size_ += len;
     for (size_t i = 0; i < len; ++i) {
       const char c = txt[i];
-      if (text_depth != 0 && c == '&') {
-        uint32_t code_point;
-        const size_t consumed = DecodeTextReference(
-            std::string_view(txt + i + 1, len - i - 1), code_point);
-        if (consumed != 0) {
-          AppendUtf8(fBufferedText, code_point);
-          i += consumed;
-          continue;
-        }
-      }
+      if (text_depth != 0 && c == '&' &&
+          AppendReference(fBufferedText, {txt, len}, i))
+        continue;
       if (text_depth != 0 && c == '\r') {
         // XML normalizes source line endings before processing references.
         fBufferedText.push_back('\n');
@@ -163,10 +170,23 @@ bool start_element_handler(void* data, const char* tag, size_t tag_len,
     ++ctx->text_depth;
   }
 
+  SrSVGArray<char> scratch;
   for (size_t i = 0; i < attr_count; ++i) {
-    if (ctx->fParser->AddAttribute(attributes[i].name, attributes[i].name_len,
-                                   attributes[i].value,
-                                   attributes[i].value_len)) {
+    const auto& attr = attributes[i];
+    std::string_view value(attr.value, attr.value_len);
+    if (value.find('&') != value.npos) {
+      scratch.clear();
+      if (value.size() > kSVGMaxAttributeBytes ||
+          !scratch.reserve(value.size()))
+        return true;
+      for (size_t j = 0; j < value.size(); ++j) {
+        if (value[j] != '&' || !AppendReference(scratch, value, j))
+          scratch.push_back(value[j]);
+      }
+      value = {scratch.data(), scratch.size()};
+    }
+    if (ctx->fParser->AddAttribute(attr.name, attr.name_len, value.data(),
+                                   value.size())) {
       return true;
     }
   }

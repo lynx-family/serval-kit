@@ -1,8 +1,75 @@
-<svg width="800" height="600" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1120" viewBox="0 0 800 1120">
+  <rect width="800" height="1120" fill="white"/>
+
+  <!-- Original basic text examples. -->
   <text x="20" y="40" font-family="Arial" font-size="24" fill="black">Hello SVG</text>
-  
   <text x="20" y="80" font-family="Verdana" font-size="30" fill="blue" stroke="red" stroke-width="1">Stroked Text</text>
-  
   <text x="20" y="120" font-weight="bold">Bold Text</text>
   <text x="150" y="120" font-style="italic">Italic Text</text>
+  <path d="M20 143H780" stroke="#c5ccd5"/>
+
+  <g fill="#17253a">
+    <text x="20" y="180" font-size="26" font-weight="bold">Font selection</text>
+    <g fill="#506178">
+      <text x="20" y="213" font-size="19">Regular</text>
+      <text x="420" y="213" font-size="19">Bold (700), inline style</text>
+      <text x="20" y="291" font-size="19">Upright</text>
+      <text x="420" y="291" font-size="19">Italic</text>
+      <text x="20" y="369" font-size="19">Serif</text>
+      <text x="420" y="369" font-size="19">Monospace</text>
+      <text x="20" y="447" font-size="19">Missing families, then monospace</text>
+      <text x="420" y="447" font-size="19">Direct monospace (should match)</text>
+    </g>
+    <text x="20" y="253" font-size="36">Hamburg 123</text>
+    <text x="420" y="253" font-size="36" style="font-weight:700">Hamburg 123</text>
+    <text x="20" y="331" font-size="36">Mix Hj 123</text>
+    <text x="420" y="331" font-size="36" font-style="italic">Mix Hj 123</text>
+    <text x="20" y="409" font-size="36" font-family="serif">WiMi 0123</text>
+    <text x="420" y="409" font-size="36" font-family="monospace">WiMi 0123</text>
+    <g font-weight="700" font-style="italic">
+      <text x="20" y="487" font-size="36" font-family="'Serval Missing Face', Another Missing Face, monospace">WiMi 0123</text>
+      <text x="420" y="487" font-size="36" font-family="monospace">WiMi 0123</text>
+    </g>
+
+    <path d="M20 511H780" stroke="#c5ccd5"/>
+    <text x="20" y="548" font-size="26" font-weight="bold">Text outlines</text>
+    <g fill="#506178">
+      <text x="20" y="581" font-size="19">Stroke only</text>
+      <text x="420" y="581" font-size="19">Fill, then stroke</text>
+      <text x="20" y="662" font-size="19">Inherited: 0.1em at 20px</text>
+      <text x="420" y="662" font-size="19">Explicit: 2px (should match)</text>
+      <text x="20" y="746" font-size="19">Adjacent spans: blue H on top</text>
+      <text x="420" y="746" font-size="19">Layered reference (should match)</text>
+    </g>
+    <g stroke="#db3434" stroke-width="2" font-weight="bold">
+      <text x="20" y="628" font-size="44" fill="none">Hello SVG</text>
+      <text x="420" y="628" font-size="44" fill="#2458c4">Hello SVG</text>
+    </g>
+    <g fill="none" stroke="#db3434">
+      <text x="20" y="711" font-size="20" stroke-width="0.1em"><tspan font-size="50">HHH</tspan></text>
+      <text x="420" y="711" font-size="50" stroke-width="2">HHH</text>
+    </g>
+    <g font-family="monospace">
+      <text x="30" y="815" font-size="64"><tspan fill="green" stroke="red" stroke-width="24">H</tspan><tspan fill="blue">H</tspan></text>
+      <text x="430" y="815" font-size="64"><tspan fill="green" stroke="red" stroke-width="24">H</tspan><tspan fill="none">H</tspan></text>
+      <text x="430" y="815" font-size="64"><tspan fill="none">H</tspan><tspan fill="blue">H</tspan></text>
+    </g>
+
+    <path d="M20 845H780" stroke="#c5ccd5"/>
+    <text x="20" y="882" font-size="26" font-weight="bold">Inline style: each pair should match</text>
+    <g fill="#506178">
+      <text x="20" y="915" font-size="19">Inline weight wins; invalid value skipped</text>
+      <text x="420" y="915" font-size="19">Bold control</text>
+      <text x="20" y="989" font-size="19">MONOSPACE, then invalid family</text>
+      <text x="420" y="989" font-size="19">Monospace control</text>
+      <text x="20" y="1063" font-size="19">Italic after a CSS comment</text>
+      <text x="420" y="1063" font-size="19">Italic control</text>
+    </g>
+    <text x="20" y="952" font-size="32" style="unknown-css:1; font-weight:bold; font-weight:bad" font-weight="300">ABC 123</text>
+    <text x="420" y="952" font-size="32" font-weight="bold">ABC 123</text>
+    <text x="20" y="1026" font-size="32" style="font-family:MONOSPACE; font-family:123">WiMi 0123</text>
+    <text x="420" y="1026" font-size="32" font-family="monospace">WiMi 0123</text>
+    <text x="20" y="1100" font-size="32" style="color:#17253a; /* keep the next declaration */ font-style:italic">Mix 123</text>
+    <text x="420" y="1100" font-size="32" font-style="italic">Mix 123</text>
+  </g>
 </svg>

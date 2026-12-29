@@ -232,13 +232,21 @@ struct SrSVGXmlAttributes {
     svgNode->SetDiagnosticSink(diagnostic_sink);
     const char *name, *value;
     SrDOM::AttrIter attr_iter(xmlNode);
+    const char* inline_style = nullptr;
     while ((name = attr_iter.Next(&value))) {
+      if (!std::strcmp(name, "style")) {
+        inline_style = value;
+        continue;
+      }
       if (!std::strcmp(name, "id")) {
         if (*value)
           (*id_mapper)[value] = svgNode;
       }
       svgNode->SetBaseAttribute(name, value, source);
     }
+    // Inline CSS wins over presentation attributes regardless of XML order.
+    if (inline_style)
+      svgNode->SetBaseAttribute("style", inline_style, source);
     svgNode->SetDiagnosticSink(nullptr);
   }
 };

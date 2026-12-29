@@ -153,6 +153,61 @@ public class ExampleInstrumentedTest {
   }
 
   @Test
+  public void fontFamilyListSkipsMissingFacesBeforeApplyingWeightAndStyle() {
+    String text = "WiMi 0123";
+    for (String style :
+         Arrays.asList("", " font-weight='700' font-style='italic'")) {
+      String end = style + ">" + text + "</tspan>";
+      Bitmap mono = renderTextSample("<tspan font-family='monospace'" + end);
+      Bitmap sans = renderTextSample("<tspan font-family='sans-serif'" + end);
+      Bitmap fallback = renderTextSample(
+          "<tspan font-family='Serval Missing Face, Another Missing Face, monospace'" +
+          end);
+      Bitmap first =
+          renderTextSample("<tspan font-family='sans-serif, monospace'" + end);
+      assertTrue("controls must distinguish the font families",
+                 !mono.sameAs(sans));
+      assertTrue("missing families must not stop selection",
+                 mono.sameAs(fallback));
+      assertTrue("an explicit default family must stop selection",
+                 sans.sameAs(first));
+      mono.recycle();
+      sans.recycle();
+      fallback.recycle();
+      first.recycle();
+    }
+  }
+
+  @Test
+  public void laterSpanCoversEarlierOutline() {
+    String first =
+        "<tspan fill='lime' stroke='red' stroke-width='24'>H</tspan>";
+    String blue = "<tspan fill='blue'>H</tspan></text>";
+    String hidden = "<tspan fill='none'>H</tspan>";
+    String start =
+        "<text x='100' y='80' text-anchor='middle' font-size='64' font-family='monospace'>";
+    String ref =
+        "<text x='300' y='80' text-anchor='middle' font-size='64' font-family='monospace'>";
+    String svg = "<svg viewBox='0 0 400 100'>" + start + first + blue + ref +
+                 first + hidden + "</text>" + ref + hidden + blue + "</svg>";
+    Bitmap output = Bitmap.createBitmap(400, 100, Bitmap.Config.ARGB_8888);
+    SVGRender.SVGRenderResult result =
+        new SVGRender().renderPictureWithResult(svg, new Rect(0, 0, 400, 100));
+    assertTrue(result.diagnostics.isEmpty());
+    new Canvas(output).drawPicture(result.picture);
+    int visible = 0;
+    for (int y = 0; y < 100; y++) {
+      for (int x = 0; x < 200; x++) {
+        int color = output.getPixel(x, y);
+        if (Color.alpha(color) > 128)
+          visible++;
+        assertEquals(output.getPixel(x + 200, y), color);
+      }
+    }
+    assertTrue(visible > 200);
+  }
+
+  @Test
   public void imagePattern_userSpaceRendersLoadedImageWithinCircle()
       throws IOException {
     Context appContext =

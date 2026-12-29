@@ -355,7 +355,7 @@ class RecordingCanvas : public canvas::SrCanvas {
 
 class RecordedParagraph : public canvas::Paragraph {
  public:
-  std::vector<SrTextStyle> styles;
+  std::vector<canvas::TextRunStyle> styles;
   void Layout(float) override {}
   void Draw(canvas::SrCanvas* canvas, float x, float y) override {
     auto* recording = static_cast<RecordingCanvas*>(canvas);
@@ -370,7 +370,7 @@ class RecordedParagraph : public canvas::Paragraph {
 
 class RecordingParagraphFactory : public canvas::ParagraphFactory {
  public:
-  void PushTextStyle(const SrTextStyle& style) override {
+  void PushTextStyle(const canvas::TextRunStyle& style) override {
     paragraph_->styles.push_back(style);
   }
   void PopTextStyle() override {}
@@ -920,7 +920,7 @@ TEST(SVGDOMUpdates, TransformEditsResolveShorthandAgainstTheFinalType) {
   check(1, 10, 0);
 }
 
-TEST(SVGDOMUpdates, ContentKeepsXmlOrderAndInheritsUnspecifiedStrokeFields) {
+TEST(SVGDOMUpdates, InlineFillWinsInEitherOrderAndStrokeFieldsAreInherited) {
   auto dom = Parse(R"(<g stroke-linecap="round" stroke-dasharray="2 4">
       <circle id="a" r="3" stroke="black" style="fill:blue" fill="red"/>
       <circle id="b" r="3" stroke="black" fill="red" style="fill:blue"/>
@@ -929,7 +929,7 @@ TEST(SVGDOMUpdates, ContentKeepsXmlOrderAndInheritsUnspecifiedStrokeFields) {
   RecordingCanvas canvas;
   dom->Render(&canvas);
   ASSERT_EQ(2u, canvas.draws.size());
-  EXPECT_EQ(NSVG_RGB(255, 0, 0), canvas.draws[0].color);
+  EXPECT_EQ(NSVG_RGB(0, 0, 255), canvas.draws[0].color);
   EXPECT_EQ(NSVG_RGB(0, 0, 255), canvas.draws[1].color);
   EXPECT_EQ(SR_SVG_STROKE_CAP_ROUND, canvas.draws[0].stroke_cap);
   EXPECT_EQ((std::vector<float>{2, 4}), canvas.draws[0].stroke_dash_array);
@@ -5471,7 +5471,8 @@ TEST(SVGDOMUpdates, XmlStyleSetsAnimationBaseAndRejectsLiveStyleChanges) {
   EXPECT_FALSE(dom->SetAttribute(c, "style", "fill:red"));
   EXPECT_FALSE(dom->SetAttribute(c, "style", ""));
   EXPECT_FALSE(dom->RemoveAttribute(c, "style"));
-  check(NSVG_RGB(255, 0, 0), NSVG_RGB(128, 0, 0));
+  // The inline declaration is also the base for this to-only animation.
+  check(NSVG_RGB(0, 0, 255), NSVG_RGB(0, 0, 128));
   // After parsing there is one editable base value per property.
   ASSERT_TRUE(dom->SetAttribute(c, "fill", "#00c800"));
   check(NSVG_RGB(0, 200, 0), NSVG_RGB(0, 100, 0));

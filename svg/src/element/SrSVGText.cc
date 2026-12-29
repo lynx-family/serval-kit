@@ -37,6 +37,16 @@ bool IsXmlSpace(char c) {
   return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
 
+float ResolveStrokeWidth(const SrSVGLength& width, SrSVGRenderContext lengths,
+                         float font_size) {
+  lengths.font_size = font_size;
+  float resolved;
+  return resolve_serval_length(&width, &lengths, SR_SVG_LENGTH_TYPE_OTHER,
+                               &resolved)
+             ? resolved
+             : 0.f;
+}
+
 }  // namespace
 
 class SrSVGTextParagraph {
@@ -50,7 +60,7 @@ class SrSVGTextParagraph {
     if (text.empty() || style.font_size <= 0.f) {
       return;
     }
-    const SrTextStyle run_style = ResolveRunStyle(style);
+    const auto run_style = ResolveRunStyle(style);
     std::string normalized;
     normalized.reserve(text.size());
     if (style.preserve_space) {
@@ -79,13 +89,18 @@ class SrSVGTextParagraph {
   }
 
  private:
-  void FlushSpace(const SrTextStyle& style, std::string& text) {
+  void FlushSpace(const canvas::TextRunStyle& style, std::string& text) {
     if (!pending_space_) {
       return;
     }
     // Collapsed space keeps the style of the first space in the sequence.
     if (pending_space_->color == style.color &&
-        pending_space_->font_size == style.font_size) {
+        pending_space_->font_size == style.font_size &&
+        pending_space_->weight == style.weight &&
+        pending_space_->italic == style.italic &&
+        pending_space_->families == style.families &&
+        pending_space_->outline_width == style.outline_width &&
+        pending_space_->outline_color == style.outline_color) {
       text.push_back(' ');
     } else {
       AddRun(" ", *pending_space_);
@@ -93,24 +108,31 @@ class SrSVGTextParagraph {
     pending_space_.reset();
   }
 
-  SrTextStyle ResolveRunStyle(const SrSVGTextStyle& style) const {
-    // Use the legacy solid black fallback for paint server fills.
-    uint32_t color = NSVG_RGBA(0, 0, 0, 255);
-    if (style.fill) {
-      if (style.fill->type == SERVAL_PAINT_COLOR) {
-        color = style.fill->content.color.type == SERVAL_CURRENT_COLOR
-                    ? style.color
-                    : style.fill->content.color.color;
-      } else if (style.fill->type == SERVAL_PAINT_NONE) {
-        color = 0;
-      }
-    }
-    const auto alpha = static_cast<uint32_t>(
-        std::round(((color >> 24) & 0xFF) * style.fill_opacity * opacity_));
-    return {(color & 0x00FFFFFF) | (alpha << 24), style.font_size};
+  canvas::TextRunStyle ResolveRunStyle(const SrSVGTextStyle& style) const {
+    const auto color = [&](const SrSVGPaint* paint, uint32_t fallback,
+                           float opacity) {
+      uint32_t argb = fallback;
+      if (paint && paint->type == SERVAL_PAINT_COLOR)
+        argb = paint->content.color.type == SERVAL_CURRENT_COLOR
+                   ? style.color
+                   : paint->content.color.color;
+      else if (paint && paint->type == SERVAL_PAINT_NONE)
+        argb = 0;
+      const auto alpha =
+          static_cast<uint32_t>(std::round((argb >> 24) * opacity * opacity_));
+      return (argb & 0x00ffffff) | (alpha << 24);
+    };
+    const auto stroke = color(style.stroke, 0, style.stroke_opacity);
+    return {color(style.fill, NSVG_RGB(0, 0, 0), style.fill_opacity),
+            style.font_size,
+            style.weight,
+            style.italic,
+            style.families,
+            (stroke >> 24) ? style.resolved_stroke_width : 0,
+            stroke};
   }
 
-  void AddRun(const std::string& text, const SrTextStyle& style) {
+  void AddRun(const std::string& text, const canvas::TextRunStyle& style) {
     factory_.PushTextStyle(style);
     factory_.AddText(text);
     factory_.PopTextStyle();
@@ -118,7 +140,7 @@ class SrSVGTextParagraph {
 
   canvas::ParagraphFactory& factory_;
   const float opacity_;
-  std::optional<SrTextStyle> pending_space_;
+  std::optional<canvas::TextRunStyle> pending_space_;
   bool has_text_{false};
 };
 
@@ -194,6 +216,11 @@ bool SrSVGTextContainer::ResolveTextStyle(const SrSVGRenderContext& context,
     style.fill_opacity = ClampOpacity(*fill_opacity_);
   }
   style.preserve_space = preserve_xml_space_.value_or(style.preserve_space);
+  ApplyFontProperties(style.weight, style.italic, style.families);
+  if (stroke_)
+    style.stroke = stroke_;
+  if (stroke_opacity_)
+    style.stroke_opacity = ClampOpacity(*stroke_opacity_);
   if (font_size_) {
     auto font_context = context;
     font_context.font_size = style.font_size;
@@ -205,6 +232,11 @@ bool SrSVGTextContainer::ResolveTextStyle(const SrSVGRenderContext& context,
       return false;
     }
   }
+  // Resolve a declaration after its own font-size, independent of whether
+  // this run has a stroke. A descendant may supply the first visible paint.
+  if (stroke_width_)
+    style.resolved_stroke_width =
+        ResolveStrokeWidth(*stroke_width_, context, style.font_size);
   return std::isfinite(style.font_size);
 }
 
@@ -236,6 +268,13 @@ void SrSVGText::OnRender(canvas::SrCanvas* canvas,
   canvas->Transform(xform);
   SrSVGTextStyle style;
   style.color = ResolveEffectiveColor(*this, context);
+  InheritFontProperties(style.weight, style.italic, style.families);
+  style.stroke =
+      ResolvePaint(&SrSVGNode::stroke_, &SrSVGNode::inherit_stroke_paint_);
+  if (!stroke_width_ && inherit_stroke_width_)
+    style.resolved_stroke_width =
+        ResolveStrokeWidth(*inherit_stroke_width_, context, style.font_size);
+  style.stroke_opacity = ClampOpacity(inherit_stroke_opacity_.value_or(1.f));
   style.fill_opacity = ClampOpacity(inherit_fill_opacity_.value_or(1.f));
   style.preserve_space = PreserveInheritedSpace(InheritanceParent());
   if (!ResolveTextStyle(context, style)) {
@@ -250,25 +289,18 @@ void SrSVGText::OnRender(canvas::SrCanvas* canvas,
                              SR_SVG_LENGTH_TYPE_VERTICAL, &y)) {
     return;
   }
-  const auto paragraph_builder = canvas::CreateParagraphFactoryFactory(canvas);
-  if (!paragraph_builder)
-    return;
   const float* fallback_opacity = context.marker_fallback_opacity;
-  SrSVGTextParagraph text(*paragraph_builder,
-                          fallback_opacity ? *fallback_opacity : 1.f);
+  auto factory = canvas::CreateParagraphFactoryFactory(canvas);
+  if (!factory)
+    return;
+  SrSVGTextParagraph text(*factory, fallback_opacity ? *fallback_opacity : 1.f);
   AppendChildrenToParagraph(text, context, style);
-  if (!text.HasText()) {
+  if (!text.HasText())
     return;
-  }
-
-  SrParagraphStyle paragraph_style;
-  paragraph_style.text_anchor = text_anchor_;
-  paragraph_builder->SetParagraphStyle(std::move(paragraph_style));
-
-  const auto paragraph = paragraph_builder->CreateParagraph();
-  if (!paragraph) {
+  factory->SetParagraphStyle({text_anchor_});
+  auto paragraph = factory->CreateParagraph();
+  if (!paragraph)
     return;
-  }
   paragraph->Layout(std::numeric_limits<float>::max());
   parser::SrSVGOffscreenScope opacity_budget(context);
   const bool has_opacity_layer = opacity < 1.f &&

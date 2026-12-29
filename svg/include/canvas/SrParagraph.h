@@ -7,11 +7,25 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "canvas/SrCanvas.h"
 #include "element/SrSVGTypes.h"
 
 namespace serval::svg::canvas {
+// C++ paragraph data owns the font list for as long as a backend needs it.
+// The C parser's SrTextStyle has a separate, unchanged ABI.
+struct TextRunStyle {
+  uint32_t color;
+  float font_size;
+  float weight = 400;
+  bool italic = false;
+  std::vector<std::string> families{};
+  float outline_width = 0;
+  uint32_t outline_color =
+      0;  // Paint after this run's fill, before the next run.
+};
+
 class Paragraph {
  public:
   virtual ~Paragraph() = default;
@@ -23,7 +37,7 @@ class ParagraphFactory {
  public:
   virtual ~ParagraphFactory() = default;
   virtual std::unique_ptr<Paragraph> CreateParagraph() = 0;
-  virtual void PushTextStyle(const SrTextStyle& style) = 0;
+  virtual void PushTextStyle(const TextRunStyle& style) = 0;
   virtual void PopTextStyle() = 0;
   virtual void SetParagraphStyle(SrParagraphStyle&& style) = 0;
   virtual void AddText(const std::string& text) = 0;

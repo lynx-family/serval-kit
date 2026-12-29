@@ -209,7 +209,7 @@ void TestPaints() {
 // Exercise the real DOM-to-canvas path while checking inputs at its boundary.
 struct TextRun {
   std::string text;
-  SrTextStyle style;
+  canvas::TextRunStyle style;
 };
 
 class BoundaryCanvas final : public canvas::SrCanvas,
@@ -409,7 +409,7 @@ class RecordingParagraphFactory final : public canvas::ParagraphFactory {
   std::unique_ptr<canvas::Paragraph> CreateParagraph() override {
     return std::make_unique<RecordingParagraph>(std::move(runs_));
   }
-  void PushTextStyle(const SrTextStyle& style) override {
+  void PushTextStyle(const canvas::TextRunStyle& style) override {
     styles_.push_back(style);
   }
   void PopTextStyle() override { styles_.pop_back(); }
@@ -424,10 +424,158 @@ class RecordingParagraphFactory final : public canvas::ParagraphFactory {
 
  private:
   std::vector<TextRun> runs_;
-  std::vector<SrTextStyle> styles_;
+  std::vector<canvas::TextRunStyle> styles_;
 };
 
+void TestInlineCssDeclarations() {
+  const std::string paths = R"SVG(<svg>
+    <path id="xml" d="M0 0L1 1" style="d:M0 0L20 20L30 30"/>
+    <path id="css" style="d:path('M0 0L20 20')"/>
+  </svg>)SVG";
+  auto path_dom = parser::SrSVGDOM::make(paths.data(), paths.size(), nullptr);
+  assert(path_dom);
+  auto geometry = [&](const char* id) {
+    return static_cast<element::SrSVGPath*>(path_dom->GetElementById(id))
+        ->path_data();
+  };
+  assert(geometry("xml") && geometry("xml")->n_ops == 2 && !geometry("css"));
+  const std::string xml = R"SVG(<svg>
+    <text style="font-family:MONOSPACE; font-family:123 !important; font-family:'ok',;
+      fill:RED ! /* priority */ IMPORTANT; fill:blue;
+      /* ; ' ignored */ font-style:italic; font-weight:bad !important;
+      font-weight:600; font-weight:700!important; font-weight:800 !IMPORTANT"
+      fill="green">A</text>
+    <text fill="green" font-family="&quot;Courier New&quot;" style="fill:red!important; fill:bogus!important;
+      font-style:not-valid; font-family:12pt; font-family:Red + Blue">B</text>
+    <text style="font-family:&quot;A; /* literal */ !important, B&quot;, SANS-SERIF;
+      font-/**/weight:bold; font-style:i/**/talic; font-size:20px">C</text>
+    <text style="font-family:&#39;A&amp;quot;B&#x27;;stroke:red;stroke-width:3">D</text>
+    <text style="id:wrong;style:fill:red" id="real">E</text>
+    <text color="red" style="font-family:Times   New  Roman, MONOSPACE; fill:CURRENTCOLOR;
+      /* unclosed comment">F</text>
+  </svg>)SVG";
+  auto dom = parser::SrSVGDOM::make(xml.data(), xml.size(), nullptr);
+  assert(dom && dom->GetElementById("real") && !dom->GetElementById("wrong"));
+  BoundaryCanvas canvas;
+  dom->Render(&canvas, {0, 0, 300, 100});
+  const auto& runs = canvas.text_runs;
+  assert(runs.size() == 6);
+  const auto& a = runs[0].style;
+  assert(a.families == std::vector<std::string>{"monospace"} && a.italic &&
+         a.weight == 600 && a.color == NSVG_RGB(0, 0, 255));
+  assert(runs[1].style.families == std::vector<std::string>{"Courier New"} &&
+         runs[1].style.color == NSVG_RGB(0, 128, 0));
+  const auto& c = runs[2].style;
+  assert((c.families == std::vector<std::string>{
+                            "A; /* literal */ !important, B", "sans-serif"}));
+  assert(c.weight == 400 && !c.italic && c.font_size == 20);
+  assert(runs[3].style.families == std::vector<std::string>{"A&quot;B"} &&
+         runs[3].style.outline_width == 3);
+  assert(runs[4].style.color == NSVG_RGB(0, 0, 0));
+  assert((runs[5].style.families ==
+          std::vector<std::string>{"Times New Roman", "monospace"}));
+  assert(runs[5].style.color == NSVG_RGB(255, 0, 0));
+  // XML-only rules do not become CSS just because their typed setter exists.
+  // Presentation declarations on the use still reach the referenced text.
+  const std::string resource = R"svg(<svg><defs><text id="Label">X</text></defs>
+    <use style="href:#Label"/>
+    <use href="#Label" style="href:#missing; xml:space:preserve;
+      color:BLUE; fill:CURRENTCOLOR; font-weight:bold"/>
+    </svg>)svg";
+  auto ref = parser::SrSVGDOM::make(resource.data(), resource.size(), nullptr);
+  assert(ref);
+  BoundaryCanvas ref_canvas;
+  ref->Render(&ref_canvas, {0, 0, 100, 100});
+  assert(ref_canvas.text_runs.size() == 1);
+  assert(ref_canvas.text_runs[0].style.weight == 700 &&
+         ref_canvas.text_runs[0].style.color == NSVG_RGB(0, 0, 255));
+  // The winning declaration, not the last raw token, is the animation base.
+  const std::string animated = R"(<svg><text id="t"
+      style="font-weight:300;font-weight:700!important;font-weight:bad!important">
+      A<set attributeName="font-weight" to="100" dur="1s"/></text></svg>)";
+  auto anim = parser::SrSVGDOM::make(animated.data(), animated.size(), nullptr);
+  assert(anim);
+  BoundaryCanvas frames;
+  anim->RenderAtTime(&frames, {0, 0, 100, 100}, .5);
+  anim->RenderAtTime(&frames, {0, 0, 100, 100}, 2);
+  assert(frames.text_runs.size() == 2 &&
+         frames.text_runs[0].style.weight == 100 &&
+         frames.text_runs[1].style.weight == 300);
+  assert(anim->SetAttribute(anim->GetElementById("t"), "font-weight", "500"));
+  anim->Render(&frames, {0, 0, 100, 100});
+  assert(frames.text_runs.back().style.weight == 500);
+}
+
 void TestTextRendering() {
+  {
+    // Width is inherited as a computed length, even through a span without
+    // stroke paint. Only a newly declared width uses the span's own em.
+    const std::string xml =
+        R"(<svg><text id="parent" font-size="20" stroke-width=".1em">
+      <tspan font-size="50" stroke="red" stroke-width="inherit">A</tspan>
+      <tspan font-size="150%" stroke-width=".2em"><tspan font-size="80" stroke="red">B</tspan></tspan>
+      <tspan stroke="red" stroke-width="0">C</tspan><tspan stroke="red">D</tspan>
+    </text></svg>)";
+    auto dom = parser::SrSVGDOM::make(xml.data(), xml.size(), nullptr);
+    assert(dom);
+    auto check = [&](float inherited, float local) {
+      BoundaryCanvas canvas;
+      dom->Render(&canvas, {0, 0, 300, 100});
+      std::vector<float> widths;
+      for (const auto& run : canvas.text_runs)
+        if (run.text.find_first_of("ABCD") != std::string::npos)
+          widths.push_back(run.style.outline_width);
+      assert((widths == std::vector<float>{inherited, local, 0, inherited}));
+    };
+    check(2, 6);
+    assert(dom->SetAttribute(dom->GetElementById("parent"), "font-size", "40"));
+    check(4, 12);
+  }
+  {
+    const std::string source = R"SVG(<svg><defs><text id="label"
+      font-weight="lighter" fill="currentColor">A<tspan color="blue"
+      style="unknown-x:no; FONT-WEIGHT:450.5;font-weight:bad;
+             font-family:'Missing, Family', serif; font-style:oblique"
+      font-weight="900">B</tspan></text></defs>
+      <g color="red" font-weight="500" font-style="italic" stroke="currentColor"
+         stroke-width="2" stroke-opacity=".5"><use href="#label"/></g>
+      <use href="#label" font-weight="900"/></svg>)SVG";
+    auto dom = parser::SrSVGDOM::make(source.data(), source.size(), nullptr);
+    assert(dom);
+    BoundaryCanvas canvas;
+    dom->Render(&canvas, {0, 0, 100, 100});
+    const auto& r = canvas.text_runs;
+    assert(r.size() == 4);
+    assert(r[0].style.weight == 100 && r[0].style.italic);
+    assert(r[1].style.weight == 450.5f &&
+           r[1].style.color == NSVG_RGB(0, 0, 255));
+    assert((r[1].style.families ==
+            std::vector<std::string>{"Missing, Family", "serif"}));
+    assert(r[0].style.outline_color == NSVG_RGBA(255, 0, 0, 128) &&
+           r[0].style.outline_width == 2);
+    assert(r[1].style.outline_color == NSVG_RGBA(0, 0, 255, 128) &&
+           r[1].style.outline_width == 2);
+    assert(r[2].style.weight == 700 && !r[2].style.italic &&
+           r[2].style.outline_width == 0);
+    auto* label = dom->GetElementById("label");
+    assert(dom->RemoveAttribute(label, "font-weight"));
+    assert(!dom->SetAttribute(label, "font-weight", "500px"));
+    canvas.text_runs.clear();
+    dom->Render(&canvas, {0, 0, 100, 100});
+    assert(r[0].style.weight == 500 && r[2].style.weight == 900);
+  }
+  {
+    const std::string source = R"(<svg><text font-weight="1000">A<tspan
+        font-weight="bolder">B</tspan><tspan font-weight="300"
+        style="font-weight:BOLD; fill:red; fill:bad-color">C</tspan></text></svg>)";
+    auto dom = parser::SrSVGDOM::make(source.data(), source.size(), nullptr);
+    BoundaryCanvas canvas;
+    dom->Render(&canvas, {0, 0, 100, 100});
+    const auto& r = canvas.text_runs;
+    assert(r.size() == 3 && r[1].style.weight == 1000 &&
+           r[2].style.weight == 700);
+    assert(r[2].style.color == NSVG_RGB(255, 0, 0));
+  }
   {
     const std::string source =
         "<svg><text font-size='18'><tspan id='span' font-size='24' "
@@ -1357,6 +1505,11 @@ bool BuildXML(const std::string& text) {
 void TestXML() {
   CheckAllocationFailures([] {
     return BuildXML(
+        "<svg><text font-family='&quot;Courier New&quot;' "
+        "fill='r&#101;d'>A</text></svg>");
+  });
+  CheckAllocationFailures([] {
+    return BuildXML(
         "<svg width='10' height='20'><g id='a'><path d='M0 0 L1 "
         "1'/></g></svg>");
   });
@@ -1489,6 +1642,7 @@ std::unique_ptr<ParagraphFactory> CreateParagraphFactoryFactory(
 }  // namespace serval
 
 int main(int argc, char** argv) {
+  TestInlineCssDeclarations();
   TestTextRendering();
   TestNestedViewBox();
   TestImplicitViewport();

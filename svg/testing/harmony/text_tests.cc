@@ -15,6 +15,7 @@
 #include <native_drawing/drawing_bitmap.h>
 #include <native_drawing/drawing_canvas.h>
 #include <native_drawing/drawing_font_collection.h>
+#include <native_drawing/drawing_pen.h>
 #include <native_drawing/drawing_text_typography.h>
 
 #include "parser/SrSVGDOM.h"
@@ -50,6 +51,7 @@ struct Run {
   const char* text;
   float size;
   uint32_t color;
+  float pen_width = 0;
 };
 
 // Build the expected image directly with the SDK, independent of Serval's
@@ -65,6 +67,14 @@ void PaintReference(Surface& surface, const std::vector<Run>& runs, float x,
     auto* text_style = OH_Drawing_CreateTextStyle();
     OH_Drawing_SetTextStyleFontSize(text_style, run.size);
     OH_Drawing_SetTextStyleColor(text_style, run.color);
+    if (run.pen_width > 0) {
+      auto* pen = OH_Drawing_PenCreate();
+      OH_Drawing_PenSetColor(pen, run.color);
+      OH_Drawing_PenSetAntiAlias(pen, true);
+      OH_Drawing_PenSetWidth(pen, run.pen_width);
+      OH_Drawing_SetTextStyleForegroundPen(text_style, pen);
+      OH_Drawing_PenDestroy(pen);
+    }
     OH_Drawing_SetTextStyleBaseLine(text_style, TEXT_BASELINE_ALPHABETIC);
     OH_Drawing_TypographyHandlerPushTextStyle(handler, text_style);
     OH_Drawing_TypographyHandlerAddText(handler, run.text);
@@ -163,6 +173,83 @@ bool FactoryLifetimeAndReset() {
   first->Draw(&canvas, 200.f, 90.f);
   PaintReference(expected, {{"Reset", 14.f, 0xFF000000}}, 200.f, 90.f);
   return SamePixels("factory lifetime/reset", actual, expected);
+}
+
+bool OrderedTextPaints() {
+  Surface actual, control;
+  const std::string start =
+      "<text x='200' y='90' text-anchor='middle' font-family='monospace' "
+      "font-size='60'>";
+  const std::string first =
+      "<tspan fill='lime' stroke='red' stroke-width='18'>HH</tspan>";
+  const std::string next = "<tspan fill='blue'>H</tspan></text>";
+  if (!RenderSVG(actual, start + first + next) ||
+      !RenderSVG(control, start + first +
+                              "<tspan fill='none'>H</tspan></text>" + start +
+                              "<tspan fill='none'>HH</tspan>" + next))
+    return false;
+  // Separately check a thinner stroke so some of the fill must remain visible.
+  Surface colors;
+  if (!RenderSVG(colors,
+                 "<text x='40' y='90' font-size='64' fill='lime' "
+                 "stroke='red' stroke-width='1'>HH</text>"))
+    return false;
+  bool blue = false, green = false, red = false;
+  for (int i = 0; i < kWidth * kHeight; ++i) {
+    const auto* p = actual.pixels() + i * 4;
+    blue |= p[2] > 200 && p[0] < 20 && p[1] < 20;
+    const auto* c = colors.pixels() + i * 4;
+    red |= c[0] > 200 && c[1] < 20 && c[2] < 20;
+    green |= c[1] > 200 && c[0] < 20 && c[2] < 20;
+  }
+  return blue && red && green &&
+         SamePixels("later tspan overlaps earlier outline", actual, control);
+}
+
+bool OrderedBidiPaints() {
+  // The two characters in the first span are not visually adjacent. Keep
+  // the neighboring Hebrew character in every native reference layout.
+  Surface actual, expected;
+  if (!RenderSVG(actual,
+                 "<text x='200' y='90' text-anchor='middle' font-size='44'>"
+                 "<tspan fill='lime' stroke='red' stroke-width='3'>Aא</tspan>"
+                 "<tspan fill='blue'>בB</tspan></text>"))
+    return false;
+  PaintReference(expected, {{"Aא", 44, 0xff00ff00}, {"בB", 44, 0}}, 200, 90, 1);
+  PaintReference(expected, {{"Aא", 44, 0xffff0000, 3}, {"בB", 44, 0}}, 200, 90,
+                 1);
+  PaintReference(expected, {{"Aא", 44, 0}, {"בB", 44, 0xff0000ff}}, 200, 90, 1);
+  return SamePixels("outlined span crossing a bidi boundary", actual, expected);
+}
+
+bool BoundedBidiPaints() {
+  Surface actual, expected;
+  std::string body =
+      "<text x='200' y='90' text-anchor='middle' font-size='10'>";
+  std::vector<Run> reference;
+  for (int i = 0; i < 16; ++i) {
+    body +=
+        "<tspan fill='lime' stroke='red' stroke-width='1'>Aא</tspan>"
+        "<tspan fill='blue'>בB</tspan>";
+    reference.push_back({"Aא", 10, 0xff00ff00});
+    reference.push_back({"בB", 10, 0xff0000ff});
+  }
+  if (!RenderSVG(actual, body + "</text>"))
+    return false;
+  PaintReference(expected, reference, 200, 90, 1);
+  // In the native-order fallback the fill still covers the pen. The blue
+  // (non-outlined) glyphs must be exactly where native bidi placed them.
+  bool saw_blue = false, saw_green = false, saw_red = false;
+  for (int i = 0; i < kWidth * kHeight; ++i) {
+    const auto* a = actual.pixels() + i * 4;
+    const auto* b = expected.pixels() + i * 4;
+    if (b[2] > 180 && (a[2] < 178 || a[2] + 2 < b[2]))
+      return false;
+    saw_blue |= b[2] > 180;
+    saw_green |= a[1] > 128;
+    saw_red |= a[0] > 100;
+  }
+  return saw_blue && saw_green && saw_red;
 }
 
 }  // namespace
@@ -264,6 +351,9 @@ int RunHarmonyTextTests() {
     passed &= SamePixels("invisible text", actual, expected, false);
   }
   passed &= FactoryLifetimeAndReset();
+  passed &= OrderedTextPaints();
+  passed &= OrderedBidiPaints();
+  passed &= BoundedBidiPaints();
   std::printf("TEXT_TESTS_RESULT=%s\n", passed ? "PASS" : "FAIL");
   report += std::string("TEXT_TESTS_RESULT=") + (passed ? "PASS\n" : "FAIL\n");
   return passed ? 0 : 1;

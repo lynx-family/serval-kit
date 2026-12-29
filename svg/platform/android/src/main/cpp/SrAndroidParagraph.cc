@@ -9,9 +9,10 @@ namespace serval {
 namespace svg {
 namespace canvas {
 
-SrAndroidParagraph::SrAndroidParagraph(jobject jParagraphRef,
-                                       SrParagraphStyle paragraph_style)
-    : j_paragraph_(jParagraphRef), paragraph_style_(paragraph_style) {}
+SrAndroidParagraph::SrAndroidParagraph(
+    const android::JavaGlobalRef<jobject>& paragraph,
+    SrParagraphStyle paragraph_style)
+    : j_paragraph_(paragraph), paragraph_style_(paragraph_style) {}
 
 void SrAndroidParagraph::Layout(float max_width) {}
 
@@ -33,7 +34,7 @@ void SrAndroidParagraph::Draw(SrCanvas* canvas, float x, float y) {
   if (!j_make_draw_text) {
     return;
   }
-  jni_env->CallVoidMethod(jni_render, j_make_draw_text, j_paragraph_,
+  jni_env->CallVoidMethod(jni_render, j_make_draw_text, j_paragraph_.Get(),
                           paragraph_style_.text_anchor, x, y);
 }
 

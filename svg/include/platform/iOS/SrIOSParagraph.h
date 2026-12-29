@@ -36,7 +36,7 @@ class ParagraphTK : public Paragraph {
 class ParagraphFactoryTK : public ParagraphFactory {
  public:
   std::unique_ptr<Paragraph> CreateParagraph() override;
-  void PushTextStyle(const SrTextStyle& style) override;
+  void PushTextStyle(const TextRunStyle& style) override;
   void PopTextStyle() override;
   void SetParagraphStyle(SrParagraphStyle&& style) override;
   void AddText(const std::string& text) override;
@@ -44,7 +44,7 @@ class ParagraphFactoryTK : public ParagraphFactory {
   ParagraphFactoryTK();
 
  private:
-  std::deque<SrTextStyle> style_stack_;
+  std::deque<TextRunStyle> style_stack_;
   NSMutableAttributedString* text_;
   CGFloat max_ascent_{0};
   SrParagraphStyle paragraph_style_{SR_SVG_TEXT_ANCHOR_START};

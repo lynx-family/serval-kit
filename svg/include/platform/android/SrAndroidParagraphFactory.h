@@ -16,7 +16,7 @@ namespace svg {
 namespace canvas {
 class SrAndroidParagraphFactory : public ParagraphFactory {
  private:
-  std::deque<SrTextStyle> style_stack_;
+  std::deque<TextRunStyle> style_stack_;
   SrParagraphStyle paragraph_style_;
   android::JavaGlobalRef<jobject> j_paragraph_ref_{};
   const SrCanvas* srCanvas_{nullptr};
@@ -27,7 +27,7 @@ class SrAndroidParagraphFactory : public ParagraphFactory {
 
   std::unique_ptr<Paragraph> CreateParagraph() override;
 
-  void PushTextStyle(const SrTextStyle& style) override;
+  void PushTextStyle(const TextRunStyle& style) override;
 
   void PopTextStyle() override;
 
