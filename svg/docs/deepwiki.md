@@ -114,6 +114,15 @@ Current recognized tags include:
 Tag recognition establishes which nodes can be built. See the support
 matrix for the rendering capabilities of individual platforms.
 
+The matrix generator joins `ElementTag` to both `Make()` and the named
+SMIL factories. All six SMIL elements share `SrSVGAnimation`, but do not
+share a public attribute list: for example, `mpath` supplies a path to
+`animateMotion`, not a timeline of its own. Check target applicability in
+`SrSVGNode::AttributeRuleFor` and frame sampling in `SrSVGDOM::RenderAtTime`.
+Android's `SVGDrawable`, iOS's `SrSVGView`, Harmony's `SvgView.ets` and the
+macOS Skity example's `SVGMetalView` drive the clock; single-frame render
+calls do not. The matrix describes the checked-out version, not older releases.
+
 #### Direct element updates
 
 Use `SrSVGDOM::make` for XML or `MakeEmpty` for a new viewport. Both use
@@ -748,6 +757,7 @@ Useful commands from repo root:
 ```bash
 python3 svg/tools/svg_support_audit.py audit-matrix --output svg/docs/audit-matrix.json
 python3 svg/tools/svg_support_audit.py matrix --output svg/docs/support-matrix.json
+python3 svg/tools/test_svg_smil_support_audit.py
 python3 svg/tools/svg_support_audit.py analyze --svg-file svg/test_cases/basic_shapes.svg --platform all
 python3 svg/tools/svg_support_audit.py analyze --profile audit --svg-file path/to/input.svg --platform harmony
 ```

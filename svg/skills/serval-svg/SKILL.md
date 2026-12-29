@@ -38,12 +38,14 @@ This skill should answer:
 
 ## Response Rules
 
-- Start from `support-matrix.json`.
+- Start from the `support-matrix.json` for the SDK version in use.
 - Do not load or cite `deepwiki.md` for normal support answers.
 - Do not explain parser internals, render internals, or backend source files.
 - Treat unlisted tags and unlisted attributes as unsupported unless the public
   contract says otherwise.
 - If support is partial, say so plainly.
+- For SMIL, check the target attribute and timing as well as the tag. Distinguish
+  an animated view from a static export; a snapshot does not demonstrate playback.
 - If platform support differs, say so plainly.
 - The host controls root output size. A nested SVG defaults to 100% on each
   missing axis. Without a viewBox its resolved size determines percentages.

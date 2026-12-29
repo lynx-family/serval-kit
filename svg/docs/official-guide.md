@@ -12,7 +12,7 @@
 - 已实现与有限实现的 SVG 能力
 - 已知限制与使用建议
 
-如果你需要按组件接口、标签、属性、平台差异进行查表，建议同时阅读 `svg/docs/reference.md`。
+如果要确认某个标签或属性在哪些平台可用，请查阅**所用版本**的[公开支持矩阵](support-matrix.json)。
 
 ### 1.1 适用场景
 
@@ -29,7 +29,7 @@
 
 - 依赖复杂滤镜链、混合模式、完整 CSS 布局语义的 SVG
 - 强依赖文本排版一致性、字距、描边文本等高级文本能力的素材
-- 需要完整网络图片、外链资源、脚本、动画驱动的 SVG
+- 需要完整网络图片、外链资源、脚本或浏览器事件驱动动画的 SVG
 - 未经素材治理、来源复杂且无法建立回归样例的动态 SVG 输入
 
 ## 2. 核心能力
@@ -64,6 +64,7 @@ ServalSVG 当前重点覆盖以下能力：
 | `clipPath` / `mask` | 支持 | 支持 | 支持 | 支持 |
 | `image` | 支持，需宿主图片提供者 | 支持，需宿主图片回调 | 支持，需通过 controller 注入 `imageFetcher` | 支持，需宿主图片回调 |
 | `text` / `tspan` | 有实现，属性有限 | 有实现，属性有限 | 基础文本与嵌套样式 | 基础文本与嵌套样式 |
+| 声明式动画（SMIL） | 部分支持 | 部分支持 | 部分支持 | 部分支持 |
 | `filter` / `fe*` | 有限支持 | 有限支持 | 有限支持 | 有限支持 |
 
 说明：
@@ -71,6 +72,7 @@ ServalSVG 当前重点覆盖以下能力：
 - `<use>` 的真实渲染通过节点展开完成，不依赖各平台的 `DrawUse()`；各平台 `DrawUse()` 目前都是空实现。`<use>` 不支持引用 `<svg>` 节点。
 - Harmony 的 `<image>` 渲染链路已经打通，但公开 `SvgView` 组件本身没有暴露 `imageFetcher` 入参；如果要用 `<image>`，应走 `SvgRenderNodeController.setImageFetcher(...)`。
 - Harmony 和 Skity 都支持基础文本、中文混排、基线定位、`text-anchor` 和嵌套 `tspan` 样式。Skity 的字体回退依赖宿主字体环境。
+- 例如，太阳旋转和雨滴平移可用 `<animateTransform type="rotate">` / `type="translate"`，闪电明暗可用图形上的 `<animate attributeName="opacity">`。播放需要宿主推进时间并重绘；导出静态图片只会得到一帧。不要依赖 `begin="click"` 等浏览器事件。
 - `filter` 与 `feGaussianBlur`、`feOffset`、`feColorMatrix`、`feComposite`、`feBlend`、`feFlood` 在解析层都能识别；当前四端只保证线性 `SourceGraphic` 链路中的有限模型，复杂 filter graph、分叉输入、`input2` 组合与完整 W3C 滤镜图仍未完整支持。
 
 ### 3.1 平台选型建议
@@ -106,6 +108,7 @@ ServalSVG 当前重点覆盖以下能力：
 - `image`
 - `text`
 - `tspan`
+- `animate`、`animateTransform`、`animateColor`、`animateMotion`、`mpath`、`set`
 - `filter`
 - `feGaussianBlur`
 - `feOffset`
