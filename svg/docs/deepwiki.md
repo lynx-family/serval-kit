@@ -135,8 +135,19 @@ keeps the node pointer as its identity. An SVG ID can change or disappear.
   `RemoveChild` returns ownership and disconnects references immediately.
   When the parent is removed first, remove its descendants individually.
 - Apply individual declarations using `SetAttribute` and `RemoveAttribute`.
-  The XML loader keeps its existing source order for inline style and
-  presentation attributes. A parsed inline value can become an animation
+  The XML loader decodes built-in and numeric character references once before
+  passing attribute values to typed setters or the inline declaration parser.
+  Inline style follows presentation attributes irrespective of XML order.
+  Ordinary declarations are applied in source order. `!important` is not
+  supported: the whole declaration is ignored and reported by the analyzer.
+  Neither an unsupported priority nor an invalid value replaces a valid base.
+  Quotes and balanced functions protect embedded semicolons and `!`; comments
+  outside strings separate tokens. The analyzer reports individual declarations,
+  including overridden ones, not just the effective style. XML-only attributes
+  such as `id`, `href` and `viewBox` are not CSS properties. The legacy
+  `patternUnits` inline spelling on `pattern` remains a loader compatibility
+  exception, not part of the published CSS surface.
+  A parsed inline value can become an animation
   base. Whole `style` edits are unsupported. Use `SetComputedColor` for a
   computed ARGB value and `std::nullopt` to clear it. Event delivery belongs
   to the host. Canvas callbacks can read the borrowed `current_node`.
@@ -398,7 +409,7 @@ Strengths:
 Current gaps:
 
 - basic text and nested tspan use NativeDrawing typography with system fonts
-- textPath, per-character positions, text stroke, and per-span transforms are not implemented
+- textPath, per-character positions, and per-span transforms are not implemented
 - filters are disabled because the Harmony backend does not override
   `SupportsFilters()`
 
@@ -586,6 +597,29 @@ Because text goes through paragraph bridges instead of shape stroking/filling:
 
 - solid fill, currentColor, font size, x/y, and text-anchor are supported by the text bridges
 - nested tspan inherits fill, color, font size, and fill-opacity without resetting unspecified properties
+- Font weight, slant and local family lists follow the rendering parent across
+  `use` and the enclosing run inside `tspan`. Relative weights use the
+  parent's computed value. Inline declarations override presentation attributes
+  independent of XML order. The public and audit analyzers inspect properties
+  inside `style` individually; neither is a full CSS validator.
+- Fill and solid stroke are paints on each text run, not two paragraph-wide
+  passes: a later tspan can cover the outline of an earlier one. The line
+  retains one anchor and baseline, inside one element opacity layer. Stroke width is in SVG
+  user units (UIKit takes a percentage of font size). A text or tspan resolves
+  its own stroke-width after its font-size, even if the stroke paint is `none`;
+  descendants inherit the computed width until they specify a new one.
+  Android matches family names before applying weight/slant. Unknown names
+  are compared with the fallback of Android's named-family lookup, not with
+  the `Typeface.DEFAULT` constant, which can differ on OEM devices.
+  Before API 23, draw the layout on the real Canvas. A stroke-only run uses a pen;
+  a two-color run keeps its fill instead of forwarding private `drawTextRun` calls.
+  On Harmony API 12, ordered layers keep every span in the line for shaping and
+  bidi, making the other spans transparent rather than drawing substrings at
+  selection-box coordinates. Simple lines use one native paragraph. Complex
+  lines that exceed the 32-layer budget use native pen-before-brush order to
+  bound repeated work without dropping text, outlines or shaping context.
+  The C++ paragraph style
+  owns its family list; the shared C parser types are unchanged.
 - whole-text opacity uses an opacity layer; fill-opacity is applied once to each run's color alpha
 - generic shape-style attributes on text are not a good proxy for text support
 - Harmony uses NativeDrawing's alphabetic baseline and measured line width for SVG positioning
@@ -597,7 +631,8 @@ Because text goes through paragraph bridges instead of shape stroking/filling:
   fill-opacity depends on the linked Skity version.
 - Skity's code-point-to-glyph mapping has limitations for complex-script
   shaping, bidirectional text, and multi-code-point emoji sequences.
-- `textPath`, text stroke, and per-span opacity and transforms remain unsupported
+- `textPath`, paint-server strokes, custom text stroke caps/joins/dashes,
+  and per-span opacity and transforms remain unsupported
 - `svg/testing/skity/text_runner.mm` checks text pixels on the software and
   Metal canvases for baselines, anchors, nested styles, CJK and emoji
   fallback, and opacity.

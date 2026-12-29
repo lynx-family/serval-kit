@@ -13,14 +13,15 @@ namespace svg {
 namespace canvas {
 class SrAndroidParagraph : public serval::svg::canvas::Paragraph {
  public:
-  SrAndroidParagraph(jobject jParagraphRef, SrParagraphStyle paragraph_style);
+  SrAndroidParagraph(const android::JavaGlobalRef<jobject>& paragraph,
+                     SrParagraphStyle paragraph_style);
   ~SrAndroidParagraph() = default;
 
   void Layout(float max_width) override;
 
   void Draw(serval::svg::canvas::SrCanvas* canvas, float x, float y) override;
 
-  jobject j_paragraph_;
+  android::JavaGlobalRef<jobject> j_paragraph_;
   SrParagraphStyle paragraph_style_;
 };
 

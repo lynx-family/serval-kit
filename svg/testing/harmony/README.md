@@ -5,6 +5,9 @@ and compare it with independently constructed native typography using the same
 system fonts. This checks SVG positioning and style semantics without assuming
 identical glyphs across operating systems.
 
+The outlined Latin/Hebrew case checks a logical `tspan` whose glyphs are
+not visually adjacent, against three full-line native paint passes.
+
 Cases cover alphabetic baselines, start/middle/end anchors, Chinese/English
 mixed text, nested tspan style restoration, currentColor (including the host
 default), fill-opacity inheritance, inline style, transform and whole-text

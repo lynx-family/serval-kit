@@ -3,6 +3,8 @@
 // LICENSE file in the root directory of this source tree.
 
 #include "platform/iOS/SrIOSParagraph.h"
+#include <algorithm>
+#include <cmath>
 #include "platform/iOS/SrIOSCanvas.h"
 #include "platform/iOS/SrIOSColorUtils.h"
 
@@ -19,7 +21,7 @@ ParagraphFactoryTK::ParagraphFactoryTK() {
   Reset();
 }
 
-void ParagraphFactoryTK::PushTextStyle(const SrTextStyle& style) {
+void ParagraphFactoryTK::PushTextStyle(const TextRunStyle& style) {
   style_stack_.push_back(style);
 }
 
@@ -34,8 +36,50 @@ void ParagraphFactoryTK::SetParagraphStyle(SrParagraphStyle&& style) {
 void ParagraphFactoryTK::AddText(const std::string& text) {
   NSMutableDictionary* attribute = [[NSMutableDictionary alloc] init];
 
-  const SrTextStyle& style = style_stack_.back();
-  UIFont* font = [UIFont systemFontOfSize:style.font_size];
+  const auto& style = style_stack_.back();
+  const UIFontWeight weights[] = {
+      UIFontWeightUltraLight, UIFontWeightThin,   UIFontWeightLight,
+      UIFontWeightRegular,    UIFontWeightMedium, UIFontWeightSemibold,
+      UIFontWeightBold,       UIFontWeightHeavy,  UIFontWeightBlack};
+  const auto weight =
+      weights[std::clamp<long>(std::lround(style.weight / 100), 1, 9) - 1];
+  UIFont* font = [UIFont systemFontOfSize:style.font_size weight:weight];
+  for (const auto& name : style.families) {
+    NSString* family = [NSString stringWithUTF8String:name.c_str()];
+    if ([family isEqualToString:@"sans-serif"] ||
+        [family isEqualToString:@"system-ui"])
+      break;
+    if ([family isEqualToString:@"serif"])
+      family = @"Times New Roman";
+    if ([family isEqualToString:@"monospace"])
+      family = @"Menlo";
+    if (!family || ![UIFont fontNamesForFamilyName:family].count)
+      continue;
+    UIFontDescriptor* descriptor =
+        [UIFontDescriptor fontDescriptorWithFontAttributes:@{
+          UIFontDescriptorFamilyAttribute: family,
+          UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(weight)}
+        }];
+    font = [UIFont fontWithDescriptor:descriptor size:style.font_size] ?: font;
+    break;
+  }
+  if (style.italic) {
+    auto* desc = [font.fontDescriptor
+        fontDescriptorWithSymbolicTraits:font.fontDescriptor.symbolicTraits |
+                                         UIFontDescriptorTraitItalic];
+    if (desc)
+      font = [UIFont fontWithDescriptor:desc size:style.font_size];
+    else
+      attribute[NSObliquenessAttributeName] = @0.2;
+  }
+  if (style.outline_width > 0) {
+    // Negative: fill then stroke. Positive: outline only. Both use % of em.
+    attribute[NSStrokeWidthAttributeName] =
+        @(((style.color >> 24) ? -100.0 : 100.0) * style.outline_width /
+          style.font_size);
+    attribute[NSStrokeColorAttributeName] =
+        ios::SrIOSColorUtils::UIColorFromARGB(style.outline_color);
+  }
   [attribute setObject:ios::SrIOSColorUtils::UIColorFromARGB(style.color)
                 forKey:NSForegroundColorAttributeName];
   [attribute setObject:font forKey:NSFontAttributeName];
@@ -89,7 +133,7 @@ void ParagraphFactoryTK::Reset() {
   max_ascent_ = 0;
   paragraph_style_ = {SR_SVG_TEXT_ANCHOR_START};
   style_stack_.clear();
-  style_stack_.emplace_back((SrTextStyle){NSVG_RGB(0, 0, 0), 14.f});
+  style_stack_.push_back({NSVG_RGB(0, 0, 0), 14.f});
 }
 
 }  // namespace canvas

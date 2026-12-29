@@ -17,12 +17,19 @@ namespace {
 
 class SystemFontFallback final : public ::skity::TypefaceDelegate {
  public:
-  explicit SystemFontFallback(::skity::FontManager& fonts) : fonts_(fonts) {}
+  SystemFontFallback(
+      ::skity::FontManager& fonts,
+      const std::vector<std::shared_ptr<::skity::Typeface>>& faces)
+      : fonts_(fonts), faces_(faces) {}
 
   std::shared_ptr<::skity::Typeface> Fallback(
       ::skity::Unichar character, const ::skity::Paint& paint) override {
     auto [entry, inserted] = matches_.try_emplace(character);
     if (inserted) {
+      for (const auto& face : faces_) {
+        if (face->UnicharToGlyph(character))
+          return entry->second = face;
+      }
       entry->second = fonts_.MatchFamilyStyleCharacter(
           nullptr, paint.GetTypeface()->GetFontStyle(), nullptr, 0, character);
     }
@@ -36,6 +43,7 @@ class SystemFontFallback final : public ::skity::TypefaceDelegate {
 
  private:
   ::skity::FontManager& fonts_;
+  const std::vector<std::shared_ptr<::skity::Typeface>>& faces_;
   std::unordered_map<::skity::Unichar, std::shared_ptr<::skity::Typeface>>
       matches_;
 };
@@ -61,7 +69,6 @@ void SrSkityParagraph::Layout(float /*max_width*/) {
     return;
   }
 
-  SystemFontFallback fallback(*fonts);
   ::skity::TextBlobBuilder builder;
   std::vector<float> advances;
   for (const auto& run : text_) {
@@ -70,7 +77,29 @@ void SrSkityParagraph::Layout(float /*max_width*/) {
     paint.SetFillColor(run.style.color);
     paint.SetAntiAlias(true);
     paint.SetTextSize(run.style.font_size);
-    paint.SetTypeface(typeface);
+    const ::skity::FontStyle style(
+        std::lround(run.style.weight), ::skity::FontStyle::kNormal_Width,
+        run.style.italic ? ::skity::FontStyle::kItalic_Slant
+                         : ::skity::FontStyle::kUpright_Slant);
+    std::vector<std::shared_ptr<::skity::Typeface>> faces;
+    for (const auto& name : run.style.families) {
+      // Some managers return the default family for an absent name when
+      // enumerating a style set. Request an explicit match first.
+      if (auto named = fonts->MatchFamilyStyle(name.c_str(), style)) {
+        auto face = fonts->MatchFamily(name.c_str())->MatchStyle(style);
+        faces.push_back(face ? std::move(face) : std::move(named));
+      }
+    }
+    auto face = faces.empty() ? typeface : faces.front();
+    if (faces.empty() && (run.style.weight != 400 || run.style.italic))
+      if (auto styled =
+              fonts
+                  ->MatchFamily(
+                      typeface->GetFontDescriptor().family_name.c_str())
+                  ->MatchStyle(style))
+        face = std::move(styled);
+    paint.SetTypeface(face);
+    SystemFontFallback fallback(*fonts, faces);
     auto blob = builder.BuildTextBlob(run.text.c_str(), paint, &fallback);
     if (!blob || blob->GetTextRun().empty()) {
       continue;
@@ -93,6 +122,12 @@ void SrSkityParagraph::Layout(float /*max_width*/) {
       return;
     }
     if (paint.GetAlpha() != 0) {
+      draw_runs_.push_back({blob, paint, width_});
+    }
+    if (run.style.outline_width > 0) {
+      paint.SetStyle(::skity::Paint::kStroke_Style);
+      paint.SetStrokeWidth(run.style.outline_width);
+      paint.SetStrokeColor(run.style.outline_color);
       draw_runs_.push_back({std::move(blob), std::move(paint), width_});
     }
     width_ = end;
@@ -119,7 +154,7 @@ std::unique_ptr<Paragraph> SrSkityParagraphFactory::CreateParagraph() {
   return std::make_unique<SrSkityParagraph>(text_, paragraph_style_);
 }
 
-void SrSkityParagraphFactory::PushTextStyle(const SrTextStyle& style) {
+void SrSkityParagraphFactory::PushTextStyle(const TextRunStyle& style) {
   style_stack_.push_back(style);
 }
 

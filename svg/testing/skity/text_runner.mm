@@ -20,7 +20,7 @@
 namespace {
 
 constexpr int kWidth = 200;
-constexpr int kHeight = 272;
+constexpr int kHeight = 600;
 constexpr std::string_view kSVG = R"SVG(
 <svg xmlns="http://www.w3.org/2000/svg">
   <text x="100" y="35" font-size="32" fill="red" xml:space="preserve">Ag  </text>
@@ -33,6 +33,21 @@ constexpr std::string_view kSVG = R"SVG(
   <text x="12" y="260" font-size="28">🍌</text>
   <text x="72" y="260" font-size="28" opacity=".5">🍌</text>
   <text x="132" y="260" font-size="28" fill="none">🍌</text>
+  <text x="12" y="303" font-size="32">HHH</text>
+  <text x="12" y="341" font-size="32" font-weight="bold">HHH</text>
+  <text x="12" y="379" font-size="32" fill="none" stroke="red" stroke-width="1">HHH</text>
+  <text x="110" y="379" font-size="32" fill="blue" stroke="red" stroke-width="1">HHH</text>
+  <text x="12" y="417" font-family="monospace" font-size="30">Mix</text>
+  <text x="92" y="417" style="font-family:'Serval Missing Face', monospace; font-size:30">Mix</text>
+  <text x="12" y="457" font-family="serif" font-size="30">Mix</text>
+  <text x="92" y="457" font-family="serif" font-style="italic" font-size="30">Mix</text>
+  <g font-family="monospace">
+    <text x="50" y="512" text-anchor="middle" font-size="40"><tspan fill="lime" stroke="red" stroke-width="18">H</tspan><tspan fill="blue">H</tspan></text>
+    <text x="150" y="512" text-anchor="middle" font-size="40"><tspan fill="lime" stroke="red" stroke-width="18">H</tspan><tspan fill="none">H</tspan></text>
+    <text x="150" y="512" text-anchor="middle" font-size="40"><tspan fill="none">H</tspan><tspan fill="blue">H</tspan></text>
+  </g>
+  <text x="10" y="580" font-size="20" fill="none" stroke="red" stroke-width=".1em"><tspan font-size="50">HH</tspan></text>
+  <text x="110" y="580" font-size="50" fill="none" stroke="red" stroke-width="2">HH</text>
 </svg>
 )SVG";
 
@@ -136,6 +151,60 @@ void CheckText(const skity::Pixmap& pixels, float advance) {
         "whole-text opacity applies to emoji");
   Check(MaxAlpha(pixels, 120, 224, kWidth, 272) == 0,
         "fill-none emoji stays invisible");
+  auto alphaSum = [&](int top, int bottom) {
+    unsigned sum = 0;
+    for (int y = top; y < bottom; ++y)
+      for (int x = 0; x < 100; ++x)
+        sum += pixels.Addr8(x, y)[3];
+    return sum;
+  };
+  const auto normal = alphaSum(272, 308);
+  Check(normal && alphaSum(310, 346) > normal,
+        "bold has more ink than regular");
+  const auto outlined = alphaSum(348, 384);
+  Check(outlined && outlined < normal,
+        "stroke-only outlines do not fill glyph interiors");
+  const auto redOutline = FindInk(pixels, 348, 384, 0);
+  const auto blueFill = FindInk(pixels, 348, 384, 2);
+  Check(redOutline.left < 100 && redOutline.right > 110 && blueFill.left >= 110,
+        "visible red outline with and without a blue fill");
+  auto different = [&](int left, int top, int dx, int dy) {
+    for (int y = top; y < top + 36; ++y)
+      for (int x = left; x < left + 76; ++x)
+        if (pixels.Addr8(x, y)[3] != pixels.Addr8(x + dx, y + dy)[3])
+          return true;
+    return false;
+  };
+  Check(!different(6, 386, 80, 0),
+        "missing first family falls back to monospace");
+  Check(different(6, 386, 0, 40),
+        "serif and monospace select different glyphs");
+  Check(different(6, 426, 80, 0), "italic and regular select different glyphs");
+  // Right: an independent layering oracle using two complete anchored lines.
+  // Both keep the hidden H's advance; later blue ink must cover earlier red.
+  int visible = 0;
+  for (int y = 466; y < 532; ++y) {
+    for (int x = 0; x < 100; ++x) {
+      const auto* actual = pixels.Addr8(x, y);
+      const auto* control = pixels.Addr8(x + 100, y);
+      visible += actual[3] > 128;
+      for (int c = 0; c < 4; ++c)
+        Check(std::abs(int(actual[c]) - int(control[c])) <= 2,
+              "later tspan fill covers the previous outline");
+    }
+  }
+  Check(visible > 200, "overlap fixture drew text");
+  int outline_ink = 0;
+  for (int y = 532; y < kHeight; ++y) {
+    for (int x = 0; x < 100; ++x) {
+      const int actual = pixels.Addr8(x, y)[3];
+      const int control = pixels.Addr8(x + 100, y)[3];
+      Check(std::abs(actual - control) <= 2,
+            "inherited .1em at 20px matches a 2px outline at 50px");
+      outline_ink += actual > 128;
+    }
+  }
+  Check(outline_ink > 100, "relative stroke fixture drew glyph outlines");
 }
 
 }  // namespace

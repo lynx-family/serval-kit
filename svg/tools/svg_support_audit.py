@@ -33,6 +33,7 @@ EXAMPLE_DIRS = [ROOT / "examples", ROOT / "test_cases"]
 PLATFORMS = ("android", "ios", "harmony", "skity")
 PUBLIC_PLATFORM_STATUS = {"full": "supported", "partial": "partial", "none": "unsupported"}
 ANALYSIS_IGNORED_ATTRS = {"version"}
+INLINE_PRIORITY_CAVEAT = "Inline CSS does not support !important. Declarations marked !important are ignored; other declarations still apply."
 PUBLIC_TEXT_REPLACEMENTS = OrderedDict(
     [
         (
@@ -58,10 +59,6 @@ PUBLIC_TEXT_REPLACEMENTS = OrderedDict(
         (
             "Image supplies rectangular bounds through AsPath(); transformed clipping combinations need broader coverage.",
             "Images supply rectangular clipping bounds; transformed clipping combinations need broader coverage.",
-        ),
-        (
-            "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-            "Current text support mainly covers fill color and font size.",
         ),
         (
             "Text color is not multiplied through the generic SrSVGShape opacity pipeline.",
@@ -180,6 +177,22 @@ GRAPHIC_ATTRS = [
 MARKER_ATTRS = ["marker", "marker-start", "marker-mid", "marker-end"]
 SHAPE_ATTRS = ordered_merge(GRAPHIC_ATTRS, ["fill-rule", "vector-effect"], MARKER_ATTRS)
 GROUP_ATTRS = ordered_merge(GRAPHIC_ATTRS, MARKER_ATTRS)
+# Keep the CSS surface distinct from XML attributes such as id, href and
+# viewBox. The parity test compares this inventory with the native dispatcher.
+INLINE_PROPERTIES = (set(GRAPHIC_ATTRS) - {"id", "style"}) | set(MARKER_ATTRS) | set("""
+    clip-rule cx cy fill-rule flood-color flood-opacity font-family font-size
+    font-style font-weight height mask-type overflow r rx ry stop-color
+    stop-opacity text-anchor transform-box transform-origin vector-effect width x y
+""".split())
+FONT_LIMITS = OrderedDict([
+    ("font-weight", "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold."),
+    ("font-style", "Supports normal, italic and oblique (as italic), not oblique angles."),
+    ("font-family", "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading."),
+])
+TEXT_PAINT_LIMITS = OrderedDict([
+    *FONT_LIMITS.items(),
+    ("stroke", "Solid color, currentColor or none on outline glyphs; gradient/pattern strokes and color emoji outlines are not supported. Before Android API 23, a run with different visible fill and outline colors draws the fill only. Harmony uses native paint order for lines that exceed its ordered-paint budget."),
+])
 LINE_GEOMETRY_ATTRS = ["x1", "y1", "x2", "y2"]
 RECT_GEOMETRY_ATTRS = ["x", "y", "rx", "ry", "width", "height"]
 CIRCLE_GEOMETRY_ATTRS = ["cx", "cy", "r"]
@@ -294,6 +307,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 ),
                 partial_attributes=OrderedDict(
                     [
+                        *FONT_LIMITS.items(),
                         (
                             "width",
                             "The host controls root output size. Nested svg width resolves against the parent user space and defaults to 100%.",
@@ -334,6 +348,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 supported_attributes=list(GROUP_ATTRS),
                 partial_attributes=OrderedDict(
                     [
+                        *FONT_LIMITS.items(),
                         (
                             "opacity",
                             "Group opacity is inherited into children instead of using isolated group compositing.",
@@ -580,7 +595,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 supported_attributes=ordered_merge(SHAPE_ATTRS, PATH_ATTRS),
                 partial_attributes=OrderedDict(),
                 parsed_but_not_rendered_attributes=OrderedDict(),
-                notes=[],
+                notes=["Supply path data via the XML d attribute, not the CSS d property."],
                 source_files=[
                     "svg/src/parser/SrSVGDOM.cc",
                     "svg/src/element/SrSVGPath.cc",
@@ -625,7 +640,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     ],
                     MARKER_ATTRS,
                 ),
-                partial_attributes=OrderedDict(),
+                partial_attributes=FONT_LIMITS.copy(),
                 parsed_but_not_rendered_attributes=OrderedDict(
                     [
                         (
@@ -753,41 +768,14 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     "style",
                     "opacity",
                     "fill-opacity",
+                    "stroke-width",
+                    "stroke-opacity",
                 ],
-                partial_attributes=OrderedDict(
-                    [
-                        (
-                            "style",
-                            "Inline style is only meaningful for the limited text properties that the paragraph bridge consumes.",
-                        )
-                    ]
-                ),
+                partial_attributes=TEXT_PAINT_LIMITS.copy(),
                 parsed_but_not_rendered_attributes=OrderedDict(
                     [
-                        (
-                            "stroke",
-                            "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-                        ),
-                        (
-                            "stroke-width",
-                            "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-                        ),
-                        (
-                            "stroke-linecap",
-                            "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-                        ),
-                        (
-                            "stroke-linejoin",
-                            "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-                        ),
-                        (
-                            "stroke-dasharray",
-                            "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-                        ),
-                        (
-                            "stroke-dashoffset",
-                            "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-                        ),
+                        *((key, "Custom stroke caps, joins and dashes are not applied to text.")
+                          for key in ("stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset")),
                         (
                             "clip-path",
                             "Text does not provide a real AsPath() implementation for clip-path geometry.",
@@ -832,25 +820,18 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     "font-size",
                     "style",
                     "fill-opacity",
+                    "stroke-width",
+                    "stroke-opacity",
                 ],
-                partial_attributes=OrderedDict(
-                    [
-                        (
-                            "style",
-                            "Inline style is only meaningful for the limited text properties that the paragraph bridge consumes.",
-                        )
-                    ]
-                ),
+                partial_attributes=TEXT_PAINT_LIMITS.copy(),
                 parsed_but_not_rendered_attributes=OrderedDict(
                     [
                         (
                             "transform",
                             "TSpan inherits generic node parsing but the paragraph builder does not apply per-span transforms.",
                         ),
-                        (
-                            "stroke",
-                            "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-                        ),
+                        *((key, "Custom stroke caps, joins and dashes are not applied to text.")
+                          for key in ("stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset")),
                         (
                             "opacity",
                             "Current text rendering does not apply the generic opacity pipeline per span.",
@@ -1590,7 +1571,7 @@ def build_audit_matrix() -> OrderedDict[str, object]:
                             "skity",
                             [
                                 "Core shapes, gradients, masks, clip paths, and image rendering are implemented.",
-                                "Single-line paragraphs draw Skity text blobs with system font fallback; complex shaping and bidirectional layout are limited.",
+                                "Single-line paragraphs draw Skity text blobs with system font fallback and solid glyph outlines; complex shaping and bidirectional layout are limited.",
                                 "Filter execution consumes the shared FilterModel but is limited to supported single-input linear chains.",
                             ],
                         ),
@@ -1601,6 +1582,7 @@ def build_audit_matrix() -> OrderedDict[str, object]:
                 "global_notes",
                 [
                     "Inline style support is property-by-property. A style declaration only works when its property is parsed by the receiving node.",
+                    INLINE_PRIORITY_CAVEAT,
                     "A tag being recognized by the parser does not imply full spec support.",
                     "The repository currently relies more on sample SVG assets than on engine-level unit tests for SVG behavior.",
                 ],
@@ -1629,6 +1611,7 @@ def public_tag_support(tag_info: OrderedDict[str, object]) -> str:
 def public_global_caveats() -> list[str]:
     return [
         "Only the tags and attributes listed here are part of the public support contract.",
+        INLINE_PRIORITY_CAVEAT,
         "Unlisted attributes should be treated as unsupported until the expert workflow audits and publishes them.",
         "Platform differences are part of the support answer. Do not collapse them into a single optimistic claim.",
     ]
@@ -1755,6 +1738,132 @@ def canonicalize_tag(tag_name: str) -> str:
     return tag_name
 
 
+def inline_properties(style: str):
+    """Keep a top-level priority flag for diagnostics; quoted/function content is data."""
+    chars, closers = [], []
+    quote, colon, bang, invalid = "", -1, -1, False
+    i = 0
+    while i <= len(style):
+        char = style[i] if i < len(style) else ";"
+        i += 1
+        if char == "\\" and i < len(style):
+            chars.extend((char, style[i]))
+            i += 1
+            continue
+        elif quote:
+            if char == quote:
+                quote = ""
+            elif char in "\r\n\f":
+                quote, invalid = "", True
+        elif char == "/" and style[i:i+1] == "*":
+            end = style.find("*/", i + 1)
+            chars.append(" ")
+            i = len(style) if end == -1 else end + 2
+            continue
+        elif char in "\"'":
+            quote = char
+        elif char in "([{":
+            closers.append({"(": ")", "[": "]", "{": "}"}[char])
+        elif char in ")]}":
+            if closers and char == closers[-1]:
+                closers.pop()
+            else:
+                invalid = True
+        elif not closers:
+            if char == ";":
+                item = "".join(chars)
+                if not invalid and colon >= 0 and (bang < 0 or
+                        (bang > colon and item[bang+1:].strip().lower() == "important")):
+                    name = item[:colon].strip()
+                    value = item[colon+1:bang if bang >= 0 else None].strip()
+                    if name and value:
+                        yield name, value, bang >= 0
+                chars.clear()
+                colon, bang, invalid = -1, -1, False
+                continue
+            if char == ":" and colon == -1:
+                colon = len(chars)
+            elif char == "!":
+                if bang != -1:
+                    invalid = True
+                bang = len(chars)
+        chars.append(char)
+
+
+def attribute_sources(element):
+    for raw, value in element.attrib.items():
+        name = canonicalize_attr_name(raw)
+        yield name, value, False, False
+        if raw == "style":
+            for prop, css_value, important in inline_properties(value):
+                yield prop, css_value, True, important
+
+
+_FAMILY_IDENT = re.compile(r"(?:--|-?(?:[a-zA-Z_]|[^\x00-\x7f]))(?:[a-zA-Z0-9_-]|[^\x00-\x7f])*")
+_FAMILY_STRING = re.compile(r"'(?:\\.|[^'\\\r\n\f])+'|" r'"(?:\\.|[^"\\\r\n\f])+"')
+_WIDE_VALUES = {"inherit", "initial", "unset", "revert", "revert-layer", "default"}
+
+
+def valid_font_families(value: str) -> bool:
+    pos = 0
+    while pos < len(value):
+        string = _FAMILY_STRING.match(value, pos)
+        if string:
+            pos = string.end()
+        else:
+            while True:
+                word = _FAMILY_IDENT.match(value, pos)
+                if not word or word.group().lower() in _WIDE_VALUES:
+                    return False
+                pos = word.end()
+                while pos < len(value) and value[pos] in " \t\r\n\f":
+                    pos += 1
+                if pos == len(value) or value[pos] == ",":
+                    break
+        while pos < len(value) and value[pos] in " \t\r\n\f":
+            pos += 1
+        if pos == len(value):
+            return True
+        if value[pos] != ",":
+            return False
+        pos += 1
+        while pos < len(value) and value[pos] in " \t\r\n\f":
+            pos += 1
+    return False
+
+
+def check_text_value(tag, name, value):
+    if tag not in ("text", "tspan", "g", "svg", "use"):
+        return None
+    token = value.strip().lower()
+    if name == "font-family" and token not in {"inherit", "initial", "unset"} and not valid_font_families(value.strip()):
+        return "Expected quoted family names or CSS identifiers in a comma-separated list."
+    if name == "font-style" and token not in {"normal", "italic", "oblique", "inherit", "initial", "unset"}:
+        return "Expected normal, italic or oblique (without an angle)."
+    if name == "font-weight":
+        if token in ("bold", "normal", "lighter", "bolder", "inherit", "initial", "unset"):
+            return None
+        if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:e[+-]?[0-9]+)?", token) or not 1 <= float(token) <= 1000:
+            return "Expected a font weight from 1 to 1000 or a supported keyword."
+    if tag in ("text", "tspan") and name == "stroke" and value.strip().startswith("url("):
+        return "Text outlines do not support paint servers."
+    return None
+
+
+def check_inline_surface(tag, name, important):
+    if important:
+        return dict(severity="warning", kind="unsupported-style-priority", tag=tag,
+                    attribute=name, source="style",
+                    message="!important is not supported; this declaration is ignored.")
+    if name in INLINE_PROPERTIES:
+        return None
+    reason = ("Accepted only as a legacy pattern attribute, not a CSS property."
+              if tag == "pattern" and name == "patternUnits" else
+              f"{name} is not a supported inline CSS property on <{tag}>.")
+    return dict(severity="warning", kind="unsupported-style-property", tag=tag,
+                attribute=name, source="style", message=reason)
+
+
 def read_svg_text(args: argparse.Namespace) -> str:
     if args.svg_file:
         if args.svg_file == "-":
@@ -1864,8 +1973,19 @@ def analyze_audit_svg(matrix: OrderedDict[str, object], svg_text: str, platform:
         partial = tag_info["attributes"]["partial"]
         parsed_not_rendered = tag_info["attributes"]["parsed_but_not_rendered"]
 
-        for attr_name in attr_names:
-            if attr_name in partial:
+        for attr_name, value, inline, important in attribute_sources(element):
+            if inline:
+                attr_name = attr_name if attr_name == "patternUnits" else attr_name.lower()
+                finding = check_inline_surface(tag_name, attr_name, important)
+                if finding:
+                    issues.append(finding)
+                    continue
+            issue_count = len(issues)
+            problem = check_text_value(tag_name, attr_name, value)
+            if problem:
+                issues.append(dict(severity="warning", kind="unsupported-value", tag=tag_name,
+                                   attribute=attr_name, message=problem))
+            elif attr_name in partial:
                 issues.append(
                     OrderedDict(
                         [
@@ -1904,6 +2024,9 @@ def analyze_audit_svg(matrix: OrderedDict[str, object], svg_text: str, platform:
                         ]
                     )
                 )
+
+            if inline and len(issues) > issue_count:
+                issues[-1]["source"] = "style"
 
         elements.append(element_summary)
 
@@ -1995,10 +2118,21 @@ def analyze_support_svg(matrix: OrderedDict[str, object], svg_text: str, platfor
         partial = tag_info["partially_supported_attributes"]
         unsupported = tag_info["unsupported_attributes"]
 
-        for attr_name in attr_names:
+        for attr_name, value, inline, important in attribute_sources(element):
+            if inline:
+                attr_name = attr_name if attr_name == "patternUnits" else attr_name.lower()
+                finding = check_inline_surface(tag_name, attr_name, important)
+                if finding:
+                    issues.append(finding)
+                    continue
             if attr_name in ANALYSIS_IGNORED_ATTRS:
                 continue
-            if attr_name in partial:
+            issue_count = len(issues)
+            problem = check_text_value(tag_name, attr_name, value)
+            if problem:
+                issues.append(dict(severity="warning", kind="unsupported-value", tag=tag_name,
+                                   attribute=attr_name, message=problem))
+            elif attr_name in partial:
                 issues.append(
                     OrderedDict(
                         [
@@ -2038,6 +2172,9 @@ def analyze_support_svg(matrix: OrderedDict[str, object], svg_text: str, platfor
                     )
                 )
 
+            if inline and len(issues) > issue_count:
+                issues[-1]["source"] = "style"
+
         elements.append(element_summary)
 
     return finalize_analysis("public", platform, elements, issues)
@@ -2060,7 +2197,7 @@ def print_human_analysis(result: OrderedDict[str, object]) -> None:
         attr = issue.get("attribute")
         location = f"<{issue['tag']}>"
         if attr:
-            location += f" @{attr}"
+            location += f" @style → {attr}" if issue.get("source") == "style" else f" @{attr}"
         print(f"- [{issue['severity']}] {location}: {issue['message']}")
 
 

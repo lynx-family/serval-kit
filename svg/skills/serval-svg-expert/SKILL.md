@@ -128,6 +128,11 @@ Always evaluate all layers:
   collection lifetime with `svg/tools/run_harmony_text_tests.py`; the tests
   compare real SVG pixels against independent native typography on a device.
 - For Skity text, run the software and Metal CTest cases in `svg/testing/skity`.
+  Check the regular/bold ink comparison and stroke-only vs fill+stroke pixels.
+  For inline declarations test both XML attribute orders and inspect
+  `source: style` findings in both analyzer profiles. Verify XML quote decoding,
+  quoted semicolons, comments, invalid duplicate declarations and rejection of
+  `!important`; XML-only names must not inherit a tag's CSS support status.
   They check alphabetic baselines, whitespace advances, nested styles,
   system-font fallback for CJK and single-code-point emoji, and layered opacity.
 - For markers, verify original path vertices and endpoint tangents rather than

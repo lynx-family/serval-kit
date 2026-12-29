@@ -76,6 +76,23 @@ static UIImage* RenderView(NSString* svg) {
 
 @implementation RenderRegressionTests
 
+- (void)testLaterSpanPaintsOverEarlierOutline {
+  NSString* start = @"<text x='160' y='90' text-anchor='middle' font-size='64' "
+                    @"font-family='monospace'>";
+  NSString* first =
+      @"<tspan fill='lime' stroke='red' stroke-width='24'>H</tspan>";
+  NSString* blue = @"<tspan fill='blue'>H</tspan></text>";
+  NSString* hidden = @"<tspan fill='none'>H</tspan>";
+  NSData* actual = Pixels(Render(
+      Wrap([NSString stringWithFormat:@"%@%@%@", start, first, blue]), 0));
+  NSData* control = Pixels(Render(
+      Wrap([NSString stringWithFormat:@"%@%@%@</text>%@%@%@", start, first,
+                                      hidden, start, hidden, blue]),
+      0));
+  XCTAssertGreaterThan(VisibleTextRows(actual).length, 0u);
+  XCTAssertEqualObjects(actual, control);
+}
+
 - (void)testMixedTextAnchorsMatchDrawnWidth {
   const NSInteger anchorX = 160;
   for (NSString* anchor in @[@"start", @"middle", @"end"]) {

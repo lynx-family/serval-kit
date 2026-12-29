@@ -210,6 +210,19 @@ This builds the dependency and the actual ServalSVG backend, then writes PNGs
 and `results.json` under `build/svg-pattern-percent-skity/runner/results/`.
 Use `--help` to select existing dependency/build directories or a CMake binary.
 
+For a quick visual check, open **Text → text.svg** in the mobile examples, or
+open `text.svg` in the macOS Skity preview. The shared basic case keeps the
+original text samples at the top and compares font selection, outlines and
+inline styles below. On the same device the pairs labeled “should match”
+should be identical; glyphs need not be identical across operating systems.
+The canonical fixture is `svg/test_cases/text.svg`. Keep the four packaged
+copies of `text.svg` byte-for-byte in sync when changing it.
+
+For pre-Marshmallow text, run `:serval-svg:connectedDebugAndroidTest` from
+`svg/examples/android` on API 19. This uses the library's minSdk 16 test APK,
+not the example app (minSdk 21). `TextOutlineTest` checks that a combined
+fill/stroke, an adjacent fill and a hollow glyph all reach the real canvas.
+
 Run the SVG text pixel checks after building those targets:
 
 ```bash

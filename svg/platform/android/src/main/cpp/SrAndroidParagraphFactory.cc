@@ -93,12 +93,12 @@ std::unique_ptr<ParagraphFactory> CreateParagraphFactoryFactory(
 }
 
 std::unique_ptr<Paragraph> SrAndroidParagraphFactory::CreateParagraph() {
-  auto paragraph = new SrAndroidParagraph(j_paragraph_ref_.Get(),
-                                          std::move(paragraph_style_));
+  auto paragraph =
+      new SrAndroidParagraph(j_paragraph_ref_, std::move(paragraph_style_));
   return std::unique_ptr<Paragraph>(paragraph);
 }
 
-void SrAndroidParagraphFactory::PushTextStyle(const SrTextStyle& style) {
+void SrAndroidParagraphFactory::PushTextStyle(const TextRunStyle& style) {
   style_stack_.push_back(style);
 }
 
@@ -111,7 +111,7 @@ void SrAndroidParagraphFactory::SetParagraphStyle(SrParagraphStyle&& style) {
 }
 
 void SrAndroidParagraphFactory::AddText(const std::string& text) {
-  const SrTextStyle& style = style_stack_.back();
+  const auto& style = style_stack_.back();
   //build spanString，and append text
   if (srCanvas_) {
     auto* android_canvas =
@@ -125,7 +125,8 @@ void SrAndroidParagraphFactory::AddText(const std::string& text) {
     }
     jmethodID append_span_method = GetMethod(
         jni_env, engine_clazz_ref.Get(), android::STATIC_METHOD, "appendSpan",
-        "(Landroid/text/SpannableStringBuilder;Ljava/lang/String;IF)V",
+        "(Landroid/text/SpannableStringBuilder;Ljava/lang/String;IFIZ[Ljava/"
+        "lang/String;FI)V",
         &(android::SrAndroidCanvas::g_SVGRenderEngine_appendSpan_));
 
     if (!append_span_method) {
@@ -136,15 +137,41 @@ void SrAndroidParagraphFactory::AddText(const std::string& text) {
     if (text_string_ref.IsNull()) {
       return;
     }
-    jni_env->CallStaticVoidMethod(engine_clazz_ref.Get(), append_span_method,
-                                  j_paragraph_ref_.Get(), text_string_ref.Get(),
-                                  style.color, style.font_size);
+    android::JavaLocalRef<jobjectArray> names(jni_env, nullptr);
+    if (!style.families.empty()) {
+      android::JavaLocalRef<jclass> strings(
+          jni_env, jni_env->FindClass("java/lang/String"));
+      if (strings.IsNull())
+        return;
+      android::JavaLocalRef<jobjectArray> array(
+          jni_env,
+          jni_env->NewObjectArray(static_cast<jsize>(style.families.size()),
+                                  strings.Get(), nullptr));
+      if (array.IsNull())
+        return;
+      for (size_t i = 0; i < style.families.size(); ++i) {
+        android::JavaLocalRef<jstring> family(
+            jni_env, NewParagraphString(jni_env, style.families[i]));
+        if (family.IsNull())
+          return;
+        jni_env->SetObjectArrayElement(array.Get(), i, family.Get());
+        if (jni_env->ExceptionCheck())
+          return;
+      }
+      names = array;
+    }
+    jni_env->CallStaticVoidMethod(
+        engine_clazz_ref.Get(), append_span_method, j_paragraph_ref_.Get(),
+        text_string_ref.Get(), style.color, style.font_size,
+        static_cast<jint>(std::lround(style.weight)),
+        static_cast<jboolean>(style.italic), names.Get(), style.outline_width,
+        static_cast<jint>(style.outline_color));
   }
 }
 
 void SrAndroidParagraphFactory::Reset() {
   style_stack_.clear();
-  style_stack_.emplace_back((SrTextStyle){NSVG_RGB(0, 0, 0), 14.f});
+  style_stack_.push_back({NSVG_RGB(0, 0, 0), 14.f});
   //clear stingBuilder
 }
 }  // namespace canvas

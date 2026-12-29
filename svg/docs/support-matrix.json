@@ -18,6 +18,7 @@
   },
   "global_caveats": [
     "Only the tags and attributes listed here are part of the public support contract.",
+    "Inline CSS does not support !important. Declarations marked !important are ignored; other declarations still apply.",
     "Unlisted attributes should be treated as unsupported until the expert workflow audits and publishes them.",
     "Platform differences are part of the support answer. Do not collapse them into a single optimistic claim."
   ],
@@ -57,6 +58,9 @@
         "preserveAspectRatio"
       ],
       "partially_supported_attributes": {
+        "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+        "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+        "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading.",
         "width": "The host controls root output size. Nested svg width resolves against the parent user space and defaults to 100%.",
         "height": "The host controls root output size. Nested svg height resolves against the parent user space and defaults to 100%.",
         "opacity": "Container opacity is inherited into children instead of using isolated group compositing."
@@ -100,6 +104,9 @@
         "marker-end"
       ],
       "partially_supported_attributes": {
+        "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+        "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+        "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading.",
         "opacity": "Group opacity is inherited into children instead of using isolated group compositing."
       },
       "unsupported_attributes": {},
@@ -469,7 +476,9 @@
       ],
       "partially_supported_attributes": {},
       "unsupported_attributes": {},
-      "caveats": []
+      "caveats": [
+        "Supply path data via the XML d attribute, not the CSS d property."
+      ]
     },
     "use": {
       "support": "supported",
@@ -506,7 +515,11 @@
         "marker-mid",
         "marker-end"
       ],
-      "partially_supported_attributes": {},
+      "partially_supported_attributes": {
+        "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+        "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+        "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading."
+      },
       "unsupported_attributes": {
         "width": "Width is currently not applied when rendering a referenced node.",
         "height": "Height is currently not applied when rendering a referenced node.",
@@ -567,18 +580,21 @@
         "transform",
         "style",
         "opacity",
-        "fill-opacity"
+        "fill-opacity",
+        "stroke-width",
+        "stroke-opacity"
       ],
       "partially_supported_attributes": {
-        "style": "Inline style only affects the limited text properties currently supported."
+        "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+        "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+        "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading.",
+        "stroke": "Solid color, currentColor or none on outline glyphs; gradient/pattern strokes and color emoji outlines are not supported. Before Android API 23, a run with different visible fill and outline colors draws the fill only. Harmony uses native paint order for lines that exceed its ordered-paint budget."
       },
       "unsupported_attributes": {
-        "stroke": "Current text support mainly covers fill color and font size.",
-        "stroke-width": "Current text support mainly covers fill color and font size.",
-        "stroke-linecap": "Current text support mainly covers fill color and font size.",
-        "stroke-linejoin": "Current text support mainly covers fill color and font size.",
-        "stroke-dasharray": "Current text support mainly covers fill color and font size.",
-        "stroke-dashoffset": "Current text support mainly covers fill color and font size.",
+        "stroke-linecap": "Custom stroke caps, joins and dashes are not applied to text.",
+        "stroke-linejoin": "Custom stroke caps, joins and dashes are not applied to text.",
+        "stroke-dasharray": "Custom stroke caps, joins and dashes are not applied to text.",
+        "stroke-dashoffset": "Custom stroke caps, joins and dashes are not applied to text.",
         "clip-path": "clip-path behavior on text is unreliable in the current renderer."
       },
       "caveats": [
@@ -604,14 +620,22 @@
         "color",
         "font-size",
         "style",
-        "fill-opacity"
+        "fill-opacity",
+        "stroke-width",
+        "stroke-opacity"
       ],
       "partially_supported_attributes": {
-        "style": "Inline style only affects the limited text properties currently supported."
+        "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+        "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+        "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading.",
+        "stroke": "Solid color, currentColor or none on outline glyphs; gradient/pattern strokes and color emoji outlines are not supported. Before Android API 23, a run with different visible fill and outline colors draws the fill only. Harmony uses native paint order for lines that exceed its ordered-paint budget."
       },
       "unsupported_attributes": {
         "transform": "TSpan inherits generic node parsing but the paragraph builder does not apply per-span transforms.",
-        "stroke": "Current text support mainly covers fill color and font size.",
+        "stroke-linecap": "Custom stroke caps, joins and dashes are not applied to text.",
+        "stroke-linejoin": "Custom stroke caps, joins and dashes are not applied to text.",
+        "stroke-dasharray": "Custom stroke caps, joins and dashes are not applied to text.",
+        "stroke-dashoffset": "Custom stroke caps, joins and dashes are not applied to text.",
         "opacity": "Current text rendering does not apply the generic opacity pipeline per span."
       },
       "caveats": [

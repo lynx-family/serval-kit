@@ -13,6 +13,7 @@
 #include "element/SrSVGPath.h"
 #include "parser/SrSVGTraversalState.h"
 #include "utils/SrSVGPatternUtils.h"
+#include "utils/SrSVGString.h"
 
 namespace serval::svg::element {
 namespace {
@@ -169,12 +170,8 @@ class MarkerPathFactory final : public canvas::PathFactory {
   }
 };
 
-std::string Trim(std::string value) {
-  const auto first = value.find_first_not_of(" \t\r\n");
-  if (first == std::string::npos) {
-    return "";
-  }
-  return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
+std::string Trim(std::string_view value) {
+  return std::string(TrimAscii(value, " \t\r\n"));
 }
 bool ParseReferencePoint(const char* value, bool horizontal, SrSVGLength& out) {
   if (std::strcmp(value, "center") == 0) {

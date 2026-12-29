@@ -11,7 +11,6 @@
 #include <math.h>
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cinttypes>
 #include <climits>
 #include <cmath>
@@ -27,6 +26,7 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "utils/SrSVGInlineStyle.h"
 #include "utils/SrSVGNumber.h"
 
 #include "canvas/SrCanvas.h"
@@ -117,19 +117,6 @@ SrSVGLength MakePercentage(float value) {
   return SrSVGLength{value, SR_SVG_UNITS_PERCENTAGE};
 }
 
-std::string Trim(const std::string& value) {
-  const auto start = std::find_if_not(value.begin(), value.end(), [](char c) {
-    return std::isspace(static_cast<unsigned char>(c));
-  });
-  const auto end = std::find_if_not(value.rbegin(), value.rend(), [](char c) {
-                     return std::isspace(static_cast<unsigned char>(c));
-                   }).base();
-  if (start >= end) {
-    return "";
-  }
-  return std::string(start, end);
-}
-
 std::vector<std::string> SplitCssTokens(const std::string& value) {
   std::vector<std::string> tokens;
   std::stringstream stream(value);
@@ -204,11 +191,7 @@ void ReplacePaint(SrSVGPaint*& paint, const char* value) {
   }
 }
 
-static int IsSpace(char c) {
-  if (c == 0)
-    return 0;
-  return strchr(" \t\n\v\f\r", c) != 0;
-}
+constexpr float kBolder = -1, kLighter = -2;
 
 // A paint server may be followed by a fallback color or "none". Keep the
 // declaration intact so a live change of the referenced id can switch paints.
@@ -216,15 +199,28 @@ static const char* PaintServerSuffix(const char* value) {
   if (strncmp(value, "url(", 4))
     return nullptr;
   const char* iri = value + 4;
-  while (IsSpace(*iri))
-    ++iri;
+  SrSVGSkipSpaces(&iri);
   const char* end = strchr(iri, ')');
   if (!end || end == iri)
     return nullptr;
   ++end;
-  while (IsSpace(*end))
-    ++end;
+  SrSVGSkipSpaces(&end);
   return end;
+}
+
+// Only CSS keywords and colors are folded. A paint server's id is XML data.
+std::string NormalizeCssPaint(std::string_view raw) {
+  auto color = [](std::string_view token) {
+    auto lower = LowerAscii(token);
+    return lower == "currentcolor" ? std::string("currentColor") : lower;
+  };
+  if (LowerAscii(raw.substr(0, 4)) != "url(")
+    return color(raw);
+  std::string result("url(");
+  result.append(raw.substr(4));
+  if (auto* tail = PaintServerSuffix(result.c_str()); tail && *tail)
+    result.replace(tail - result.c_str(), std::string::npos, color(tail));
+  return result;
 }
 
 constexpr char kIdentityTransform[] = "matrix(1 0 0 1 0 0)";
@@ -306,6 +302,9 @@ enum class ValueKind {
   kPresentation
 };
 enum class FieldAction { kSave, kUnset };
+// CSS membership and normalization are properties of the attribute rule.
+// XML-only attributes must opt in explicitly; URL ids and font names keep case.
+enum class CssValue { kXmlOnly, kRaw, kKeyword, kPaint };
 
 }  // namespace
 
@@ -317,6 +316,7 @@ struct SrSVGNode::AttributeRule {
   void (*field)(SrSVGNode&, FieldAction) = nullptr;
   ValueKind kind = ValueKind::kString;
   SrSVGLengthType axis = SR_SVG_LENGTH_TYPE_NUMERIC;
+  CssValue css = CssValue::kXmlOnly;
 
   template <auto Member>
   static void Optional(SrSVGNode& node, FieldAction action) {
@@ -352,9 +352,11 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
     std::optional<SrSVGTag> target, std::string_view name) {
   using Tag = SrSVGTag;
   using Kind = ValueKind;
+  using Css = CssValue;
   constexpr auto length = Kind::kLength;
   constexpr auto size = Kind::kNonNegativeLength;
   constexpr auto horizontal = SR_SVG_LENGTH_TYPE_HORIZONTAL;
+  constexpr auto numeric = SR_SVG_LENGTH_TYPE_NUMERIC;
   constexpr auto vertical = SR_SVG_LENGTH_TYPE_VERTICAL;
   constexpr auto diagonal = SR_SVG_LENGTH_TYPE_OTHER;
   constexpr auto box = Tags({Tag::kRect, Tag::kImage, Tag::kUse});
@@ -369,7 +371,7 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
   constexpr auto stop = Tags({Tag::kStop});
   constexpr auto marker = Tags({Tag::kMarker});
 
-  // Keep applicability, initial value and validation together.
+  // Keep applicability, initial value, CSS admission and validation together.
   // An absent target means the host is still assembling the declarations.
   // An empty initial value represents a property with no local default.
   static constexpr struct {
@@ -378,26 +380,31 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
     const char* initial;
     ValueKind kind = Kind::kString;
     SrSVGLengthType axis = SR_SVG_LENGTH_TYPE_NUMERIC;
+    CssValue css = Css::kXmlOnly;
   } properties[] = {
-      {"x", box | Tags({Tag::kText}), "0", length, horizontal},
-      {"y", box | Tags({Tag::kText}), "0", length, vertical},
-      {"width", box, "0", size, horizontal},
-      {"height", box, "0", size, vertical},
-      {"cx", center, "0", length, horizontal},
-      {"cy", center, "0", length, vertical},
-      {"r", Tags({Tag::kCircle}), "0", size, diagonal},
-      {"rx", Tags({Tag::kRect}), "0", size, horizontal},
-      {"ry", Tags({Tag::kRect}), "0", size, vertical},
-      {"rx", Tags({Tag::kEllipse}), "0", size, horizontal},
-      {"ry", Tags({Tag::kEllipse}), "0", size, vertical},
+      {"x", box | Tags({Tag::kText}) | tile | kPrimitives, "0", length,
+       horizontal, Css::kRaw},
+      {"y", box | Tags({Tag::kText}) | tile | kPrimitives, "0", length,
+       vertical, Css::kRaw},
+      {"width", box | Tags({Tag::kSvg}) | tile | kPrimitives, "0", size,
+       horizontal, Css::kRaw},
+      {"height", box | Tags({Tag::kSvg}) | tile | kPrimitives, "0", size,
+       vertical, Css::kRaw},
+      {"cx", center, "0", length, horizontal, Css::kRaw},
+      {"cy", center, "0", length, vertical, Css::kRaw},
+      {"r", Tags({Tag::kCircle}), "0", size, diagonal, Css::kRaw},
+      {"rx", Tags({Tag::kEllipse, Tag::kRect}), "0", size, horizontal,
+       Css::kRaw},
+      {"ry", Tags({Tag::kEllipse, Tag::kRect}), "0", size, vertical, Css::kRaw},
       {"x1", Tags({Tag::kLine}), "0", length, horizontal},
       {"x2", Tags({Tag::kLine}), "0", length, horizontal},
       {"y1", Tags({Tag::kLine}), "0", length, vertical},
       {"y2", Tags({Tag::kLine}), "0", length, vertical},
       {"d", Tags({Tag::kPath}), "", Kind::kPath},
       {"points", Tags({Tag::kPolygon, Tag::kPolyline}), "", Kind::kPoints},
-      {"fill-rule", shapes, "nonzero", Kind::kFillRule},
-      {"text-anchor", Tags({Tag::kText}), "start", Kind::kTextAnchor},
+      {"fill-rule", shapes, "nonzero", Kind::kFillRule, numeric, Css::kKeyword},
+      {"text-anchor", Tags({Tag::kText}), "start", Kind::kTextAnchor, numeric,
+       Css::kKeyword},
       {"href", references, ""},
       {kXlinkHref, references, ""},
       {"viewBox", marker | Tags({Tag::kSvg, Tag::kPattern}), "",
@@ -405,23 +412,14 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
       {"preserveAspectRatio",
        marker | Tags({Tag::kSvg, Tag::kImage, Tag::kPattern}), "xMidYMid meet",
        Kind::kAspectRatio},
-      {"width", Tags({Tag::kSvg}), "0", size, horizontal},
-      {"height", Tags({Tag::kSvg}), "0", size, vertical},
-      {"width", tile, "0", size, horizontal},
-      {"height", tile, "0", size, vertical},
-      {"x", tile, "0", length, horizontal},
-      {"y", tile, "0", length, vertical},
-      {"x", region, "-10%", length, horizontal},
-      {"x", kPrimitives, "0", length, horizontal},
-      {"y", region, "-10%", length, vertical},
-      {"y", kPrimitives, "0", length, vertical},
-      {"width", region, "120%", size, horizontal},
-      {"width", kPrimitives, "0", size, horizontal},
-      {"height", region, "120%", size, vertical},
-      {"height", kPrimitives, "0", size, vertical},
+      {"x", region, "-10%", length, horizontal, Css::kRaw},
+      {"y", region, "-10%", length, vertical, Css::kRaw},
+      {"width", region, "120%", size, horizontal, Css::kRaw},
+      {"height", region, "120%", size, vertical, Css::kRaw},
       {"maskUnits", Tags({Tag::kMask}), "objectBoundingBox", Kind::kUnits},
       {"maskContentUnits", Tags({Tag::kMask}), "userSpaceOnUse", Kind::kUnits},
-      {"mask-type", Tags({Tag::kMask}), "luminance", Kind::kDiscrete},
+      {"mask-type", Tags({Tag::kMask}), "luminance", Kind::kDiscrete, numeric,
+       Css::kKeyword},
       {"filterUnits", Tags({Tag::kFilter}), "objectBoundingBox", Kind::kUnits},
       {"primitiveUnits", Tags({Tag::kFilter}), "userSpaceOnUse", Kind::kUnits},
       {"gradientUnits", gradients, "objectBoundingBox", Kind::kUnits},
@@ -431,16 +429,19 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
       {"y1", Tags({Tag::kLinearGradient}), "0", length, vertical},
       {"x2", Tags({Tag::kLinearGradient}), "100%", length, horizontal},
       {"y2", Tags({Tag::kLinearGradient}), "0", length, vertical},
-      {"cx", Tags({Tag::kRadialGradient}), "50%", length, horizontal},
-      {"cy", Tags({Tag::kRadialGradient}), "50%", length, vertical},
-      {"r", Tags({Tag::kRadialGradient}), "50%", size, diagonal},
+      {"cx", Tags({Tag::kRadialGradient}), "50%", length, horizontal,
+       Css::kRaw},
+      {"cy", Tags({Tag::kRadialGradient}), "50%", length, vertical, Css::kRaw},
+      {"r", Tags({Tag::kRadialGradient}), "50%", size, diagonal, Css::kRaw},
       {"fx", Tags({Tag::kRadialGradient}), "", length, horizontal},
       {"fy", Tags({Tag::kRadialGradient}), "", length, vertical},
       {"offset", stop, "0", Kind::kFraction},
-      {"stop-opacity", stop, "1", Kind::kFraction},
-      {"stop-color", stop | gradients, "black", Kind::kPaint},
-      {"color", stop, "black", Kind::kPaint},
-      {"clip-rule", Tags({Tag::kClipPath}), "nonzero", Kind::kFillRule},
+      {"stop-opacity", stop, "1", Kind::kFraction, numeric, Css::kRaw},
+      {"stop-color", stop | gradients, "black", Kind::kPaint, numeric,
+       Css::kPaint},
+      {"color", stop, "black", Kind::kPaint, numeric, Css::kPaint},
+      {"clip-rule", Tags({Tag::kClipPath}), "nonzero", Kind::kFillRule, numeric,
+       Css::kKeyword},
       {"clipPathUnits", Tags({Tag::kClipPath}), "userSpaceOnUse", Kind::kUnits},
       {"refX", marker, "0", Kind::kMarker, horizontal},
       {"refY", marker, "0", Kind::kMarker, vertical},
@@ -448,7 +449,7 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
       {"markerWidth", marker, "3", length, horizontal},
       {"markerHeight", marker, "3", length, vertical},
       {"markerUnits", marker, "strokeWidth", Kind::kMarkerUnits},
-      {"overflow", marker, "hidden", Kind::kDiscrete},
+      {"overflow", marker, "hidden", Kind::kDiscrete, numeric, Css::kKeyword},
       {"patternUnits", Tags({Tag::kPattern}), "objectBoundingBox",
        Kind::kUnits},
       {"patternContentUnits", Tags({Tag::kPattern}), "userSpaceOnUse",
@@ -469,8 +470,10 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
       {"k3", Tags({Tag::kFeComposite}), "0", Kind::kNumber},
       {"k4", Tags({Tag::kFeComposite}), "0", Kind::kNumber},
       {"mode", Tags({Tag::kFeBlend}), "normal", Kind::kDiscrete},
-      {"flood-color", Tags({Tag::kFeFlood}), "black", Kind::kPaint},
-      {"flood-opacity", Tags({Tag::kFeFlood}), "1", Kind::kFraction},
+      {"flood-color", Tags({Tag::kFeFlood}), "black", Kind::kPaint, numeric,
+       Css::kPaint},
+      {"flood-opacity", Tags({Tag::kFeFlood}), "1", Kind::kFraction, numeric,
+       Css::kRaw},
   };
   const auto owners = target ? Tags({*target}) : ~uint64_t{0};
   using Node = SrSVGNode;
@@ -479,65 +482,92 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
     AttributeRule rule;
   } rules[] = {
       {"fill",
-       {"black", true, AttributeRule::Paint<&Node::fill_>, Kind::kPaint}},
+       {"black", true, AttributeRule::Paint<&Node::fill_>, Kind::kPaint,
+        numeric, Css::kPaint}},
       {"stroke",
-       {"none", true, AttributeRule::Paint<&Node::stroke_>, Kind::kPaint}},
+       {"none", true, AttributeRule::Paint<&Node::stroke_>, Kind::kPaint,
+        numeric, Css::kPaint}},
       {"color",
-       {"black", true, AttributeRule::Optional<&Node::color_>, Kind::kPaint}},
+       {"black", true, AttributeRule::Optional<&Node::color_>, Kind::kPaint,
+        numeric, Css::kPaint}},
+      {"font-weight",
+       {"400", true, AttributeRule::Optional<&Node::font_weight_>,
+        Kind::kPresentation, numeric, Css::kRaw}},
+      {"font-style",
+       {"normal", true, AttributeRule::Optional<&Node::font_italic_>,
+        Kind::kPresentation, numeric, Css::kRaw}},
+      {"font-family",
+       {"sans-serif", true, AttributeRule::Optional<&Node::font_families_>,
+        Kind::kPresentation, numeric, Css::kRaw}},
       {"stroke-width",
        {"1", true, AttributeRule::Optional<&Node::stroke_width_>,
-        Kind::kNonNegativeLength, diagonal}},
+        Kind::kNonNegativeLength, diagonal, Css::kRaw}},
       {"fill-opacity",
        {"1", true, AttributeRule::Optional<&Node::fill_opacity_>,
-        Kind::kFraction}},
+        Kind::kFraction, numeric, Css::kRaw}},
       {"stroke-opacity",
        {"1", true, AttributeRule::Optional<&Node::stroke_opacity_>,
-        Kind::kFraction}},
+        Kind::kFraction, numeric, Css::kRaw}},
       {"opacity",
-       {"1", false, AttributeRule::Optional<&Node::opacity_>, Kind::kFraction}},
+       {"1", false, AttributeRule::Optional<&Node::opacity_>, Kind::kFraction,
+        numeric, Css::kRaw}},
       {"stroke-dashoffset",
        {"0", true, AttributeRule::Optional<&Node::stroke_dash_offset_>,
-        Kind::kLength, diagonal}},
+        Kind::kLength, diagonal, Css::kRaw}},
       {"stroke-dasharray",
-       {"none", true, AttributeRule::Dashes, Kind::kDashArray}},
+       {"none", true, AttributeRule::Dashes, Kind::kDashArray, numeric,
+        Css::kRaw}},
       {"stroke-linecap",
        {"butt", true, AttributeRule::Optional<&Node::stroke_cap_>,
-        Kind::kPresentation}},
+        Kind::kPresentation, numeric, Css::kKeyword}},
       {"stroke-linejoin",
        {"miter", true, AttributeRule::Optional<&Node::stroke_join_>,
-        Kind::kPresentation}},
+        Kind::kPresentation, numeric, Css::kKeyword}},
       {"stroke-miterlimit",
        {"4", true, AttributeRule::Optional<&Node::stroke_miter_limit_>,
-        Kind::kMiterLimit}},
-      {"vector-effect", {"none", false, nullptr, Kind::kDiscrete}},
+        Kind::kMiterLimit, numeric, Css::kRaw}},
+      {"vector-effect",
+       {"none", false, nullptr, Kind::kDiscrete, numeric, Css::kKeyword}},
       {"clip-path",
-       {"none", false, AttributeRule::Paint<&Node::clip_path_>,
-        Kind::kDiscrete}},
+       {"none", false, AttributeRule::Paint<&Node::clip_path_>, Kind::kDiscrete,
+        numeric, Css::kRaw}},
       {"mask",
-       {"none", false, AttributeRule::Paint<&Node::mask_>, Kind::kDiscrete}},
+       {"none", false, AttributeRule::Paint<&Node::mask_>, Kind::kDiscrete,
+        numeric, Css::kRaw}},
       {"filter",
-       {"none", false, AttributeRule::Paint<&Node::filter_>, Kind::kDiscrete}},
+       {"none", false, AttributeRule::Paint<&Node::filter_>, Kind::kDiscrete,
+        numeric, Css::kRaw}},
       {"xml:space",
        {"default", true, AttributeRule::Optional<&Node::preserve_xml_space_>,
         Kind::kPresentation}},
-      {"transform", {kIdentityTransform, false, nullptr, Kind::kTransform}},
-      {"transform-box", {"view-box", false, nullptr, Kind::kPresentation}},
+      {"transform",
+       {kIdentityTransform, false, nullptr, Kind::kTransform, numeric,
+        Css::kRaw}},
+      {"transform-box",
+       {"view-box", false, nullptr, Kind::kPresentation, numeric,
+        Css::kKeyword}},
   };
   if (target != Tag::kStop) {
     if (name == "font-size" && (owners & Tags({Tag::kText, Tag::kTSpan})))
-      return {"100%", true, nullptr, size, SR_SVG_LENGTH_TYPE_FONT};
+      return {"100%", true, nullptr, size, SR_SVG_LENGTH_TYPE_FONT, Css::kRaw};
     if (name == "transform-origin")
-      return {target == Tag::kSvg ? "50% 50%" : "0 0", false, nullptr,
-              Kind::kDiscrete};
+      return {target == Tag::kSvg ? "50% 50%" : "0 0",
+              false,
+              nullptr,
+              Kind::kDiscrete,
+              numeric,
+              Css::kRaw};
     if (IsMarkerProperty(name))
-      return {"inherit", false, nullptr, Kind::kPresentation};
+      return {"inherit",           false,   nullptr,
+              Kind::kPresentation, numeric, Css::kRaw};
     for (const auto& entry : rules)
       if (entry.name == name)
         return entry.rule;
   }
   for (const auto& property : properties)
     if ((property.targets & owners) && property.name == name)
-      return {property.initial, false, nullptr, property.kind, property.axis};
+      return {property.initial, false,         nullptr,
+              property.kind,    property.axis, property.css};
   return {};
 }
 
@@ -642,6 +672,32 @@ SrSVGNode::StrokeStyle SrSVGNode::ResolveStrokeStyle() const {
   return result;
 }
 
+void SrSVGNode::ApplyFontProperties(float& weight, bool& italic,
+                                    std::vector<std::string>& families) const {
+  if (font_weight_ == kBolder) {
+    weight = weight < 350 ? 400 : weight < 550 ? 700 : std::max(900.f, weight);
+  } else if (font_weight_ == kLighter) {
+    weight = weight < 550 ? std::min(100.f, weight) : weight < 750 ? 400 : 700;
+  } else if (font_weight_) {
+    weight = *font_weight_;
+  }
+  if (font_italic_)
+    italic = *font_italic_;
+  if (font_families_)
+    families = *font_families_;
+}
+
+void SrSVGNode::InheritFontProperties(
+    const ScopedRenderInheritance* scope, float& weight, bool& italic,
+    std::vector<std::string>& families) const {
+  const auto* parent = scope ? &scope->parent_ : InheritanceParent();
+  if (parent) {
+    parent->InheritFontProperties(scope ? scope->parent_scope_ : nullptr,
+                                  weight, italic, families);
+    parent->ApplyFontProperties(weight, italic, families);
+  }
+}
+
 SrSVGNode::ScopedInstanceResampling::ScopedInstanceResampling(
     SrSVGNode& node, const SrSVGRenderContext& context)
     : node_(node) {
@@ -701,6 +757,8 @@ SrSVGNode::ScopedRenderInheritance::ScopedRenderInheritance(
     SrSVGNode& node, const SrSVGNode& parent, const SrSVGRenderContext& context)
     : node_(node),
       parent_stroke_(parent.ResolveStrokeStyle()),
+      parent_(parent),
+      parent_scope_(parent.render_inheritance_),
       parent_clip_(parent.EffectPaint(&SrSVGNode::clip_path_)),
       parent_mask_(parent.EffectPaint(&SrSVGNode::mask_)),
       state_{node.inherit_fill_paint_,     node.inherit_stroke_paint_,
@@ -1100,6 +1158,40 @@ bool SrSVGNode::ParseAndSetAttribute(const char* name, const char* value) {
       color_.reset();
     } else {
       color_ = make_serval_color(value);
+    }
+  } else if (!strcmp(name, "font-weight") || !strcmp(name, "font-style") ||
+             !strcmp(name, "font-family")) {
+    const std::string token = LowerAscii(css::Trim(value));
+    if (token == "inherit" || token == "unset") {
+      AttributeRuleFor(Tag(), name).field(*this, FieldAction::kUnset);
+    } else if (!strcmp(name, "font-style")) {
+      if (token == "normal" || token == "initial")
+        font_italic_ = false;
+      else if (token == "italic" || token == "oblique")
+        font_italic_ = true;
+      else
+        return false;
+    } else if (!strcmp(name, "font-weight")) {
+      if (token == "normal" || token == "initial")
+        font_weight_ = 400;
+      else if (token == "bold")
+        font_weight_ = 700;
+      else if (token == "bolder")
+        font_weight_ = kBolder;
+      else if (token == "lighter")
+        font_weight_ = kLighter;
+      else {
+        const char* p = token.c_str();
+        float number;
+        if (!SrSVGParseFloat(&p, &number) || *p || number < 1 || number > 1000)
+          return false;
+        font_weight_ = number;
+      }
+    } else {
+      std::vector<std::string> families;
+      if (token != "initial" && !css::ParseFontFamilies(value, families))
+        return false;
+      font_families_ = std::move(families);
     }
   } else if (strcmp(name, "xml:space") == 0) {
     if (strcmp(value, "preserve") == 0) {
@@ -1831,7 +1923,7 @@ void SrSVGNode::ParseTransformOrigin(const char* value) {
   if (!value) {
     return;
   }
-  const auto tokens = SplitCssTokens(Trim(value));
+  const auto tokens = SplitCssTokens(value);
   if (tokens.empty()) {
     return;
   }
@@ -1876,7 +1968,7 @@ void SrSVGNode::ParseTransformOrigin(const char* value) {
 }
 
 bool SrSVGNode::ParseTransformBox(const char* value) {
-  const std::string token = Trim(value);
+  const auto token = TrimAscii(value, " \t\r\n\f\v");
   SrSVGTransformBox box;
   if (token == "fill-box" || token == "content-box") {
     box = SrSVGTransformBox::kFillBox;
@@ -2010,27 +2102,55 @@ SrSVGPaint SrSVGNode::PaintFallback(const char* name,
 bool SrSVGNodeBase::SetBaseAttribute(const char* name, const char* value,
                                      AttributeSource source) {
   const std::string_view key(name);
+  const auto rule = source == AttributeSource::kXml
+                        ? SrSVGNode::AttributeRule{}
+                        : SrSVGNode::AttributeRuleFor(Tag(), key);
+  std::string normalized;
+  if (source == AttributeSource::kInlineStyle) {
+    switch (rule.css) {
+      case CssValue::kXmlOnly:
+        // Historical compatibility for resources; not a CSS support claim.
+        if (Tag() != SrSVGTag::kPattern || key != "patternUnits")
+          return false;
+        break;
+      case CssValue::kRaw:
+        break;
+      case CssValue::kKeyword:
+        normalized = LowerAscii(value);
+        value = normalized.c_str();
+        break;
+      case CssValue::kPaint:
+        normalized = NormalizeCssPaint(value);
+        value = normalized.c_str();
+        break;
+    }
+  }
   // Identity and whole style declarations belong to the XML parser.
   if (key == "style" && source != AttributeSource::kXml)
     return false;
   if (source != AttributeSource::kXml && key == "id")
     return false;
-  if (source == AttributeSource::kDynamic &&
-      !IsValidPaintDeclaration(key, value))
+  if (source != AttributeSource::kXml && !IsValidPaintDeclaration(key, value))
     return false;
-  if (source == AttributeSource::kDynamic &&
-      SrSVGNode::AttributeRuleFor(Tag(), key).kind == ValueKind::kDiscrete &&
+  if (source != AttributeSource::kXml && rule.kind == ValueKind::kDiscrete &&
       !ValidDiscreteValue(key, value))
     return false;
+  if (source == AttributeSource::kInlineStyle && key == "clip-rule") {
+    SrSVGFillRule rule;
+    if (!ParseFillRule(value, rule))
+      return false;
+  }
   if (!ParseAndSetAttribute(name, value)) {
     // Legacy content treats unknown non-filter units as explicit declarations.
     // Store their effective value so restoration can use the strict setter.
     if (source == AttributeSource::kDynamic || Tag() == SrSVGTag::kFilter)
       return false;
-    const auto rule = SrSVGNode::AttributeRuleFor(Tag(), key);
-    if (rule.kind != ValueKind::kUnits)
+    const auto fallback = source == AttributeSource::kXml
+                              ? SrSVGNode::AttributeRuleFor(Tag(), key)
+                              : rule;
+    if (fallback.kind != ValueKind::kUnits)
       return false;
-    value = key == "maskUnits" ? "userSpaceOnUse" : rule.initial;
+    value = key == "maskUnits" ? "userSpaceOnUse" : fallback.initial;
     if (!ParseAndSetAttribute(name, value))
       return false;
   }
@@ -2042,88 +2162,14 @@ bool SrSVGNodeBase::SetBaseAttribute(const char* name, const char* value,
   return true;
 }
 
-bool SrSVGNodeBase::ParseNameValue(const char* start, const char* end) {
-  const char* str;
-  const char* val;
-  char name[512];
-  char value[512];
-  int n;
-
-  str = start;
-  while (str < end && *str != ':')
-    ++str;
-
-  val = str;
-
-  // Right Trim
-  while (str > start && (str == end || *str == ':' || IsSpace(*str)))
-    --str;
-  ++str;
-
-  n = (int)(str - start);
-  if (n > 511)
-    n = 511;
-  if (n)
-    memcpy(name, start, n);
-  name[n] = 0;
-
-  while (val < end && (*val == ':' || IsSpace(*val)))
-    ++val;
-
-  n = (int)(end - val);
-  if (n > 511)
-    n = 511;
-  if (n)
-    memcpy(value, val, n);
-  value[n] = 0;
-
-  // A CSS declaration cannot recursively invoke the style attribute parser.
-  return SetBaseAttribute(name, value, AttributeSource::kInlineStyle);
-}
-
 void SrSVGNodeBase::ParseStyle(const char* str) {
-  const char* start;
-  const char* end;
-  while (*str) {
-    // Left Trim
-    while (*str && IsSpace(*str))
-      ++str;
-    start = str;
-    int parenthesis_depth = 0;
-    int quote_status = 0;  // 0: no quote, 1: single quote, 2: double quote
-    while (*str) {
-      if (*str == ';' && parenthesis_depth == 0 && quote_status == 0) {
-        break;
-      }
-      if (*str == '(') {
-        parenthesis_depth++;
-      } else if (*str == ')') {
-        if (parenthesis_depth > 0)
-          parenthesis_depth--;
-      } else if (*str == '\'') {
-        if (quote_status == 0)
-          quote_status = 1;
-        else if (quote_status == 1)
-          quote_status = 0;
-      } else if (*str == '"') {
-        if (quote_status == 0)
-          quote_status = 2;
-        else if (quote_status == 2)
-          quote_status = 0;
-      }
-      ++str;
-    }
-    end = str;
-
-    // Right Trim
-    while (end > start && (*end == 0 || *end == ';' || IsSpace(*end)))
-      --end;
-    ++end;
-
-    ParseNameValue(start, end);
-    if (*str)
-      ++str;
-  }
+  css::ForEachDeclaration(
+      str, [&](std::string_view property, std::string_view raw) {
+        auto name = property == "patternUnits" ? std::string(property)
+                                               : LowerAscii(property);
+        SetBaseAttribute(name.c_str(), std::string(raw).c_str(),
+                         AttributeSource::kInlineStyle);
+      });
 }
 
 const char* SrSVGNode::ParseNumber(const char* s, char* token, const int size) {

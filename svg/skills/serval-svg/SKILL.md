@@ -60,6 +60,15 @@ This skill should answer:
 - Basic `text` / `tspan` is available with limited attributes on Android, iOS,
   Harmony, and Skity. Explain system-font differences and Skity's limitations
   for complex-script shaping, bidirectional text, and emoji sequences.
+- Distinguish inherited weight/style/local family selection from downloadable
+  fonts or identical font matching across devices. Text strokes cover solid
+  outlines (`none` or `currentColor` included), not paint servers or dashes.
+  Report individual inline property findings, not just the outer `style`.
+  Do not treat an XML attribute as a CSS property just because it appears
+  in the tag matrix: path data uses XML `d`, not `style="d: path(…)"`.
+  For two-color text outlines, check the Android API level and the Harmony
+  paint-order caveat in the matrix. `!important` is not supported: skip that declaration,
+  not the rest of the inline style.
 - Vertex markers support local references, start/mid/end, inline CSS shorthand,
   auto/auto-start-reverse, markerUnits, viewBox, reference points and clipping.
   Explain that context-fill/context-stroke currently support solid colors and

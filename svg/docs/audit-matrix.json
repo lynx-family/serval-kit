@@ -27,12 +27,13 @@
     ],
     "skity": [
       "Core shapes, gradients, masks, clip paths, and image rendering are implemented.",
-      "Single-line paragraphs draw Skity text blobs with system font fallback; complex shaping and bidirectional layout are limited.",
+      "Single-line paragraphs draw Skity text blobs with system font fallback and solid glyph outlines; complex shaping and bidirectional layout are limited.",
       "Filter execution consumes the shared FilterModel but is limited to supported single-input linear chains."
     ]
   },
   "global_notes": [
     "Inline style support is property-by-property. A style declaration only works when its property is parsed by the receiving node.",
+    "Inline CSS does not support !important. Declarations marked !important are ignored; other declarations still apply.",
     "A tag being recognized by the parser does not imply full spec support.",
     "The repository currently relies more on sample SVG assets than on engine-level unit tests for SVG behavior."
   ],
@@ -80,6 +81,9 @@
           "preserveAspectRatio"
         ],
         "partial": {
+          "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+          "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+          "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading.",
           "width": "The host controls root output size. Nested svg width resolves against the parent user space and defaults to 100%.",
           "height": "The host controls root output size. Nested svg height resolves against the parent user space and defaults to 100%.",
           "opacity": "Container opacity is inherited into children instead of using isolated group compositing."
@@ -954,6 +958,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -1001,6 +1008,9 @@
           "marker-end"
         ],
         "partial": {
+          "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+          "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+          "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading.",
           "opacity": "Group opacity is inherited into children instead of using isolated group compositing."
         },
         "parsed_but_not_rendered": {}
@@ -1060,6 +1070,7 @@
         "examples/android/app/src/main/assets/svg/text-basic-harmony.svg",
         "examples/android/app/src/main/assets/svg/text-opacity-compositing.svg",
         "examples/android/app/src/main/assets/svg/text-whitespace-inheritance.svg",
+        "examples/android/app/src/main/assets/svg/text.svg",
         "examples/android/app/src/main/assets/svg/transforms.svg",
         "examples/android/app/src/main/assets/svg/use-inherit-fill-stroke.svg",
         "examples/android/app/src/main/assets/svg/vector-effect-dash.svg",
@@ -1122,6 +1133,7 @@
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-basic-harmony.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-opacity-compositing.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-whitespace-inheritance.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/text.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/transforms.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/use-inherit-fill-stroke.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/vector-effect-dash.svg",
@@ -1180,6 +1192,7 @@
         "examples/iOS/ServalPark/ServalPark/svg/text-basic-harmony.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-opacity-compositing.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-whitespace-inheritance.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/text.svg",
         "examples/iOS/ServalPark/ServalPark/svg/transforms.svg",
         "examples/iOS/ServalPark/ServalPark/svg/use-inherit-fill-stroke.svg",
         "examples/iOS/ServalPark/ServalPark/svg/vector-effect-dash.svg",
@@ -1243,6 +1256,7 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-repeat-accumulate.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-timing-restart.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-raw-text-child.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/transforms.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/use-inherit-fill-stroke.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/vector-effect-dash.svg",
@@ -1266,6 +1280,7 @@
         "test_cases/text-basic-harmony.svg",
         "test_cases/text-opacity-compositing.svg",
         "test_cases/text-whitespace-inheritance.svg",
+        "test_cases/text.svg",
         "test_cases/transforms.svg"
       ],
       "evidence": {
@@ -1304,6 +1319,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -1787,6 +1805,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -1947,6 +1968,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -2150,6 +2174,7 @@
         "examples/android/app/src/main/assets/svg/text-emoji-translateion.svg",
         "examples/android/app/src/main/assets/svg/text-opacity-compositing.svg",
         "examples/android/app/src/main/assets/svg/text-whitespace-inheritance.svg",
+        "examples/android/app/src/main/assets/svg/text.svg",
         "examples/android/app/src/main/assets/svg/transforms.svg",
         "examples/android/app/src/main/assets/svg/vector-effect-dash.svg",
         "examples/android/app/src/main/assets/svg/vector-effect-gradient-line.svg",
@@ -2303,6 +2328,7 @@
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-emoji-translateion.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-opacity-compositing.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-whitespace-inheritance.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/text.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/transforms.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/vector-effect-dash.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/vector-effect-gradient-line.svg",
@@ -2454,6 +2480,7 @@
         "examples/iOS/ServalPark/ServalPark/svg/text-emoji-translateion.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-opacity-compositing.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-whitespace-inheritance.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/text.svg",
         "examples/iOS/ServalPark/ServalPark/svg/transforms.svg",
         "examples/iOS/ServalPark/ServalPark/svg/vector-effect-dash.svg",
         "examples/iOS/ServalPark/ServalPark/svg/vector-effect-gradient-line.svg",
@@ -2613,6 +2640,7 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-raw-text-child.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-zero-size-host-viewport.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text-emoji-translateion.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/transforms.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/vector-effect-dash.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/vector-effect-gradient-line.svg",
@@ -2664,6 +2692,7 @@
         "test_cases/text-emoji-translateion.svg",
         "test_cases/text-opacity-compositing.svg",
         "test_cases/text-whitespace-inheritance.svg",
+        "test_cases/text.svg",
         "test_cases/transforms.svg"
       ],
       "evidence": {
@@ -2712,6 +2741,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -3068,6 +3100,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -3183,6 +3218,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -3347,6 +3385,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -3461,6 +3502,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -3588,6 +3632,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -3640,7 +3687,9 @@
         "partial": {},
         "parsed_but_not_rendered": {}
       },
-      "notes": [],
+      "notes": [
+        "Supply path data via the XML d attribute, not the CSS d property."
+      ],
       "examples": [
         "examples/android/app/src/main/assets/svg/color-parsing-display-p3.svg",
         "examples/android/app/src/main/assets/svg/color-parsing-hex-long-alpha.svg",
@@ -3707,6 +3756,7 @@
         "examples/android/app/src/main/assets/svg/text-anchor-mixed.svg",
         "examples/android/app/src/main/assets/svg/text-basic-harmony.svg",
         "examples/android/app/src/main/assets/svg/text-emoji-translateion.svg",
+        "examples/android/app/src/main/assets/svg/text.svg",
         "examples/android/app/src/main/assets/svg/use-basic.svg",
         "examples/android/app/src/main/assets/svg/use-inherit-fill-stroke.svg",
         "examples/android/app/src/main/assets/svg/use-transform.svg",
@@ -3780,6 +3830,7 @@
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-anchor-mixed.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-basic-harmony.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-emoji-translateion.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/text.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/use-basic.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/use-inherit-fill-stroke.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/use-transform.svg",
@@ -3853,6 +3904,7 @@
         "examples/iOS/ServalPark/ServalPark/svg/text-anchor-mixed.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-basic-harmony.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-emoji-translateion.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/text.svg",
         "examples/iOS/ServalPark/ServalPark/svg/use-basic.svg",
         "examples/iOS/ServalPark/ServalPark/svg/use-inherit-fill-stroke.svg",
         "examples/iOS/ServalPark/ServalPark/svg/use-transform.svg",
@@ -3929,6 +3981,7 @@
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-explicit-width-height.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/svg-root-no-width-height.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text-emoji-translateion.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/use-basic.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/use-inherit-fill-stroke.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/use-transform.svg",
@@ -3957,7 +4010,8 @@
         "test_cases/smil_animation.svg",
         "test_cases/text-anchor-mixed.svg",
         "test_cases/text-basic-harmony.svg",
-        "test_cases/text-emoji-translateion.svg"
+        "test_cases/text-emoji-translateion.svg",
+        "test_cases/text.svg"
       ],
       "evidence": {
         "parser_entry": "svg/src/parser/SrSVGDOM.cc",
@@ -4000,6 +4054,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -4049,7 +4106,11 @@
           "marker-mid",
           "marker-end"
         ],
-        "partial": {},
+        "partial": {
+          "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+          "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+          "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading."
+        },
         "parsed_but_not_rendered": {
           "width": "Width is parsed but not used by SrSVGUse::renderRealNode().",
           "height": "Height is parsed but not used by SrSVGUse::renderRealNode().",
@@ -4176,6 +4237,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -4350,18 +4414,21 @@
           "transform",
           "style",
           "opacity",
-          "fill-opacity"
+          "fill-opacity",
+          "stroke-width",
+          "stroke-opacity"
         ],
         "partial": {
-          "style": "Inline style is only meaningful for the limited text properties that the paragraph bridge consumes."
+          "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+          "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+          "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading.",
+          "stroke": "Solid color, currentColor or none on outline glyphs; gradient/pattern strokes and color emoji outlines are not supported. Before Android API 23, a run with different visible fill and outline colors draws the fill only. Harmony uses native paint order for lines that exceed its ordered-paint budget."
         },
         "parsed_but_not_rendered": {
-          "stroke": "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-          "stroke-width": "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-          "stroke-linecap": "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-          "stroke-linejoin": "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-          "stroke-dasharray": "Current text rendering uses paragraph backends and only consumes fill color and font size.",
-          "stroke-dashoffset": "Current text rendering uses paragraph backends and only consumes fill color and font size.",
+          "stroke-linecap": "Custom stroke caps, joins and dashes are not applied to text.",
+          "stroke-linejoin": "Custom stroke caps, joins and dashes are not applied to text.",
+          "stroke-dasharray": "Custom stroke caps, joins and dashes are not applied to text.",
+          "stroke-dashoffset": "Custom stroke caps, joins and dashes are not applied to text.",
           "clip-path": "Text does not provide a real AsPath() implementation for clip-path geometry."
         }
       },
@@ -4507,14 +4574,22 @@
           "color",
           "font-size",
           "style",
-          "fill-opacity"
+          "fill-opacity",
+          "stroke-width",
+          "stroke-opacity"
         ],
         "partial": {
-          "style": "Inline style is only meaningful for the limited text properties that the paragraph bridge consumes."
+          "font-weight": "Weights 1–1000 and relative keywords are resolved before platform font matching. Available faces vary; older Android uses regular/bold.",
+          "font-style": "Supports normal, italic and oblique (as italic), not oblique angles.",
+          "font-family": "Ordered local family names; installed fonts, generic names and glyph fallback vary by platform. No web-font loading.",
+          "stroke": "Solid color, currentColor or none on outline glyphs; gradient/pattern strokes and color emoji outlines are not supported. Before Android API 23, a run with different visible fill and outline colors draws the fill only. Harmony uses native paint order for lines that exceed its ordered-paint budget."
         },
         "parsed_but_not_rendered": {
           "transform": "TSpan inherits generic node parsing but the paragraph builder does not apply per-span transforms.",
-          "stroke": "Current text rendering uses paragraph backends and only consumes fill color and font size.",
+          "stroke-linecap": "Custom stroke caps, joins and dashes are not applied to text.",
+          "stroke-linejoin": "Custom stroke caps, joins and dashes are not applied to text.",
+          "stroke-dasharray": "Custom stroke caps, joins and dashes are not applied to text.",
+          "stroke-dashoffset": "Custom stroke caps, joins and dashes are not applied to text.",
           "opacity": "Current text rendering does not apply the generic opacity pipeline per span."
         }
       },
@@ -4527,15 +4602,20 @@
         "examples/android/app/src/main/assets/svg/invalid-text-mismatched-close-tag.svg",
         "examples/android/app/src/main/assets/svg/text-basic-harmony.svg",
         "examples/android/app/src/main/assets/svg/text-whitespace-inheritance.svg",
+        "examples/android/app/src/main/assets/svg/text.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/invalid-text-mismatched-close-tag.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-basic-harmony.svg",
         "examples/harmony/entry/src/main/resources/rawfile/svg/text-whitespace-inheritance.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/text.svg",
         "examples/iOS/ServalPark/ServalPark/svg/invalid-text-mismatched-close-tag.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-basic-harmony.svg",
         "examples/iOS/ServalPark/ServalPark/svg/text-whitespace-inheritance.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/text.svg",
         "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/invalid-text-mismatched-close-tag.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/text.svg",
         "test_cases/text-basic-harmony.svg",
-        "test_cases/text-whitespace-inheritance.svg"
+        "test_cases/text-whitespace-inheritance.svg",
+        "test_cases/text.svg"
       ],
       "evidence": {
         "parser_entry": "svg/src/parser/SrSVGDOM.cc",
@@ -5064,6 +5144,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -5370,6 +5453,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -5512,6 +5598,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]
@@ -5625,6 +5714,9 @@
             "transform-box",
             "stop-color",
             "color",
+            "font-weight",
+            "font-style",
+            "font-family",
             "xml:space",
             "style"
           ]

@@ -139,7 +139,6 @@ class SrSVGNodeBase {
   static const char* InitialValue(SrSVGTag tag, std::string_view name);
   static bool IsValidPaintDeclaration(std::string_view name, const char* value);
   void ParseStyle(const char* str);
-  bool ParseNameValue(const char* start, const char* end);
 
  public:
   // The document parent also exists for definitions, stops and SMIL tracks
@@ -221,6 +220,7 @@ class SrSVGNode : public SrSVGNodeBase {
                  SavedField<std::optional<SrSVGColor>>,
                  SavedField<std::optional<float>>,
                  SavedField<std::optional<bool>>,
+                 SavedField<std::optional<std::vector<std::string>>>,
                  SavedField<std::optional<SrSVGStrokeCap>>,
                  SavedField<std::optional<SrSVGStrokeJoin>>,
                  SavedField<SrSVGTransformBox>, SavedTransform, SavedDashes,
@@ -293,6 +293,10 @@ class SrSVGNode : public SrSVGNodeBase {
     };
     SrSVGNode& node_;
     const StrokeStyle parent_stroke_;
+    // Also capture the parent's scope: a reference can re-enter an active
+    // document node, so following just its current scope could form a cycle.
+    const SrSVGNode& parent_;
+    const ScopedRenderInheritance* parent_scope_;
     const SrSVGPaint* parent_clip_;
     const SrSVGPaint* parent_mask_;
     InheritedState state_;
@@ -357,6 +361,18 @@ class SrSVGNode : public SrSVGNodeBase {
   }
   void SavePath(SrPathData*& path);
   StrokeStyle ResolveStrokeStyle() const;
+  void ApplyFontProperties(float& weight, bool& italic,
+                           std::vector<std::string>& families) const;
+  void InheritFontProperties(float& weight, bool& italic,
+                             std::vector<std::string>& families) const {
+    InheritFontProperties(render_inheritance_, weight, italic, families);
+  }
+  void InheritFontProperties(const ScopedRenderInheritance* scope,
+                             float& weight, bool& italic,
+                             std::vector<std::string>& families) const;
+  std::optional<float> font_weight_;
+  std::optional<bool> font_italic_;
+  std::optional<std::vector<std::string>> font_families_;
   static SrSVGNode* ResolvePaintServer(const SrSVGPaint* paint,
                                        const SrSVGRenderContext& context);
   SrSVGPaint PaintFallback(const char* name,
