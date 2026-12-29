@@ -27,7 +27,7 @@
     ],
     "skity": [
       "Core shapes, gradients, masks, clip paths, and image rendering are implemented.",
-      "Text paragraphs are currently stubbed.",
+      "Single-line paragraphs draw Skity text blobs with system font fallback; complex shaping and bidirectional layout are limited.",
       "Filter execution consumes the shared FilterModel but is limited to supported single-input linear chains."
     ]
   },
@@ -6125,6 +6125,663 @@
             "mode",
             "flood-color",
             "flood-opacity"
+          ]
+        }
+      }
+    },
+    "animate": {
+      "node_class": "SrSVGAnimation",
+      "category": "animation",
+      "status": {
+        "recognized": "yes",
+        "parsed": "yes",
+        "rendered": "partial",
+        "render_mode": "definition"
+      },
+      "platform_ready": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "attributes": {
+        "supported": [
+          "id",
+          "dur",
+          "repeatCount",
+          "repeatDur",
+          "min",
+          "max",
+          "restart",
+          "fill",
+          "from",
+          "to",
+          "values",
+          "keyTimes",
+          "keySplines"
+        ],
+        "partial": {
+          "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "attributeName": "Only animatable attributes of the target are supported, such as cy on a circle or opacity on a shape.",
+          "by": "Requires a value type that supports addition.",
+          "calcMode": "Interpolation depends on the value type; discrete attributes change in steps.",
+          "additive": "Summation requires a value type that supports addition.",
+          "accumulate": "Repeat accumulation requires an additive value type."
+        },
+        "parsed_but_not_rendered": {}
+      },
+      "notes": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ],
+      "examples": [
+        "examples/android/app/src/main/assets/svg/smil-animate-color.svg",
+        "examples/android/app/src/main/assets/svg/smil-attribute-matrix.svg",
+        "examples/android/app/src/main/assets/svg/smil-basic-attributes.svg",
+        "examples/android/app/src/main/assets/svg/smil-gradient-geometry.svg",
+        "examples/android/app/src/main/assets/svg/smil-gradient-stops.svg",
+        "examples/android/app/src/main/assets/svg/smil-keytimes-calc.svg",
+        "examples/android/app/src/main/assets/svg/smil-path-morph.svg",
+        "examples/android/app/src/main/assets/svg/smil-repeat-accumulate.svg",
+        "examples/android/app/src/main/assets/svg/smil-restore-cleanup.svg",
+        "examples/android/app/src/main/assets/svg/smil-structured-attributes.svg",
+        "examples/android/app/src/main/assets/svg/smil-timing-restart.svg",
+        "examples/android/app/src/main/assets/svg/smil-viewbox.svg",
+        "examples/android/app/src/main/assets/svg/smil_animation.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-animate-color.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-attribute-matrix.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-basic-attributes.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-gradient-geometry.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-gradient-stops.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-keytimes-calc.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-path-morph.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-repeat-accumulate.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-restore-cleanup.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-structured-attributes.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-timing-restart.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-viewbox.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil_animation.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-animate-color.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-attribute-matrix.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-basic-attributes.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-gradient-geometry.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-gradient-stops.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-keytimes-calc.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-path-morph.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-repeat-accumulate.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-restore-cleanup.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-structured-attributes.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-timing-restart.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-viewbox.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil_animation.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-animate-color.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-attribute-matrix.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-basic-attributes.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-gradient-geometry.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-gradient-stops.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-keytimes-calc.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-path-morph.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-repeat-accumulate.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-restore-cleanup.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-structured-attributes.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-timing-restart.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-viewbox.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil_animation.svg",
+        "test_cases/smil-attribute-matrix.svg",
+        "test_cases/smil-basic-attributes.svg",
+        "test_cases/smil-gradient-geometry.svg",
+        "test_cases/smil-gradient-stops.svg",
+        "test_cases/smil-keytimes-calc.svg",
+        "test_cases/smil-path-morph.svg",
+        "test_cases/smil-repeat-accumulate.svg",
+        "test_cases/smil-restore-cleanup.svg",
+        "test_cases/smil-structured-attributes.svg",
+        "test_cases/smil-timing-restart.svg",
+        "test_cases/smil-viewbox.svg",
+        "test_cases/smil_animation.svg"
+      ],
+      "evidence": {
+        "parser_entry": "svg/src/parser/SrSVGDOM.cc",
+        "source_files": [
+          "svg/src/parser/SrSVGDOM.cc",
+          "svg/src/element/SrSVGAnimation.cc",
+          "svg/testing/marker_tests.cc"
+        ],
+        "local_attribute_extracts": {
+          "svg/src/element/SrSVGAnimation.cc": [
+            "id",
+            "attributeName",
+            "href",
+            "xlink:href",
+            "from",
+            "to",
+            "by",
+            "values",
+            "keyTimes",
+            "keyPoints",
+            "keySplines",
+            "calcMode",
+            "type",
+            "rotate",
+            "path",
+            "begin",
+            "end",
+            "dur",
+            "repeatDur",
+            "min",
+            "max",
+            "repeatCount",
+            "fill",
+            "restart",
+            "additive",
+            "accumulate"
+          ]
+        }
+      }
+    },
+    "animateTransform": {
+      "node_class": "SrSVGAnimation",
+      "category": "animation",
+      "status": {
+        "recognized": "yes",
+        "parsed": "yes",
+        "rendered": "partial",
+        "render_mode": "definition"
+      },
+      "platform_ready": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "attributes": {
+        "supported": [
+          "id",
+          "dur",
+          "repeatCount",
+          "repeatDur",
+          "min",
+          "max",
+          "restart",
+          "fill",
+          "from",
+          "to",
+          "values",
+          "keyTimes",
+          "keySplines"
+        ],
+        "partial": {
+          "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "attributeName": "Use transform, gradientTransform or patternTransform on an applicable target.",
+          "by": "Requires a value type that supports addition.",
+          "calcMode": "Interpolation depends on the value type; discrete attributes change in steps.",
+          "additive": "Summation requires a value type that supports addition.",
+          "accumulate": "Repeat accumulation requires an additive value type.",
+          "type": "Use translate, scale, rotate, skewX or skewY with matching numeric parameters."
+        },
+        "parsed_but_not_rendered": {}
+      },
+      "notes": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ],
+      "examples": [
+        "examples/android/app/src/main/assets/svg/smil-attribute-matrix.svg",
+        "examples/android/app/src/main/assets/svg/smil-gradient-geometry.svg",
+        "examples/android/app/src/main/assets/svg/smil-motion-transform.svg",
+        "examples/android/app/src/main/assets/svg/smil-repeat-accumulate.svg",
+        "examples/android/app/src/main/assets/svg/smil_animation.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-attribute-matrix.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-gradient-geometry.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-motion-transform.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-repeat-accumulate.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil_animation.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-attribute-matrix.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-gradient-geometry.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-motion-transform.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-repeat-accumulate.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil_animation.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-attribute-matrix.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-gradient-geometry.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-motion-transform.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-repeat-accumulate.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil_animation.svg",
+        "test_cases/smil-attribute-matrix.svg",
+        "test_cases/smil-gradient-geometry.svg",
+        "test_cases/smil-motion-transform.svg",
+        "test_cases/smil-repeat-accumulate.svg",
+        "test_cases/smil_animation.svg"
+      ],
+      "evidence": {
+        "parser_entry": "svg/src/parser/SrSVGDOM.cc",
+        "source_files": [
+          "svg/src/parser/SrSVGDOM.cc",
+          "svg/src/element/SrSVGAnimation.cc",
+          "svg/testing/marker_tests.cc"
+        ],
+        "local_attribute_extracts": {
+          "svg/src/element/SrSVGAnimation.cc": [
+            "id",
+            "attributeName",
+            "href",
+            "xlink:href",
+            "from",
+            "to",
+            "by",
+            "values",
+            "keyTimes",
+            "keyPoints",
+            "keySplines",
+            "calcMode",
+            "type",
+            "rotate",
+            "path",
+            "begin",
+            "end",
+            "dur",
+            "repeatDur",
+            "min",
+            "max",
+            "repeatCount",
+            "fill",
+            "restart",
+            "additive",
+            "accumulate"
+          ]
+        }
+      }
+    },
+    "animateColor": {
+      "node_class": "SrSVGAnimation",
+      "category": "animation",
+      "status": {
+        "recognized": "yes",
+        "parsed": "yes",
+        "rendered": "partial",
+        "render_mode": "definition"
+      },
+      "platform_ready": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "attributes": {
+        "supported": [
+          "id",
+          "dur",
+          "repeatCount",
+          "repeatDur",
+          "min",
+          "max",
+          "restart",
+          "fill",
+          "from",
+          "to",
+          "values",
+          "keyTimes",
+          "keySplines"
+        ],
+        "partial": {
+          "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "attributeName": "Use a color-valued attribute of the target, such as fill or stroke.",
+          "by": "Requires a value type that supports addition.",
+          "calcMode": "Interpolation depends on the value type; discrete attributes change in steps.",
+          "additive": "Summation requires a value type that supports addition.",
+          "accumulate": "Repeat accumulation requires an additive value type."
+        },
+        "parsed_but_not_rendered": {}
+      },
+      "notes": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ],
+      "examples": [
+        "examples/android/app/src/main/assets/svg/smil-animate-color.svg",
+        "examples/android/app/src/main/assets/svg/smil-attribute-matrix.svg",
+        "examples/android/app/src/main/assets/svg/smil-basic-attributes.svg",
+        "examples/android/app/src/main/assets/svg/smil-gradient-stops.svg",
+        "examples/android/app/src/main/assets/svg/smil_animation.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-animate-color.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-attribute-matrix.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-basic-attributes.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-gradient-stops.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil_animation.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-animate-color.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-attribute-matrix.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-basic-attributes.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-gradient-stops.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil_animation.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-animate-color.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-attribute-matrix.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-basic-attributes.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-gradient-stops.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil_animation.svg",
+        "test_cases/smil-attribute-matrix.svg",
+        "test_cases/smil-basic-attributes.svg",
+        "test_cases/smil-gradient-stops.svg",
+        "test_cases/smil_animation.svg"
+      ],
+      "evidence": {
+        "parser_entry": "svg/src/parser/SrSVGDOM.cc",
+        "source_files": [
+          "svg/src/parser/SrSVGDOM.cc",
+          "svg/src/element/SrSVGAnimation.cc",
+          "svg/testing/marker_tests.cc"
+        ],
+        "local_attribute_extracts": {
+          "svg/src/element/SrSVGAnimation.cc": [
+            "id",
+            "attributeName",
+            "href",
+            "xlink:href",
+            "from",
+            "to",
+            "by",
+            "values",
+            "keyTimes",
+            "keyPoints",
+            "keySplines",
+            "calcMode",
+            "type",
+            "rotate",
+            "path",
+            "begin",
+            "end",
+            "dur",
+            "repeatDur",
+            "min",
+            "max",
+            "repeatCount",
+            "fill",
+            "restart",
+            "additive",
+            "accumulate"
+          ]
+        }
+      }
+    },
+    "animateMotion": {
+      "node_class": "SrSVGAnimation",
+      "category": "animation",
+      "status": {
+        "recognized": "yes",
+        "parsed": "yes",
+        "rendered": "partial",
+        "render_mode": "definition"
+      },
+      "platform_ready": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "attributes": {
+        "supported": [
+          "id",
+          "dur",
+          "repeatCount",
+          "repeatDur",
+          "min",
+          "max",
+          "restart",
+          "fill",
+          "from",
+          "to",
+          "values",
+          "keyTimes",
+          "keySplines",
+          "path",
+          "keyPoints",
+          "rotate"
+        ],
+        "partial": {
+          "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "by": "Requires a value type that supports addition.",
+          "calcMode": "Interpolation depends on the value type; discrete attributes change in steps.",
+          "additive": "Summation requires a value type that supports addition.",
+          "accumulate": "Repeat accumulation requires an additive value type."
+        },
+        "parsed_but_not_rendered": {}
+      },
+      "notes": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ],
+      "examples": [
+        "examples/android/app/src/main/assets/svg/smil-attribute-matrix.svg",
+        "examples/android/app/src/main/assets/svg/smil-motion-transform.svg",
+        "examples/android/app/src/main/assets/svg/smil_animation.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-attribute-matrix.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-motion-transform.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil_animation.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-attribute-matrix.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-motion-transform.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil_animation.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-attribute-matrix.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-motion-transform.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil_animation.svg",
+        "test_cases/smil-attribute-matrix.svg",
+        "test_cases/smil-motion-transform.svg",
+        "test_cases/smil_animation.svg"
+      ],
+      "evidence": {
+        "parser_entry": "svg/src/parser/SrSVGDOM.cc",
+        "source_files": [
+          "svg/src/parser/SrSVGDOM.cc",
+          "svg/src/element/SrSVGAnimation.cc",
+          "svg/testing/marker_tests.cc"
+        ],
+        "local_attribute_extracts": {
+          "svg/src/element/SrSVGAnimation.cc": [
+            "id",
+            "attributeName",
+            "href",
+            "xlink:href",
+            "from",
+            "to",
+            "by",
+            "values",
+            "keyTimes",
+            "keyPoints",
+            "keySplines",
+            "calcMode",
+            "type",
+            "rotate",
+            "path",
+            "begin",
+            "end",
+            "dur",
+            "repeatDur",
+            "min",
+            "max",
+            "repeatCount",
+            "fill",
+            "restart",
+            "additive",
+            "accumulate"
+          ]
+        }
+      }
+    },
+    "mpath": {
+      "node_class": "SrSVGAnimation",
+      "category": "animation",
+      "status": {
+        "recognized": "yes",
+        "parsed": "yes",
+        "rendered": "partial",
+        "render_mode": "definition"
+      },
+      "platform_ready": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "attributes": {
+        "supported": [
+          "id"
+        ],
+        "partial": {
+          "href": "Reference a path by #id in the same document.",
+          "xlink:href": "Reference a path by #id in the same document."
+        },
+        "parsed_but_not_rendered": {}
+      },
+      "notes": [
+        "References a path for its parent animateMotion; it does not animate by itself."
+      ],
+      "examples": [
+        "examples/android/app/src/main/assets/svg/smil-motion-transform.svg",
+        "examples/android/app/src/main/assets/svg/smil_animation.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-motion-transform.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil_animation.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-motion-transform.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil_animation.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-motion-transform.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil_animation.svg",
+        "test_cases/smil-motion-transform.svg",
+        "test_cases/smil_animation.svg"
+      ],
+      "evidence": {
+        "parser_entry": "svg/src/parser/SrSVGDOM.cc",
+        "source_files": [
+          "svg/src/parser/SrSVGDOM.cc",
+          "svg/src/element/SrSVGAnimation.cc",
+          "svg/testing/marker_tests.cc"
+        ],
+        "local_attribute_extracts": {
+          "svg/src/element/SrSVGAnimation.cc": [
+            "id",
+            "attributeName",
+            "href",
+            "xlink:href",
+            "from",
+            "to",
+            "by",
+            "values",
+            "keyTimes",
+            "keyPoints",
+            "keySplines",
+            "calcMode",
+            "type",
+            "rotate",
+            "path",
+            "begin",
+            "end",
+            "dur",
+            "repeatDur",
+            "min",
+            "max",
+            "repeatCount",
+            "fill",
+            "restart",
+            "additive",
+            "accumulate"
+          ]
+        }
+      }
+    },
+    "set": {
+      "node_class": "SrSVGAnimation",
+      "category": "animation",
+      "status": {
+        "recognized": "yes",
+        "parsed": "yes",
+        "rendered": "partial",
+        "render_mode": "definition"
+      },
+      "platform_ready": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "attributes": {
+        "supported": [
+          "id",
+          "dur",
+          "repeatCount",
+          "repeatDur",
+          "min",
+          "max",
+          "restart",
+          "fill",
+          "to"
+        ],
+        "partial": {
+          "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+          "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+          "attributeName": "Sets an animatable attribute of the target to a single value for the active interval."
+        },
+        "parsed_but_not_rendered": {}
+      },
+      "notes": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ],
+      "examples": [
+        "examples/android/app/src/main/assets/svg/smil-basic-attributes.svg",
+        "examples/android/app/src/main/assets/svg/smil-restore-cleanup.svg",
+        "examples/android/app/src/main/assets/svg/smil_animation.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-basic-attributes.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil-restore-cleanup.svg",
+        "examples/harmony/entry/src/main/resources/rawfile/svg/smil_animation.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-basic-attributes.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil-restore-cleanup.svg",
+        "examples/iOS/ServalPark/ServalPark/svg/smil_animation.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-basic-attributes.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil-restore-cleanup.svg",
+        "examples/osx/SVGMetaRenderer/SVGMetaRenderer/svg/smil_animation.svg",
+        "test_cases/smil-basic-attributes.svg",
+        "test_cases/smil-restore-cleanup.svg",
+        "test_cases/smil_animation.svg"
+      ],
+      "evidence": {
+        "parser_entry": "svg/src/parser/SrSVGDOM.cc",
+        "source_files": [
+          "svg/src/parser/SrSVGDOM.cc",
+          "svg/src/element/SrSVGAnimation.cc",
+          "svg/testing/marker_tests.cc"
+        ],
+        "local_attribute_extracts": {
+          "svg/src/element/SrSVGAnimation.cc": [
+            "id",
+            "attributeName",
+            "href",
+            "xlink:href",
+            "from",
+            "to",
+            "by",
+            "values",
+            "keyTimes",
+            "keyPoints",
+            "keySplines",
+            "calcMode",
+            "type",
+            "rotate",
+            "path",
+            "begin",
+            "end",
+            "dur",
+            "repeatDur",
+            "min",
+            "max",
+            "repeatCount",
+            "fill",
+            "restart",
+            "additive",
+            "accumulate"
           ]
         }
       }

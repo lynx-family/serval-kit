@@ -50,6 +50,11 @@ ownership, subtree moves, ID references, inheritance and animation base
 restoration in `SVGDOMUpdates` and `SvgNodeLifecycle`. The public matrix
 describes XML rendering support.
 
+When auditing SMIL, check the named factories as well as `Make()`. Verify
+which attributes each track actually uses, then distinguish shared timeline
+sampling from playback in a particular host. Do not backport a support claim
+without checking the implementation at the release revision.
+
 ### 2. Public Contract Maintenance
 
 This skill owns the publication flow from internal facts to external support

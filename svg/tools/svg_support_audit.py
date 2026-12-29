@@ -215,6 +215,67 @@ class TagSpec:
     source_files: list[str]
 
 
+def smil_spec(tag: str) -> TagSpec:
+    # The factories share a parser, not an attribute contract: e.g. <mpath>
+    # supplies a path reference, and <set> does not interpolate keyframes.
+    attrs = ["id"]
+    reference = (
+        "Reference a path by #id in the same document."
+        if tag == "mpath" else
+        "Reference a target by #id in the same document; omitting the reference targets the parent."
+    )
+    partial = OrderedDict([("href", reference), ("xlink:href", reference)])
+    notes = []
+    if tag == "mpath":
+        notes.append("References a path for its parent animateMotion; it does not animate by itself.")
+    else:
+        attrs += ["dur", "repeatCount", "repeatDur", "min", "max", "restart", "fill"]
+        timing = "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not."
+        partial.update(begin=timing, end=timing)
+        notes.append("Playback requires a host that advances the timeline; a static image shows only one frame.")
+
+    if tag in ("animate", "set", "animateColor", "animateTransform"):
+        partial["attributeName"] = {
+            "animate": "Only animatable attributes of the target are supported, such as cy on a circle or opacity on a shape.",
+            "set": "Sets an animatable attribute of the target to a single value for the active interval.",
+            "animateColor": "Use a color-valued attribute of the target, such as fill or stroke.",
+            "animateTransform": "Use transform, gradientTransform or patternTransform on an applicable target.",
+        }[tag]
+    if tag == "set":
+        attrs.append("to")
+    elif tag != "mpath":
+        attrs += ["from", "to", "values", "keyTimes", "keySplines"]
+        partial.update(
+            by="Requires a value type that supports addition.",
+            calcMode="Interpolation depends on the value type; discrete attributes change in steps.",
+            additive="Summation requires a value type that supports addition.",
+            accumulate="Repeat accumulation requires an additive value type.",
+        )
+    if tag == "animateTransform":
+        partial["type"] = "Use translate, scale, rotate, skewX or skewY with matching numeric parameters."
+    if tag == "animateMotion":
+        attrs += ["path", "keyPoints", "rotate"]
+
+    return TagSpec(
+        node_class="SrSVGAnimation",
+        category="animation",
+        recognized="yes",
+        parsed="yes",
+        rendered="partial",
+        render_mode="definition",
+        platform_ready=tag_platform("partial", "partial", "partial", "partial"),
+        supported_attributes=attrs,
+        partial_attributes=partial,
+        parsed_but_not_rendered_attributes=OrderedDict(),
+        notes=notes,
+        source_files=[
+            "svg/src/parser/SrSVGDOM.cc",
+            "svg/src/element/SrSVGAnimation.cc",
+            "svg/testing/marker_tests.cc",
+        ],
+    )
+
+
 TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
     [
         (
@@ -1342,6 +1403,8 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
         ),
     ]
 )
+for tag in ("animate", "animateTransform", "animateColor", "animateMotion", "mpath", "set"):
+    TAG_SPECS[tag] = smil_spec(tag)
 
 
 def parse_parser_entries() -> OrderedDict[str, str]:
@@ -1349,12 +1412,15 @@ def parse_parser_entries() -> OrderedDict[str, str]:
     tags = dict(re.findall(
         r'if \(!strcmp\(name, "([^"]+)"\)\)\s+return Tag::(\w+);', content
     ))
-    # Animation factories have their own inventory. Match the ordinary Make
-    # cases by enum so the registry and switch can have independent ordering.
+    # Join the name registry to concrete factories, including named factories
+    # such as MakeAnimateTransform. Never silently discard a registered tag.
     classes = dict(re.findall(
-        r'case Tag::(\w+):\s+node = element::(\w+)::Make\(\);', content
+        r'case Tag::(\w+):\s+node = element::(\w+)::Make\w*\(\);', content
     ))
-    return OrderedDict((name, classes[tag]) for name, tag in tags.items() if tag in classes)
+    missing = sorted(name for name, tag in tags.items() if tag not in classes)
+    if missing:
+        raise RuntimeError("Missing parser factories: " + ", ".join(missing))
+    return OrderedDict((name, classes[tag]) for name, tag in tags.items())
 
 
 def parse_local_attributes(file_path: Path) -> list[str]:
@@ -1524,7 +1590,7 @@ def build_audit_matrix() -> OrderedDict[str, object]:
                             "skity",
                             [
                                 "Core shapes, gradients, masks, clip paths, and image rendering are implemented.",
-                                "Text paragraphs are currently stubbed.",
+                                "Single-line paragraphs draw Skity text blobs with system font fallback; complex shaping and bidirectional layout are limited.",
                                 "Filter execution consumes the shared FilterModel but is limited to supported single-input linear chains.",
                             ],
                         ),

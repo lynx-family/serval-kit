@@ -961,6 +961,216 @@
         "height": "Primitive subregions are captured in the shared FilterModel but no backend executes feFlood yet."
       },
       "caveats": []
+    },
+    "animate": {
+      "support": "partial",
+      "platforms": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "supported_attributes": [
+        "id",
+        "dur",
+        "repeatCount",
+        "repeatDur",
+        "min",
+        "max",
+        "restart",
+        "fill",
+        "from",
+        "to",
+        "values",
+        "keyTimes",
+        "keySplines"
+      ],
+      "partially_supported_attributes": {
+        "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "attributeName": "Only animatable attributes of the target are supported, such as cy on a circle or opacity on a shape.",
+        "by": "Requires a value type that supports addition.",
+        "calcMode": "Interpolation depends on the value type; discrete attributes change in steps.",
+        "additive": "Summation requires a value type that supports addition.",
+        "accumulate": "Repeat accumulation requires an additive value type."
+      },
+      "unsupported_attributes": {},
+      "caveats": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ]
+    },
+    "animateTransform": {
+      "support": "partial",
+      "platforms": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "supported_attributes": [
+        "id",
+        "dur",
+        "repeatCount",
+        "repeatDur",
+        "min",
+        "max",
+        "restart",
+        "fill",
+        "from",
+        "to",
+        "values",
+        "keyTimes",
+        "keySplines"
+      ],
+      "partially_supported_attributes": {
+        "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "attributeName": "Use transform, gradientTransform or patternTransform on an applicable target.",
+        "by": "Requires a value type that supports addition.",
+        "calcMode": "Interpolation depends on the value type; discrete attributes change in steps.",
+        "additive": "Summation requires a value type that supports addition.",
+        "accumulate": "Repeat accumulation requires an additive value type.",
+        "type": "Use translate, scale, rotate, skewX or skewY with matching numeric parameters."
+      },
+      "unsupported_attributes": {},
+      "caveats": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ]
+    },
+    "animateColor": {
+      "support": "partial",
+      "platforms": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "supported_attributes": [
+        "id",
+        "dur",
+        "repeatCount",
+        "repeatDur",
+        "min",
+        "max",
+        "restart",
+        "fill",
+        "from",
+        "to",
+        "values",
+        "keyTimes",
+        "keySplines"
+      ],
+      "partially_supported_attributes": {
+        "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "attributeName": "Use a color-valued attribute of the target, such as fill or stroke.",
+        "by": "Requires a value type that supports addition.",
+        "calcMode": "Interpolation depends on the value type; discrete attributes change in steps.",
+        "additive": "Summation requires a value type that supports addition.",
+        "accumulate": "Repeat accumulation requires an additive value type."
+      },
+      "unsupported_attributes": {},
+      "caveats": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ]
+    },
+    "animateMotion": {
+      "support": "partial",
+      "platforms": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "supported_attributes": [
+        "id",
+        "dur",
+        "repeatCount",
+        "repeatDur",
+        "min",
+        "max",
+        "restart",
+        "fill",
+        "from",
+        "to",
+        "values",
+        "keyTimes",
+        "keySplines",
+        "path",
+        "keyPoints",
+        "rotate"
+      ],
+      "partially_supported_attributes": {
+        "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "by": "Requires a value type that supports addition.",
+        "calcMode": "Interpolation depends on the value type; discrete attributes change in steps.",
+        "additive": "Summation requires a value type that supports addition.",
+        "accumulate": "Repeat accumulation requires an additive value type."
+      },
+      "unsupported_attributes": {},
+      "caveats": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ]
+    },
+    "mpath": {
+      "support": "partial",
+      "platforms": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "supported_attributes": [
+        "id"
+      ],
+      "partially_supported_attributes": {
+        "href": "Reference a path by #id in the same document.",
+        "xlink:href": "Reference a path by #id in the same document."
+      },
+      "unsupported_attributes": {},
+      "caveats": [
+        "References a path for its parent animateMotion; it does not animate by itself."
+      ]
+    },
+    "set": {
+      "support": "partial",
+      "platforms": {
+        "android": "partial",
+        "ios": "partial",
+        "harmony": "partial",
+        "skity": "partial"
+      },
+      "supported_attributes": [
+        "id",
+        "dur",
+        "repeatCount",
+        "repeatDur",
+        "min",
+        "max",
+        "restart",
+        "fill",
+        "to"
+      ],
+      "partially_supported_attributes": {
+        "href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "xlink:href": "Reference a target by #id in the same document; omitting the reference targets the parent.",
+        "begin": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "end": "Clock offsets, indefinite, and another animation's begin/end are supported; event triggers are not.",
+        "attributeName": "Sets an animatable attribute of the target to a single value for the active interval."
+      },
+      "unsupported_attributes": {},
+      "caveats": [
+        "Playback requires a host that advances the timeline; a static image shows only one frame."
+      ]
     }
   }
 }
