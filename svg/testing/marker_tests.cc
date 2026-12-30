@@ -370,12 +370,10 @@ class RecordedParagraph : public canvas::Paragraph {
 
 class RecordingParagraphFactory : public canvas::ParagraphFactory {
  public:
-  void PushTextStyle(const canvas::TextRunStyle& style) override {
+  void AddRun(const std::string&, const canvas::TextRunStyle& style) override {
     paragraph_->styles.push_back(style);
   }
-  void PopTextStyle() override {}
   void SetParagraphStyle(SrParagraphStyle&&) override {}
-  void AddText(const std::string&) override {}
   void Reset() override { paragraph_ = std::make_unique<RecordedParagraph>(); }
   std::unique_ptr<canvas::Paragraph> CreateParagraph() override {
     return std::move(paragraph_);

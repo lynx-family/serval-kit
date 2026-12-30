@@ -39,10 +39,8 @@ class SrHarmonyParagraphFactory : public ParagraphFactory {
  public:
   explicit SrHarmonyParagraphFactory(const SrCanvas* sr_canvas);
   std::unique_ptr<Paragraph> CreateParagraph() override;
-  void PushTextStyle(const TextRunStyle& style) override;
-  void PopTextStyle() override;
   void SetParagraphStyle(SrParagraphStyle&& style) override;
-  void AddText(const std::string& text) override;
+  void AddRun(const std::string& text, const TextRunStyle& style) override;
   void Reset() override;
 
  private:
@@ -55,7 +53,6 @@ class SrHarmonyParagraphFactory : public ParagraphFactory {
     std::string text;
     TextRunStyle style;
   };
-  std::vector<TextRunStyle> styles_;
   std::vector<Run> runs_;
 };
 

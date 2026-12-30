@@ -409,22 +409,15 @@ class RecordingParagraphFactory final : public canvas::ParagraphFactory {
   std::unique_ptr<canvas::Paragraph> CreateParagraph() override {
     return std::make_unique<RecordingParagraph>(std::move(runs_));
   }
-  void PushTextStyle(const canvas::TextRunStyle& style) override {
-    styles_.push_back(style);
-  }
-  void PopTextStyle() override { styles_.pop_back(); }
   void SetParagraphStyle(SrParagraphStyle&&) override {}
-  void AddText(const std::string& text) override {
-    runs_.push_back({text, styles_.back()});
+  void AddRun(const std::string& text,
+              const canvas::TextRunStyle& style) override {
+    runs_.push_back({text, style});
   }
-  void Reset() override {
-    runs_.clear();
-    styles_.clear();
-  }
+  void Reset() override { runs_.clear(); }
 
  private:
   std::vector<TextRun> runs_;
-  std::vector<canvas::TextRunStyle> styles_;
 };
 
 void TestInlineCssDeclarations() {

@@ -166,25 +166,16 @@ std::unique_ptr<Paragraph> SrHarmonyParagraphFactory::CreateParagraph() {
     return std::make_unique<SrHarmonyParagraph>(std::move(layers), fonts_, paragraph_style_);
 }
 
-void SrHarmonyParagraphFactory::PushTextStyle(const TextRunStyle &style) { styles_.push_back(style); }
-
-void SrHarmonyParagraphFactory::PopTextStyle() {
-    if (styles_.size() > 1)
-        styles_.pop_back();
-}
-
 void SrHarmonyParagraphFactory::SetParagraphStyle(SrParagraphStyle &&style) { paragraph_style_ = std::move(style); }
 
-void SrHarmonyParagraphFactory::AddText(const std::string &text) {
-    if (!text.empty() && !styles_.empty())
-        runs_.push_back({text, styles_.back()});
+void SrHarmonyParagraphFactory::AddRun(const std::string &text, const TextRunStyle &style) {
+    if (!text.empty())
+        runs_.push_back({text, style});
 }
 
 void SrHarmonyParagraphFactory::Reset() {
-    styles_.clear();
     runs_.clear();
     paragraph_style_ = {SR_SVG_TEXT_ANCHOR_START};
-    PushTextStyle({NSVG_RGBA(0, 0, 0, 255), 14.f});
 }
 
 }  // namespace canvas

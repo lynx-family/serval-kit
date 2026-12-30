@@ -58,12 +58,18 @@ jstring NewParagraphString(JNIEnv* env, const std::string& text) {
 
 }  // namespace
 
-SrAndroidParagraphFactory::SrAndroidParagraphFactory(const SrCanvas* srCanvas) {
-  // create stringBuilder
-  srCanvas_ = srCanvas;
-  // TODO(@hujing.1)  maybe need remove the variable "j_paragraph_ref_"
-  auto* android_canvas = static_cast<const android::SrAndroidCanvas*>(srCanvas);
+SrAndroidParagraphFactory::SrAndroidParagraphFactory(const SrCanvas* srCanvas)
+    : srCanvas_(srCanvas) {
+  Reset();
+}
+
+void SrAndroidParagraphFactory::Reset() {
+  // Replace the builder rather than clearing one held by an existing paragraph.
+  paragraph_style_ = {SR_SVG_TEXT_ANCHOR_START};
+  auto* android_canvas =
+      static_cast<const android::SrAndroidCanvas*>(srCanvas_);
   auto jni_env = android_canvas->GetJNIEnv();
+  j_paragraph_ref_.ReleaseGlobalRef(jni_env);
   auto jni_engine = android_canvas->GetJEngine();
 
   android::JavaLocalRef<jclass> engine_clazz_ref =
@@ -81,9 +87,10 @@ SrAndroidParagraphFactory::SrAndroidParagraphFactory(const SrCanvas* srCanvas) {
   if (!j_make_string_builder) {
     return;
   }
-  j_paragraph_ref_ = android::JavaGlobalRef<jobject>(
+  android::JavaLocalRef<jobject> builder(
       jni_env, jni_env->CallStaticObjectMethod(engine_clazz_ref.Get(),
                                                j_make_string_builder));
+  j_paragraph_ref_.Reset(jni_env, builder);
 }
 
 std::unique_ptr<ParagraphFactory> CreateParagraphFactoryFactory(
@@ -93,27 +100,22 @@ std::unique_ptr<ParagraphFactory> CreateParagraphFactoryFactory(
 }
 
 std::unique_ptr<Paragraph> SrAndroidParagraphFactory::CreateParagraph() {
+  if (j_paragraph_ref_.IsNull()) {
+    return nullptr;
+  }
   auto paragraph =
       new SrAndroidParagraph(j_paragraph_ref_, std::move(paragraph_style_));
   return std::unique_ptr<Paragraph>(paragraph);
-}
-
-void SrAndroidParagraphFactory::PushTextStyle(const TextRunStyle& style) {
-  style_stack_.push_back(style);
-}
-
-void SrAndroidParagraphFactory::PopTextStyle() {
-  style_stack_.pop_back();
 }
 
 void SrAndroidParagraphFactory::SetParagraphStyle(SrParagraphStyle&& style) {
   paragraph_style_ = std::move(style);
 }
 
-void SrAndroidParagraphFactory::AddText(const std::string& text) {
-  const auto& style = style_stack_.back();
+void SrAndroidParagraphFactory::AddRun(const std::string& text,
+                                       const TextRunStyle& style) {
   //build spanString，and append text
-  if (srCanvas_) {
+  if (srCanvas_ && !j_paragraph_ref_.IsNull()) {
     auto* android_canvas =
         static_cast<const android::SrAndroidCanvas*>(srCanvas_);
     auto jni_env = android_canvas->GetJNIEnv();
@@ -169,11 +171,6 @@ void SrAndroidParagraphFactory::AddText(const std::string& text) {
   }
 }
 
-void SrAndroidParagraphFactory::Reset() {
-  style_stack_.clear();
-  style_stack_.push_back({NSVG_RGB(0, 0, 0), 14.f});
-  //clear stingBuilder
-}
 }  // namespace canvas
 }  // namespace svg
 }  // namespace serval

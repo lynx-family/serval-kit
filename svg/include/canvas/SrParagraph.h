@@ -37,10 +37,9 @@ class ParagraphFactory {
  public:
   virtual ~ParagraphFactory() = default;
   virtual std::unique_ptr<Paragraph> CreateParagraph() = 0;
-  virtual void PushTextStyle(const TextRunStyle& style) = 0;
-  virtual void PopTextStyle() = 0;
   virtual void SetParagraphStyle(SrParagraphStyle&& style) = 0;
-  virtual void AddText(const std::string& text) = 0;
+  // The caller resolves inheritance. Copy any text or style needed after this call.
+  virtual void AddRun(const std::string& text, const TextRunStyle& style) = 0;
   virtual void Reset() = 0;
 };
 

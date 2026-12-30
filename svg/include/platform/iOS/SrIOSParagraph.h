@@ -7,7 +7,6 @@
 
 #import <UIKit/UIKit.h>
 
-#include <deque>
 #include <memory>
 #include <string>
 
@@ -36,15 +35,12 @@ class ParagraphTK : public Paragraph {
 class ParagraphFactoryTK : public ParagraphFactory {
  public:
   std::unique_ptr<Paragraph> CreateParagraph() override;
-  void PushTextStyle(const TextRunStyle& style) override;
-  void PopTextStyle() override;
   void SetParagraphStyle(SrParagraphStyle&& style) override;
-  void AddText(const std::string& text) override;
+  void AddRun(const std::string& text, const TextRunStyle& style) override;
   void Reset() override;
   ParagraphFactoryTK();
 
  private:
-  std::deque<TextRunStyle> style_stack_;
   NSMutableAttributedString* text_;
   CGFloat max_ascent_{0};
   SrParagraphStyle paragraph_style_{SR_SVG_TEXT_ANCHOR_START};
