@@ -42,15 +42,12 @@ class SrSkityParagraphFactory final : public ParagraphFactory {
  public:
   explicit SrSkityParagraphFactory(const SrCanvas* canvas);
   std::unique_ptr<Paragraph> CreateParagraph() override;
-  void PushTextStyle(const TextRunStyle& style) override;
-  void PopTextStyle() override;
   void SetParagraphStyle(SrParagraphStyle&& style) override;
-  void AddText(const std::string& text) override;
+  void AddRun(const std::string& text, const TextRunStyle& style) override;
   void Reset() override;
 
  private:
   SrParagraphStyle paragraph_style_;
-  std::vector<TextRunStyle> style_stack_;
   std::vector<SrSkityParagraph::StyledText> text_;
 };
 

@@ -6,7 +6,6 @@
 #define SVG_INCLUDE_PLATFORM_ANDROID_SRANDROIDPARAGRAPHFACTORY_H_
 
 #include <jni.h>
-#include <deque>
 #include <memory>
 #include <string>
 #include "canvas/SrParagraph.h"
@@ -16,8 +15,7 @@ namespace svg {
 namespace canvas {
 class SrAndroidParagraphFactory : public ParagraphFactory {
  private:
-  std::deque<TextRunStyle> style_stack_;
-  SrParagraphStyle paragraph_style_;
+  SrParagraphStyle paragraph_style_{SR_SVG_TEXT_ANCHOR_START};
   android::JavaGlobalRef<jobject> j_paragraph_ref_{};
   const SrCanvas* srCanvas_{nullptr};
 
@@ -27,13 +25,9 @@ class SrAndroidParagraphFactory : public ParagraphFactory {
 
   std::unique_ptr<Paragraph> CreateParagraph() override;
 
-  void PushTextStyle(const TextRunStyle& style) override;
-
-  void PopTextStyle() override;
-
   void SetParagraphStyle(SrParagraphStyle&& style) override;
 
-  void AddText(const std::string& text) override;
+  void AddRun(const std::string& text, const TextRunStyle& style) override;
 
   void Reset() override;
 };

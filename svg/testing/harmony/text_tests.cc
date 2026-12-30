@@ -158,11 +158,17 @@ bool FactoryLifetimeAndReset() {
   std::unique_ptr<serval::svg::canvas::Paragraph> second;
   {
     serval::svg::canvas::SrHarmonyParagraphFactory factory(&canvas);
-    factory.PushTextStyle({0xFF0000FF, 40.f});
-    factory.AddText("discarded");
+    factory.AddRun("discarded", {0xFF0000FF, 40.f});
     factory.Reset();
-    factory.PopTextStyle();  // Must not remove the default style.
-    factory.AddText("Reset");
+    {
+      std::string text = "Reset";
+      serval::svg::canvas::TextRunStyle style{0xFF000000, 14.f};
+      factory.AddRun(text, style);
+      text = "!";
+      style.font_size = 40.f;
+      style.color = 0xFF0000FF;
+      factory.AddRun(text, style);
+    }
     first = factory.CreateParagraph();
     second = factory.CreateParagraph();
   }
@@ -171,7 +177,9 @@ bool FactoryLifetimeAndReset() {
   }
   first->Layout(std::numeric_limits<float>::max());
   first->Draw(&canvas, 200.f, 90.f);
-  PaintReference(expected, {{"Reset", 14.f, 0xFF000000}}, 200.f, 90.f);
+  PaintReference(expected,
+                 {{"Reset", 14.f, 0xFF000000}, {"!", 40.f, 0xFF0000FF}}, 200.f,
+                 90.f);
   return SamePixels("factory lifetime/reset", actual, expected);
 }
 

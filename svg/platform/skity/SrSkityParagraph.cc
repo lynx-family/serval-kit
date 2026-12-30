@@ -154,22 +154,12 @@ std::unique_ptr<Paragraph> SrSkityParagraphFactory::CreateParagraph() {
   return std::make_unique<SrSkityParagraph>(text_, paragraph_style_);
 }
 
-void SrSkityParagraphFactory::PushTextStyle(const TextRunStyle& style) {
-  style_stack_.push_back(style);
-}
-
-void SrSkityParagraphFactory::PopTextStyle() {
-  if (style_stack_.size() > 1) {
-    style_stack_.pop_back();
-  }
-}
-
 void SrSkityParagraphFactory::SetParagraphStyle(SrParagraphStyle&& style) {
   paragraph_style_ = style;
 }
 
-void SrSkityParagraphFactory::AddText(const std::string& text) {
-  const auto& style = style_stack_.back();
+void SrSkityParagraphFactory::AddRun(const std::string& text,
+                                     const TextRunStyle& style) {
   if (!text.empty() && std::isfinite(style.font_size) &&
       style.font_size > 0.f) {
     text_.push_back({text, style});
@@ -178,7 +168,6 @@ void SrSkityParagraphFactory::AddText(const std::string& text) {
 
 void SrSkityParagraphFactory::Reset() {
   paragraph_style_ = {SR_SVG_TEXT_ANCHOR_START};
-  style_stack_.assign(1, {NSVG_RGB(0, 0, 0), 14.f});
   text_.clear();
 }
 

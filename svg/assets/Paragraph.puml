@@ -1,9 +1,7 @@
 @startuml
 
 interface ParagraphFactory {
-{method} void PushTextStyle(const TextStyle& style);
-{method} void PopTextStyle();
-{method} void AddText(std::string text);
+{method} void AddRun(const std::string& text, const TextRunStyle& style);
 {method} void SetParagraphStyle(const ParagraphStyle& style);
 {method} std::unique_ptr<Paragraph> CreateParagraph();
 {method} void Reset();
@@ -49,16 +47,14 @@ ParagraphDarwin ..|> Paragraph
 ParagraphAndroid ..|> Paragraph
 ParagraphHarmony ..|> Paragraph
 
-struct TextStyle {
-{field} uint32_t color = BLACK;
-float font_size = 14.0;
-FontWidth font_width = NORMAL;
-FontWeight font_weight = W400;
-FontStyle font_style = NORMAL;
-TextBaseline baseline = ALPHABETIC;
-bool halfLeading = false;
-float letter_spacing = .0f;
-float word_spacing = .0f;
+struct TextRunStyle {
+{field} uint32_t color;
+float font_size;
+float weight;
+bool italic;
+std::vector<std::string> families;
+float outline_width;
+uint32_t outline_color;
 }
 
 struct ParagraphStyle {
@@ -71,6 +67,6 @@ struct ParagraphStyle {
   size_t maxLines = 1e9;
 }
 
-ParagraphFactory --> TextStyle
+ParagraphFactory --> TextRunStyle
 ParagraphFactory --> ParagraphStyle
 @enduml

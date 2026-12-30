@@ -68,7 +68,7 @@ class SrSVGTextParagraph {
       for (char c : text) {
         normalized.push_back(IsXmlSpace(c) ? ' ' : c);
       }
-      AddRun(normalized, run_style);
+      factory_.AddRun(normalized, run_style);
       has_text_ = true;
       return;
     }
@@ -84,7 +84,7 @@ class SrSVGTextParagraph {
       has_text_ = true;
     }
     if (!normalized.empty()) {
-      AddRun(normalized, run_style);
+      factory_.AddRun(normalized, run_style);
     }
   }
 
@@ -103,7 +103,7 @@ class SrSVGTextParagraph {
         pending_space_->outline_color == style.outline_color) {
       text.push_back(' ');
     } else {
-      AddRun(" ", *pending_space_);
+      factory_.AddRun(" ", *pending_space_);
     }
     pending_space_.reset();
   }
@@ -130,12 +130,6 @@ class SrSVGTextParagraph {
             style.families,
             (stroke >> 24) ? style.resolved_stroke_width : 0,
             stroke};
-  }
-
-  void AddRun(const std::string& text, const canvas::TextRunStyle& style) {
-    factory_.PushTextStyle(style);
-    factory_.AddText(text);
-    factory_.PopTextStyle();
   }
 
   canvas::ParagraphFactory& factory_;

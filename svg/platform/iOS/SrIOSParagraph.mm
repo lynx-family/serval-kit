@@ -21,22 +21,14 @@ ParagraphFactoryTK::ParagraphFactoryTK() {
   Reset();
 }
 
-void ParagraphFactoryTK::PushTextStyle(const TextRunStyle& style) {
-  style_stack_.push_back(style);
-}
-
-void ParagraphFactoryTK::PopTextStyle() {
-  style_stack_.pop_back();
-}
-
 void ParagraphFactoryTK::SetParagraphStyle(SrParagraphStyle&& style) {
   paragraph_style_ = std::move(style);
 }
 
-void ParagraphFactoryTK::AddText(const std::string& text) {
+void ParagraphFactoryTK::AddRun(const std::string& text,
+                                const TextRunStyle& style) {
   NSMutableDictionary* attribute = [[NSMutableDictionary alloc] init];
 
-  const auto& style = style_stack_.back();
   const UIFontWeight weights[] = {
       UIFontWeightUltraLight, UIFontWeightThin,   UIFontWeightLight,
       UIFontWeightRegular,    UIFontWeightMedium, UIFontWeightSemibold,
@@ -132,8 +124,6 @@ void ParagraphFactoryTK::Reset() {
   text_ = [[NSMutableAttributedString alloc] init];
   max_ascent_ = 0;
   paragraph_style_ = {SR_SVG_TEXT_ANCHOR_START};
-  style_stack_.clear();
-  style_stack_.push_back({NSVG_RGB(0, 0, 0), 14.f});
 }
 
 }  // namespace canvas
