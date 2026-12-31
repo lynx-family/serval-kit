@@ -53,6 +53,7 @@ Pod::Spec.new do |s|
 
   s.pod_target_xcconfig = {
     "GCC_PREPROCESSOR_DEFINITIONS" => "OS_IOS=1",
+    'GCC_OPTIMIZATION_LEVEL[config=Release]' => 'z',
     'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
     'CLANG_CXX_LIBRARY' => 'libc++',
     'CLANG_ENABLE_MODULES' => 'YES',
