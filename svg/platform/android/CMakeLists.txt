@@ -50,7 +50,7 @@ if(${CMAKE_BUILD_TYPE} STREQUAL "Debug")
 elseif (${CMAKE_BUILD_TYPE} STREQUAL "Release")
   # lto is both compile and link option.
   set(CMAKE_CXX_FLAGS_RELEASE
-          "${CMAKE_CXX_FLAGS_RELEASE} -O3 -fvisibility=hidden -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections")
+          "${CMAKE_CXX_FLAGS_RELEASE} -Os -fvisibility=hidden -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections")
   set(CMAKE_SHARED_LINKER_FLAGS
           "${CMAKE_SHARED_LINKER_FLAGS} -Wl,--gc-sections -Wl,--hash-style=sysv -Wl,--exclude-libs,ALL,")
 
