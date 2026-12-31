@@ -9,7 +9,6 @@
 #include <cmath>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <vector>
 
 #include "element/SrSVGTypes.h"

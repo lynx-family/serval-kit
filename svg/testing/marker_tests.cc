@@ -4,15 +4,21 @@
 
 #include <algorithm>
 #include <array>
+#include <clocale>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "canvas/SrParagraph.h"
+#include "element/SrSVGAnimation.h"
 #include "element/SrSVGCircle.h"
 #include "element/SrSVGClipPath.h"
 #include "element/SrSVGContainer.h"
@@ -4356,6 +4362,112 @@ TEST(SVGDOMUpdates, SmilKeyListsAllowOneTrailingSemicolon) {
   dom->RenderAtTime(&canvas, 1);
   ASSERT_EQ(2u, canvas.draws.size());
   EXPECT_NEAR(25, canvas.draws[1].matrix[4], .01f);
+}
+
+TEST(SVGDOMUpdates, SmilValuesAndTimingKeepDifferentDelimiterRules) {
+  auto dom = Parse(R"(<circle id="dot" cx="3" r="1">
+    <animate id="a" attributeName="cx" values="10;20; " dur="2s"
+             begin="bad;;0s;"/></circle>)");
+  ASSERT_TRUE(dom);
+  auto* a = dom->GetElementById("a");
+  ASSERT_NE(nullptr, a);
+  // XML keeps the valid begin alongside malformed entries. Live edits are atomic.
+  EXPECT_NEAR(15, SampleCircleX(*dom, 1), .001f);
+  for (const char* bad : {";1s", "0s;;1s", "0s;", "0s; "})
+    EXPECT_FALSE(dom->SetAttribute(a, "begin", bad)) << bad;
+  for (const char* bad : {";10;20", "10;;20", "10; ;20", "10;20;;"})
+    EXPECT_FALSE(dom->SetAttribute(a, "values", bad)) << bad;
+  EXPECT_NEAR(15, SampleCircleX(*dom, 1), .001f);
+  EXPECT_TRUE(dom->SetAttribute(a, "values", "\v20 ; 40;\f\t"));
+  EXPECT_NEAR(30, SampleCircleX(*dom, 1), .001f);
+}
+
+#ifdef GTEST_HAS_DEATH_TEST
+void CheckSmilLocaleFormatting() {
+  using Animation = element::SrSVGAnimation;
+  // Do not require a particular locale to be installed on the test machine.
+  struct Punctuation : std::numpunct<char> {
+    char do_decimal_point() const override { return ','; }
+    char do_thousands_sep() const override { return '_'; }
+    std::string do_grouping() const override { return "\3"; }
+  };
+  for (const auto& locale :
+       {std::locale::classic(),
+        std::locale(std::locale::classic(), new Punctuation)}) {
+    std::locale::global(locale);
+    auto dom = Parse(R"(<rect id="r" width="5" height="5"/>)");
+    ASSERT_TRUE(dom);
+    auto* rect = dom->GetElementById("r");
+    EXPECT_TRUE(
+        dom->SetAttribute(rect, "transform-origin", "\vleft \f\ttop\r\n"));
+    EXPECT_FALSE(dom->SetAttribute(rect, "transform-origin", "left@top"));
+    auto a = std::unique_ptr<Animation>(Animation::MakeAnimate());
+    ASSERT_TRUE(a->ParseAndSetAttribute("attributeName", "cx"));
+    ASSERT_TRUE(a->ParseAndSetAttribute("dur", "1s"));
+    // Defaultfloat: six significant digits, ties, signed tiny values, and
+    // the fixed/scientific cutovers. Keep the oracle in the test binary only.
+    for (const char* end : {"0", "-0", "-1e-30", "0.0001999999", "0.00002",
+                            "2.469135", "1999999", "2000000", "3e30"}) {
+      SCOPED_TRACE(end);
+      ASSERT_TRUE(
+          a->ParseAndSetAttribute("values", (std::string("0;") + end).c_str()));
+      Animation::Effect effect;
+      ASSERT_TRUE(a->Evaluate(.5, nullptr, "", &effect));
+      std::ostringstream old;
+      old.imbue(std::locale::classic());
+      old << 0.0 + (std::strtod(end, nullptr) - 0.0) * .5;
+      EXPECT_EQ(old.str(), effect.value);
+    }
+    auto motion = std::unique_ptr<Animation>(Animation::MakeAnimateMotion());
+    ASSERT_TRUE(motion->ParseAndSetAttribute("values", "0 0;2469 -20"));
+    ASSERT_TRUE(motion->ParseAndSetAttribute("dur", "1s"));
+    ASSERT_TRUE(motion->ParseAndSetAttribute("rotate", "-0"));
+    Animation::Effect effect;
+    ASSERT_TRUE(motion->Evaluate(.5, nullptr, "", &effect));
+    std::ostringstream old;
+    old.imbue(std::locale::classic());
+    old << "translate(" << 1234.5 << " " << -10.0 << ") rotate(" << -0.0 << ")";
+    EXPECT_EQ(old.str(), effect.value);
+  }
+  // A host can set the C numeric locale independently of C++. Integer input
+  // avoids relying on the existing C-locale-dependent decimal reader.
+  std::locale::global(std::locale::classic());
+  if (std::setlocale(LC_NUMERIC, "de_DE.UTF-8") ||
+      std::setlocale(LC_NUMERIC, "fr_FR.UTF-8")) {
+    const std::string host_locale = std::setlocale(LC_NUMERIC, nullptr);
+    auto a = std::unique_ptr<Animation>(Animation::MakeAnimate());
+    ASSERT_TRUE(a->ParseAndSetAttribute("attributeName", "cx"));
+    ASSERT_TRUE(a->ParseAndSetAttribute("values", "10;15"));
+    ASSERT_TRUE(a->ParseAndSetAttribute("dur", "1s"));
+    Animation::Effect effect;
+    ASSERT_TRUE(a->Evaluate(.5, nullptr, "", &effect));
+    EXPECT_EQ("12.5", effect.value);
+    EXPECT_EQ(host_locale, std::setlocale(LC_NUMERIC, nullptr));
+  }
+}
+#endif
+
+TEST(SVGDOMUpdates, SmilSampleStringsMatchClassicStreamFormatting) {
+#ifdef GTEST_HAS_DEATH_TEST
+  // Restoring std::locale alone cannot restore independently set C categories.
+  ASSERT_EXIT(
+      {
+        CheckSmilLocaleFormatting();
+        if (!::testing::Test::HasFailure())
+          std::_Exit(EXIT_SUCCESS);
+        const auto* result =
+            ::testing::UnitTest::GetInstance()->current_test_info()->result();
+        for (int i = 0; i < result->total_part_count(); ++i) {
+          const auto& part = result->GetTestPartResult(i);
+          if (part.failed())
+            std::fprintf(stderr, "%s\n", part.message());
+        }
+        std::_Exit(EXIT_FAILURE);
+      },
+      ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+#else
+  GTEST_SKIP() << "Requires a subprocess to isolate the global locale.";
+#endif
 }
 
 TEST(SVGDOMUpdates, UnboundTracksSupplySyncTimesWithoutExtendingPlayback) {

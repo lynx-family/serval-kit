@@ -20,7 +20,6 @@
 #include <cstring>
 #include <initializer_list>
 #include <limits>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -117,12 +116,18 @@ SrSVGLength MakePercentage(float value) {
   return SrSVGLength{value, SR_SVG_UNITS_PERCENTAGE};
 }
 
-std::vector<std::string> SplitCssTokens(const std::string& value) {
+std::vector<std::string> SplitCssTokens(std::string_view value) {
   std::vector<std::string> tokens;
-  std::stringstream stream(value);
-  std::string token;
-  while (stream >> token) {
-    tokens.push_back(token);
+  // Keep the six separators accepted by the previous classic-locale stream.
+  constexpr std::string_view whitespace = " \t\r\n\f\v";
+  for (auto start = value.find_first_not_of(whitespace); start != value.npos;
+       start = value.find_first_not_of(whitespace)) {
+    value.remove_prefix(start);
+    const auto end = value.find_first_of(whitespace);
+    tokens.emplace_back(value.substr(0, end));
+    if (end == value.npos)
+      break;
+    value.remove_prefix(end);
   }
   return tokens;
 }

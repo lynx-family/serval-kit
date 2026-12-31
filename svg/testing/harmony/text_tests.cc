@@ -95,7 +95,7 @@ void PaintReference(Surface& surface, const std::vector<Run>& runs, float x,
 }
 
 bool RenderSVG(Surface& surface, const std::string& body,
-               uint32_t host_color = 0xFF000000) {
+               uint32_t host_color = 0xFF000000, double seconds = 0) {
   const std::string svg =
       "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 180\">" +
       body + "</svg>";
@@ -107,7 +107,10 @@ bool RenderSVG(Surface& surface, const std::string& body,
   }
   dom->SetDefaultColor(host_color);
   serval::svg::harmony::SrHarmonyCanvas canvas(surface.canvas);
-  dom->Render(&canvas, {0.f, 0.f, kWidth, kHeight});
+  if (seconds != 0)
+    dom->RenderAtTime(&canvas, {0.f, 0.f, kWidth, kHeight}, seconds);
+  else
+    dom->Render(&canvas, {0.f, 0.f, kWidth, kHeight});
   return true;
 }
 
@@ -361,6 +364,19 @@ int RunHarmonyTextTests() {
   passed &= FactoryLifetimeAndReset();
   passed &= OrderedTextPaints();
   passed &= OrderedBidiPaints();
+  {
+    Surface actual, expected;
+    passed &= RenderSVG(
+        actual,
+        "<text x='100' y='90' font-size='32'>ABC"
+        "<animate attributeName='x' values='100;125' dur='1s'/>"
+        "<animate attributeName='fill' values='#000000;#ff0000' dur='1s'/>"
+        "</text>",
+        0xff000000, .5);
+    PaintReference(expected, {{"ABC", 32.f, 0xff800000}}, 112.5f, 90.f);
+    passed &= SamePixels("sampled fractional text position and color", actual,
+                         expected);
+  }
   passed &= BoundedBidiPaints();
   std::printf("TEXT_TESTS_RESULT=%s\n", passed ? "PASS" : "FAIL");
   report += std::string("TEXT_TESTS_RESULT=") + (passed ? "PASS\n" : "FAIL\n");

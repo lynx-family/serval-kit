@@ -5,15 +5,15 @@
 #include "element/SrSVGAnimation.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <iomanip>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <new>
-#include <sstream>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
@@ -23,6 +23,10 @@
 #include "parser/SrSVGParse.h"
 #include "utils/SrSVGNumber.h"
 #include "utils/SrSVGString.h"
+
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
 
 namespace serval {
 namespace svg {
@@ -47,17 +51,50 @@ std::string Trim(const std::string& value) {
   return std::string(TrimAscii(value, " \t\r\n\f\v"));
 }
 
+// Like getline(..., ';'): emit interior empty fields, not an extra field at EOF.
+std::string_view TakeListItem(std::string_view& rest) {
+  const auto end = rest.find(';');
+  auto item = TrimAscii(rest.substr(0, end), " \t\r\n\f\v");
+  rest.remove_prefix(end == rest.npos ? rest.size() : end + 1);
+  return item;
+}
+
+// SVG number syntax, with the old classic-locale defaultfloat precision.
+// Append to the final string rather than allocating a string per component.
+bool AppendNumber(std::string& text, double value) {
+  // Six significant digits, sign, decimal point and a double exponent.
+  char buf[32];
+#if defined(__APPLE__) || defined(__BIONIC__)
+  // Floating-point to_chars is unavailable on the minimum iOS / NDK versions.
+#if defined(__APPLE__)
+  const int n = snprintf_l(buf, sizeof(buf), LC_C_LOCALE, "%.6g", value);
+#else
+  // Bionic's native numeric locales all use a decimal point.
+  const int n = std::snprintf(buf, sizeof(buf), "%.6g", value);
+#endif
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof(buf))
+    return false;
+  text.append(buf, static_cast<size_t>(n));
+#else
+  const auto result = std::to_chars(buf, buf + sizeof(buf), value,
+                                    std::chars_format::general, 6);
+  if (result.ec != std::errc{})
+    return false;
+  text.append(buf, static_cast<size_t>(result.ptr - buf));
+#endif
+  return true;
+}
+
 // A trailing separator is permitted. Interior gaps must not silently remove
 // a keyframe and shift every subsequent value.
 std::vector<std::string> ParseValues(const char* input) {
   std::vector<std::string> parts;
-  std::istringstream stream(Trim(input));
-  std::string current;
-  while (std::getline(stream, current, ';')) {
-    current = Trim(current);
+  auto rest = TrimAscii(input, " \t\r\n\f\v");
+  while (!rest.empty()) {
+    auto current = TakeListItem(rest);
     if (current.empty())
       return {};
-    parts.push_back(std::move(current));
+    parts.emplace_back(current);
   }
   return parts;
 }
@@ -158,9 +195,9 @@ double ParseClockOffset(const std::string& value) {
 std::string FormatNumber(double value) {
   if (!std::isfinite(value) || fabs(value) > FLT_MAX)
     return "";
-  std::ostringstream stream;
-  stream << value;
-  return stream.str();
+  std::string result;
+  AppendNumber(result, value);
+  return result;
 }
 
 double Clamp01(double value) {
@@ -204,10 +241,17 @@ bool ParseColorValue(const std::string& value, ColorValue* color) {
 }
 
 std::string FormatColorValue(const ColorValue& color) {
-  std::ostringstream stream;
-  stream << "rgba(" << ClampByte(color.r) << "," << ClampByte(color.g) << ","
-         << ClampByte(color.b) << "," << (ClampByte(color.a) / 255.0) << ")";
-  return stream.str();
+  char rgb[32];
+  const int n =
+      std::snprintf(rgb, sizeof(rgb), "rgba(%d,%d,%d,", ClampByte(color.r),
+                    ClampByte(color.g), ClampByte(color.b));
+  if (n <= 0 || static_cast<size_t>(n) >= sizeof(rgb))
+    return {};
+  std::string result(rgb, static_cast<size_t>(n));
+  if (!AppendNumber(result, ClampByte(color.a) / 255.0))
+    return {};
+  result += ')';
+  return result;
 }
 
 // Add RGB components without changing the opacity of the base paint.
@@ -329,16 +373,16 @@ std::vector<double> ParseNumberList(const std::string& value,
 }
 
 std::string FormatNumberList(const std::vector<double>& numbers) {
-  std::ostringstream stream;
+  std::string result;
   for (size_t i = 0; i < numbers.size(); ++i) {
     if (i != 0) {
-      stream << " ";
+      result += ' ';
     }
-    if (!std::isfinite(numbers[i]) || fabs(numbers[i]) > FLT_MAX)
+    if (!std::isfinite(numbers[i]) || fabs(numbers[i]) > FLT_MAX ||
+        !AppendNumber(result, numbers[i]))
       return "";
-    stream << numbers[i];
   }
-  return stream.str();
+  return result;
 }
 
 bool SameSizeNumberLists(const std::string& from, const std::string& to,
@@ -1017,19 +1061,29 @@ double ClockSum(double begin, double offset) {
 
 std::string MotionTransform(const MotionSample& sample,
                             const std::string& rotate) {
-  std::ostringstream stream;
-  stream << "translate(" << sample.point.x << " " << sample.point.y << ")";
+  std::string result = "translate(";
+  if (!AppendNumber(result, sample.point.x))
+    return {};
+  result += ' ';
+  if (!AppendNumber(result, sample.point.y))
+    return {};
+  result += ')';
+  double degrees;
   if (rotate == "auto" || rotate == "auto-reverse") {
-    stream << " rotate("
-           << sample.angle + (rotate == "auto-reverse" ? 180.0 : 0.0) << ")";
-  } else if (!rotate.empty()) {
+    degrees = sample.angle + (rotate == "auto-reverse" ? 180.0 : 0.0);
+  } else {
+    if (rotate.empty())
+      return result;
     char* end = nullptr;
-    const double degrees = std::strtod(rotate.c_str(), &end);
-    if (end != rotate.c_str() && !*end && std::isfinite(degrees)) {
-      stream << " rotate(" << degrees << ")";
-    }
+    degrees = std::strtod(rotate.c_str(), &end);
+    if (end == rotate.c_str() || *end || !std::isfinite(degrees))
+      return result;
   }
-  return stream.str();
+  result += " rotate(";
+  if (!AppendNumber(result, degrees))
+    return {};
+  result += ')';
+  return result;
 }
 
 const SrSVGPath* MotionPathTarget(const IDMapper* ids,
@@ -1621,11 +1675,10 @@ bool SrSVGAnimation::ParseTimeSpecList(const char* value,
                                        std::vector<BeginSpec>& specs) {
   // Keep usable entries when loading XML, but report any malformed item so
   // that a live edit can be rejected as a whole. Indefinite is a valid list.
-  std::istringstream stream(value);
-  std::string raw_part;
+  std::string_view rest(value);
   bool valid = *value && value[std::strlen(value) - 1] != ';';
-  while (std::getline(stream, raw_part, ';')) {
-    const std::string part = Trim(raw_part);
+  while (!rest.empty()) {
+    const std::string part(TakeListItem(rest));
     if (part == "indefinite") {
       specs.push_back(BeginSpec{BeginType::kStatic, "", kIndefinite});
       continue;

@@ -79,7 +79,7 @@ after SMIL interpolation, preserving command topology and flag compatibility.
 
 No-exception OOM recovery currently applies to this shared parsing layer and
 XML DOM with nonallocating callbacks. SVG node construction, diagnostic vectors,
-SMIL strings/vectors/streams, and platform caches still use the standard library;
+SMIL strings and vectors, and platform caches still use the standard library;
 these can terminate on OOM when exceptions are disabled. Build success and
 normal rendering equivalence do not prove whole-renderer OOM recovery. See
 `svg/testing/README.md` for the allocation-failure tests and fuzz entry point.
@@ -216,6 +216,13 @@ keeps the sampled text and the original field for restoration. Motion tracks
 replace or add to earlier motion tracks. The renderer resolves the
 element transform and its origin first, then applies the motion matrix in
 parent coordinates. Both layers are cleared when the frame ends.
+
+When a sampled number is serialized back into an SVG attribute, the core
+uses a decimal point, no digit grouping, and six significant digits (the
+previous classic-locale `defaultfloat` format). It does not invoke host C++
+stream facets. This is an output rule: the existing scalar reader still uses
+`strtod`, so hosts with a non-dot native numeric locale can still fail to
+read fractional values.
 
 Sync offsets, repeat boundaries and key times use the same frame clock.
 At a repeated key time the last simultaneous key wins. A partial freeze
