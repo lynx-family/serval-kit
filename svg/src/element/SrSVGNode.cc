@@ -440,8 +440,6 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
       {"stop-color", stop | gradients, "black", Kind::kPaint, numeric,
        Css::kPaint},
       {"color", stop, "black", Kind::kPaint, numeric, Css::kPaint},
-      {"clip-rule", Tags({Tag::kClipPath}), "nonzero", Kind::kFillRule, numeric,
-       Css::kKeyword},
       {"clipPathUnits", Tags({Tag::kClipPath}), "userSpaceOnUse", Kind::kUnits},
       {"refX", marker, "0", Kind::kMarker, horizontal},
       {"refY", marker, "0", Kind::kMarker, vertical},
@@ -481,6 +479,9 @@ SrSVGNode::AttributeRule SrSVGNode::AttributeRuleFor(
     std::string_view name;
     AttributeRule rule;
   } rules[] = {
+      {"clip-rule",
+       {"nonzero", true, AttributeRule::Optional<&Node::clip_rule_>,
+        Kind::kFillRule, numeric, Css::kKeyword}},
       {"fill",
        {"black", true, AttributeRule::Paint<&Node::fill_>, Kind::kPaint,
         numeric, Css::kPaint}},
@@ -825,6 +826,16 @@ SrSVGNode::ScopedRenderInheritance::~ScopedRenderInheritance() {
 
 void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
                            SrSVGRenderContext& context) {
+  RenderWithContent(
+      canvas, context,
+      [](SrSVGNodeBase& node, canvas::SrCanvas* c, SrSVGRenderContext& ctx,
+         void*) { node.OnRender(c, ctx); },
+      nullptr);
+}
+
+void SrSVGNodeBase::RenderWithContent(canvas::SrCanvas* canvas,
+                                      SrSVGRenderContext& context,
+                                      PaintContent paint, void* data) {
   parser::SrSVGRenderScope render_scope(&context, this);
   if (!render_scope)
     return;
@@ -854,7 +865,8 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
         filter->content.iri[0] == '#') {
       SrSVGBox bounds{0.f, 0.f, 0.f, 0.f};
       bool has_bounds = false;
-      if (auto path = svg_node->AsPath(canvas->PathFactory(), &context)) {
+      if (auto path =
+              svg_node->AsPath(canvas->PathFactory(), &context, false)) {
         bounds = path->GetBounds();
         has_bounds = serval_svg_valid_box(&bounds);
 
@@ -954,7 +966,8 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
           if (mask_scope) {
             SrSVGBox bounds{0.f, 0.f, 0.f, 0.f};
             bool has_bounds = false;
-            if (auto path = svg_node->AsPath(canvas->PathFactory(), &context)) {
+            if (auto path =
+                    svg_node->AsPath(canvas->PathFactory(), &context, false)) {
               bounds = path->GetBounds();
               has_bounds = serval_svg_valid_box(&bounds);
             }
@@ -991,10 +1004,10 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
               if (has_mask_region) {
                 canvas->Save();
                 clip_to_box(mask_region);
-                OnRender(canvas, context);
+                paint(*this, canvas, context, data);
                 canvas->Restore();
               } else {
-                OnRender(canvas, context);
+                paint(*this, canvas, context, data);
               }
               mask_scope.EnterContent();
               if (canvas->TryBeginMaskContentLayer()) {
@@ -1030,7 +1043,7 @@ void SrSVGNodeBase::Render(canvas::SrCanvas* const canvas,
     }
   }
   if (!masked && !filter_output_empty) {
-    OnRender(canvas, context);
+    paint(*this, canvas, context, data);
   }
   if (filter_layer_active) {
     canvas->Restore();
@@ -1081,6 +1094,11 @@ bool SrSVGNode::ParseAndSetAttribute(const char* name, const char* value) {
   }
   if (strcmp(name, "id") == 0) {
     id_ = value;
+  } else if (!strcmp(name, "clip-rule")) {
+    SrSVGFillRule rule;
+    if (!ParseFillRule(value, rule))
+      return false;
+    clip_rule_ = rule;
   } else if (strcmp(name, "fill") == 0) {
     ReplacePaint(fill_, value);
   } else if (strcmp(name, "stroke") == 0) {
@@ -1712,23 +1730,43 @@ void SrSVGNode::ClearAnimatedAttribute(const std::string& name) {
   }
 }
 
+SrSVGFillRule SrSVGNode::clip_rule() const {
+  for (auto* node = this; node; node = node->InheritanceParent())
+    if (node->clip_rule_)
+      return *node->clip_rule_;
+  return SR_SVG_FILL;
+}
+
 std::unique_ptr<canvas::Path> SrSVGNode::ChildPath(
     SrSVGNodeBase* child, canvas::PathFactory* factory,
-    SrSVGRenderContext* context) const {
+    SrSVGRenderContext* context, std::optional<SrSVGFillRule> clip_rule) const {
   if (!child || !child->IsSVGNode())
     return nullptr;
   auto* node = static_cast<SrSVGNode*>(child);
+  auto geometry = [&] {
+    return clip_rule ? node->AsClipPath(factory, context, *clip_rule)
+                     : node->AsPath(factory, context);
+  };
   auto* state =
       static_cast<parser::SrSVGTraversalState*>(context->traversal_state);
   if (!state || !state->animation_time || !node->HasAnimations())
-    return node->AsPath(factory, context);
+    return geometry();
   // Path queries bypass RenderChild. A use instance changes the parent.
   if (state->use_depth) {
     ScopedRenderInheritance instance(*node, *this, *context);
-    return node->AsPath(factory, context);
+    return geometry();
   }
   ScopedInstanceResampling resampling(*node, *context);
-  return node->AsPath(factory, context);
+  return geometry();
+}
+
+std::unique_ptr<canvas::Path> SrSVGNode::AsClipPath(
+    canvas::PathFactory* factory, SrSVGRenderContext* context,
+    SrSVGFillRule rule) const {
+  auto path = AsPath(factory, context);
+  if (path)
+    path->SetFillType(InheritClipRule(rule));
+  return path;
 }
 
 SrSVGPaint* SrSVGNode::ResolvePaint(SrSVGPaint* SrSVGNode::*local,
@@ -1772,15 +1810,23 @@ SrSVGNode* SrSVGNode::ResolvePaintServer(const SrSVGPaint* paint,
   }
 }
 
-// Legacy content propagates mask and clip references through groups.
-// A referenced mask can enter the traversal below its authored parent.
+// The canvas already carries the group's clip and mask. Only an explicit
+// inherit requests a second application in the child's coordinate system.
 const SrSVGPaint* SrSVGNode::EffectPaint(SrSVGPaint* SrSVGNode::*field) const {
   for (auto* node = this; node; node = node->InheritanceParent()) {
     if (node->*field)
       return node->*field;
-    if (const auto* scope = node->render_inheritance_)
-      return field == &SrSVGNode::mask_ ? scope->parent_mask_
-                                        : scope->parent_clip_;
+    const auto* scope = node->render_inheritance_;
+    const bool mask = field == &SrSVGNode::mask_;
+    const auto* parent =
+        scope ? (mask ? scope->parent_mask_ : scope->parent_clip_) : nullptr;
+    if (scope && !parent)
+      return nullptr;
+    const auto* value = node->PresentationValue(mask ? "mask" : "clip-path");
+    if (!value || *value != "inherit")
+      return nullptr;
+    if (scope)
+      return parent;
   }
   return nullptr;
 }
@@ -1800,7 +1846,7 @@ void SrSVGNode::ApplyClip(canvas::SrCanvas* canvas,
         auto path = clip->AsPath(canvas->PathFactory(), &lengths);
         if (path && clip->clip_path_units() ==
                         SR_SVG_OBB_UNIT_TYPE_OBJECT_BOUNDING_BOX) {
-          if (auto node_path = AsPath(canvas->PathFactory(), &context)) {
+          if (auto node_path = AsPath(canvas->PathFactory(), &context, false)) {
             const SrSVGBox box = node_path->GetBounds();
             if (std::isfinite(box.left) && std::isfinite(box.top) &&
                 std::isfinite(box.width) && std::isfinite(box.height)) {
@@ -1811,7 +1857,7 @@ void SrSVGNode::ApplyClip(canvas::SrCanvas* canvas,
           }
         }
         if (path)
-          canvas->ClipPath(path.get(), clip->clip_rule());
+          canvas->ClipUnion(path.get());
       }
     }
   }
@@ -1830,10 +1876,22 @@ void SrSVGNode::PreparePaintServers(canvas::SrCanvas* canvas,
   }
 }
 
+bool SrSVGNode::ApplyTransform(canvas::SrCanvas* canvas,
+                               SrSVGRenderContext& context) const {
+  float xform[6];
+  ResolvedTransform(xform, context, canvas->PathFactory());
+  canvas->Transform(xform);
+  return true;
+}
+
 bool SrSVGNode::OnPrepareToRender(canvas::SrCanvas* canvas,
                                   SrSVGRenderContext& context) const {
+  // All effects and the drawing operation use the same local coordinates.
+  if (!ApplyTransform(canvas, context))
+    return false;
   ApplyClip(canvas, context);
-  PreparePaintServers(canvas, context);
+  if (Tag() != SrSVGTag::kSvg)
+    PreparePaintServers(canvas, context);
   return true;
 }
 
@@ -2130,16 +2188,15 @@ bool SrSVGNodeBase::SetBaseAttribute(const char* name, const char* value,
     return false;
   if (source != AttributeSource::kXml && key == "id")
     return false;
+  // CSS Transforms defines transform-origin as an SVG presentation attribute.
+  // transform-box only comes from CSS, including individual host style edits.
+  if (source == AttributeSource::kXml && key == "transform-box")
+    return false;
   if (source != AttributeSource::kXml && !IsValidPaintDeclaration(key, value))
     return false;
   if (source != AttributeSource::kXml && rule.kind == ValueKind::kDiscrete &&
       !ValidDiscreteValue(key, value))
     return false;
-  if (source == AttributeSource::kInlineStyle && key == "clip-rule") {
-    SrSVGFillRule rule;
-    if (!ParseFillRule(value, rule))
-      return false;
-  }
   if (!ParseAndSetAttribute(name, value)) {
     // Legacy content treats unknown non-filter units as explicit declarations.
     // Store their effective value so restoration can use the strict setter.

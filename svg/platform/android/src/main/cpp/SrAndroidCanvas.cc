@@ -893,6 +893,18 @@ JavaLocalRef<jobject> SrAndroidCanvas::MakeStopModel(const SrStop& stop) {
   return {jni_env_, nullptr};
 }
 
+void SrAndroidCanvas::ClipUnion(canvas::Path* path) {
+  auto* native = static_cast<SrAndroidPath*>(path);
+  auto clazz = GetClass(jni_env_, j_render_);
+  if (!native || !native->GetJPath() || clazz.IsNull())
+    return;
+  auto method =
+      GetMethod(jni_env_, clazz.Get(), INSTANCE_METHOD, "clipUnion",
+                "(Landroid/graphics/Path;)V", &g_SVGRender_clipUnion_);
+  if (method)
+    jni_env_->CallVoidMethod(j_render_, method, native->GetJPath());
+}
+
 void SrAndroidCanvas::ClipPath(canvas::Path* path, SrSVGFillRule clip_rule) {
   LOGD("SrAndroidCanvas::clipPath");
   if (!path) {

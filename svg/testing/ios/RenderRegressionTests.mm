@@ -93,6 +93,99 @@ static UIImage* RenderView(NSString* svg) {
   XCTAssertEqualObjects(actual, control);
 }
 
+- (void)testClipPathUnionsOverlappingChildren {
+  NSString* expected = Wrap(@"<rect x='20' y='20' width='100' height='100'/>");
+  for (NSString* clip in @[
+         @"<clipPath id='c' clip-rule='evenodd'>"
+          "<rect width='60' height='100'/>"
+          "<rect x='40' width='60' height='100'/></clipPath>",
+         // Opposite winding across children must not cancel under nonzero.
+         @"<clipPath id='c' clip-rule='nonzero'>"
+          "<path d='M0 0H60V100H0Z'/><path d='M40 0V100H100V0Z'/>"
+          "</clipPath>",
+         @"<clipPath id='c' clip-rule='evenodd' "
+          "clipPathUnits='objectBoundingBox'>"
+          "<rect width='.5' height='1'/><rect x='.3' width='.5' height='1'/>"
+          "<rect x='.6' width='.4' height='1'/></clipPath>"
+       ]) {
+    NSString* svg = Wrap([NSString
+        stringWithFormat:@"<defs>%@</defs><rect transform='translate(20 20)' "
+                          "width='100' height='100' clip-path='url(#c)'/>",
+                         clip]);
+    XCTAssertEqualObjects(Pixels(Render(svg, 0)), Pixels(Render(expected, 0)),
+                          @"%@", clip);
+  }
+}
+
+- (void)testClipUnionHasNoInteriorSeamAndAntialiasesItsOutline {
+  NSString* rect = @"<rect x='13' y='11' width='143' height='109'/>";
+  NSString* a = @"<path d='M13 11H156L13 120Z'/>";
+  NSString* b = @"<path d='M156 11V120H13Z'/>";
+  auto renderClip = [&](NSString* children) {
+    return Pixels(
+        Render(Wrap([NSString
+                   stringWithFormat:
+                       @"<defs><clipPath id='c'>%@</clipPath></defs>"
+                        "<rect width='320' height='180' clip-path='url(#c)'/>",
+                       children]),
+               0));
+  };
+  NSData* expected = Pixels(Render(Wrap(rect), 0));
+  XCTAssertNotNil(expected);
+  for (NSString* pair in
+       @[[a stringByAppendingString:b], [b stringByAppendingString:a]])
+    XCTAssertEqualObjects(renderClip(pair), expected);
+  // A duplicate triangle has the same outer coverage as one triangle. In
+  // particular, removing the internal seam must not turn off antialiasing.
+  NSData* triangle = renderClip([a stringByAppendingString:a]);
+  const auto* rgba = static_cast<const uint8_t*>(triangle.bytes);
+  NSUInteger partial = 0;
+  for (NSUInteger i = 3; i < triangle.length; i += 4)
+    partial += rgba[i] > 0 && rgba[i] < 255;
+  XCTAssertGreaterThan(partial, 0u);
+}
+
+- (void)testClipPathUnionsEachSilhouetteAfterSamplingClipRule {
+  NSString* svg = Wrap(@"<defs><clipPath id='c' clip-rule='evenodd'>"
+                        "<path d='M5 5H95V95H5Z M20 20H80V80H20Z'/>"
+                        "<rect x='40' y='40' width='55' height='20'/>"
+                        "<set attributeName='clip-rule' to='nonzero' dur='1s'/>"
+                        "</clipPath></defs>"
+                        "<rect width='100' height='100' clip-path='url(#c)'/>");
+  // Paint the two silhouettes separately to get an independent reference.
+  NSData* ring = Pixels(Render(
+      Wrap(@"<path fill-rule='evenodd' d='M5 5H95V95H5Z M20 20H80V80H20Z'/>"
+            "<rect x='40' y='40' width='55' height='20'/>"),
+      0));
+  NSData* solid =
+      Pixels(Render(Wrap(@"<rect x='5' y='5' width='90' height='90'/>"), 0));
+  XCTAssertNotEqualObjects(ring, solid);
+  for (NSNumber* time in @[@1, @0.5, @1.5]) {
+    XCTAssertEqualObjects(Pixels(Render(svg, time.doubleValue)),
+                          time.doubleValue < 1 ? solid : ring, @"t=%@", time);
+  }
+}
+
+- (void)testClipChildrenOverrideTheInheritedRule {
+  NSString* defs =
+      @"<defs><path id='ring' d='M0 0H80V80H0Z M20 20H60V60H20Z'/>"
+       "<clipPath id='c' clip-rule='nonzero'>"
+       "<use href='#ring' style='clip-rule:evenodd'/>"
+       "<use href='#ring' x='100'/>"
+       "<rect x='55' y='25' width='50' height='20'/></clipPath></defs>";
+  NSData* actual = Pixels(Render(
+      Wrap([defs stringByAppendingString:
+                     @"<rect width='200' height='90' clip-path='url(#c)'/>"]),
+      0));
+  NSData* expected = Pixels(Render(
+      Wrap(@"<path fill-rule='evenodd' d='M0 0H80V80H0Z M20 20H60V60H20Z'/>"
+            "<rect x='100' width='80' height='80'/><rect x='55' y='25' "
+            "width='50' height='20'/>"),
+      0));
+  XCTAssertNotNil(expected);
+  XCTAssertEqualObjects(actual, expected);
+}
+
 - (void)testMixedTextAnchorsMatchDrawnWidth {
   const NSInteger anchorX = 160;
   for (NSString* anchor in @[@"start", @"middle", @"end"]) {

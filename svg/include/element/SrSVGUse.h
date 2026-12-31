@@ -6,6 +6,7 @@
 #define SVG_INCLUDE_ELEMENT_SRSVGUSE_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "SrSVGShape.h"
@@ -18,9 +19,8 @@ class SrSVGUse : public SrSVGNode {
  public:
   static SrSVGUse* Make() { return new SrSVGUse(); }
   bool ParseAndSetAttribute(const char* name, const char* value) override;
+  using SrSVGNode::OnPrepareToRender;
   void OnRender(canvas::SrCanvas* canvas, SrSVGRenderContext& context) override;
-  bool OnPrepareToRender(canvas::SrCanvas* canvas,
-                         SrSVGRenderContext& context) const override;
   bool HasChildren() const override;
   void AppendChild(SrSVGNodeBase*) override;
   std::unique_ptr<canvas::Path> AsPath(
@@ -34,6 +34,14 @@ class SrSVGUse : public SrSVGNode {
   const SrSVGLength& height() const { return height_; }
 
  private:
+  std::unique_ptr<canvas::Path> AsClipPath(canvas::PathFactory* factory,
+                                           SrSVGRenderContext* context,
+                                           SrSVGFillRule rule) const override;
+  std::unique_ptr<canvas::Path> InstancePath(
+      canvas::PathFactory* factory, SrSVGRenderContext* context,
+      bool include_transform, std::optional<SrSVGFillRule> clip_rule) const;
+  bool ApplyTransform(canvas::SrCanvas* canvas,
+                      SrSVGRenderContext& context) const override;
   bool InstanceTransform(float (&out)[6], const SrSVGRenderContext& context,
                          canvas::PathFactory* factory) const;
   void renderRealNode(SrSVGNodeBase* node, canvas::SrCanvas* canvas,

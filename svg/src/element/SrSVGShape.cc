@@ -179,9 +179,6 @@ void SrSVGShape::OnRender(canvas::SrCanvas* canvas,
 
   render_state_.stroke_state = &stroke_state;
 
-  float xform[6];
-  ResolvedTransform(xform, context, canvas->PathFactory());
-  canvas->Transform(xform);
   parser::SrSVGOffscreenScope opacity_budget(context);
   const bool has_opacity_layer =
       isolate_opacity && opacity_budget.Reserve(*canvas, 1) &&

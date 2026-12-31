@@ -131,6 +131,9 @@ class Path {
       const float (&xform)[6]) const = 0;
   virtual void AddPath(Path* path) = 0;
   virtual void SetFillType(SrSVGFillRule rule) = 0;
+  // A backend may keep a single, not-yet-unioned clip silhouette in its
+  // original fill rule. Boolean-unioned contours can use the default.
+  virtual SrSVGFillRule ClipFillRule() const { return SR_SVG_FILL; }
 };
 
 class PathFactory {
@@ -160,6 +163,11 @@ class PathFactory {
                                                  SrSVGStrokeCap cap,
                                                  SrSVGStrokeJoin join,
                                                  float miter_limit) = 0;
+  // Each operand already carries its own fill rule. Do not overwrite a nested
+  // union's native fill type. Backends can retain separate silhouettes instead.
+  virtual void UnionClipPath(Path* dst, std::unique_ptr<Path> child) {
+    Op(dst, child.get(), OP::UNION);
+  }
 };
 
 class GradientModel {
@@ -262,6 +270,8 @@ class SrCanvas {
   virtual void Transform(const float (&form)[6]) = 0;
   virtual bool GetTransform(float (&form)[6]) const { return false; }
   virtual void ClipPath(Path*, SrSVGFillRule clip_rule) = 0;
+  // A native path operation can choose the fill type of its union result.
+  virtual void ClipUnion(Path* path) { ClipPath(path, path->ClipFillRule()); }
   virtual void Save() = 0;
   virtual void Restore() = 0;
   virtual bool SupportsFilters() const { return false; }

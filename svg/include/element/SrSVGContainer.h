@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "SrSVGNode.h"
@@ -43,9 +44,24 @@ class SrSVGContainer : public SrSVGNode {
   [[nodiscard]] bool HasChildren() const final;
   void RenderChild(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
                    SrSVGNodeBase* child);
+  std::unique_ptr<canvas::Path> ChildrenPath(
+      canvas::PathFactory* factory, SrSVGRenderContext* context,
+      bool include_transform, std::optional<SrSVGFillRule> clip_rule) const;
 
  protected:
   std::vector<SrSVGNodeBase*> children_;
+
+ private:
+  std::unique_ptr<canvas::Path> AsClipPath(canvas::PathFactory* factory,
+                                           SrSVGRenderContext* context,
+                                           SrSVGFillRule rule) const override;
+  struct Selection {
+    const std::vector<size_t>& path;
+    size_t depth;
+    bool rendered = false;
+  };
+  void PaintChildren(canvas::SrCanvas* canvas, SrSVGRenderContext& context,
+                     Selection* selection);
 };
 
 }  // namespace element

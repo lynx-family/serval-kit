@@ -337,6 +337,8 @@ void SrWinPath::AddPath(canvas::Path* path) {
 
 SrSVGBox SrWinPath::GetBounds() const {
   auto bounds = path_.GetBounds();
+  for (const auto& sibling : clip_siblings_)
+    bounds.Join(sibling.GetBounds());
   return (SrSVGBox){.left = bounds.X(),
                     .top = bounds.Y(),
                     .width = bounds.Width(),
@@ -345,16 +347,29 @@ SrSVGBox SrWinPath::GetBounds() const {
 
 std::unique_ptr<canvas::Path> SrWinPath::CreateTransformCopy(
     const float (&xform)[6]) const {
-  return std::make_unique<SrWinPath>(
-      path_.CopyWithMatrix(CreateAffineMatrix(xform)));
+  const auto matrix = CreateAffineMatrix(xform);
+  auto copy = std::make_unique<SrWinPath>(path_.CopyWithMatrix(matrix));
+  copy->clip_siblings_.reserve(clip_siblings_.size());
+  for (const auto& sibling : clip_siblings_)
+    copy->clip_siblings_.push_back(sibling.CopyWithMatrix(matrix));
+  return copy;
 }
 
 void SrWinPath::Transform(const float (&xform)[6]) {
-  path_ = path_.CopyWithMatrix(CreateAffineMatrix(xform));
+  const auto matrix = CreateAffineMatrix(xform);
+  path_ = path_.CopyWithMatrix(matrix);
+  for (auto& sibling : clip_siblings_)
+    sibling = sibling.CopyWithMatrix(matrix);
 }
 
 void SrWinPath::SetFillType(SrSVGFillRule rule) {
   SetSkityFillType(path_, rule);
+}
+
+SrSVGFillRule SrWinPath::ClipFillRule() const {
+  return path_.GetFillType() == ::skity::Path::PathFillType::kEvenOdd
+             ? SR_SVG_EO_FILL
+             : SR_SVG_FILL;
 }
 
 // skity path factory
@@ -475,6 +490,20 @@ std::unique_ptr<canvas::Path> SrPathFactorySkity::CreatePath(uint8_t ops[],
                                                              float args[],
                                                              uint64_t n_args) {
   return std::make_unique<SrWinPath>(BuildPath(ops, n_ops, args));
+}
+
+void SrPathFactorySkity::UnionClipPath(canvas::Path* dst,
+                                       std::unique_ptr<canvas::Path> child) {
+  auto& group = *static_cast<SrWinPath*>(dst);
+  auto& part = *static_cast<SrWinPath*>(child.get());
+  if (part.path_.IsEmpty())
+    return;
+  if (group.path_.IsEmpty())
+    group.path_ = std::move(part.path_);
+  else
+    group.clip_siblings_.push_back(std::move(part.path_));
+  for (auto& sibling : part.clip_siblings_)
+    group.clip_siblings_.push_back(std::move(sibling));
 }
 
 void SrPathFactorySkity::Op(canvas::Path* path1, canvas::Path* path2,
@@ -1151,6 +1180,62 @@ void SrSkityCanvas::Transform(const float (&form)[6]) {
     return;
   canvas_->Concat(CreateAffineMatrix(form));
   current_transform_ = {out[0], out[1], out[2], out[3], out[4], out[5]};
+}
+
+void SrSkityCanvas::ClipUnion(canvas::Path* path) {
+  const auto& group = *static_cast<SrWinPath*>(path);
+  if (group.clip_siblings_.empty()) {
+    ClipPath(path, group.ClipFillRule());
+    return;
+  }
+  // PathOp tessellates in its input coordinates. In objectBoundingBox units
+  // even a large on-screen circle can have a radius smaller than one.
+  const auto matrix = canvas_->GetTotalMatrix();
+  const auto* intact = &group.path_;
+  auto combined = intact->CopyWithMatrix(matrix);
+  auto contains = [](const ::skity::Path& outer, const ::skity::Path& inner) {
+    const auto r = inner.GetBounds();
+    return outer.GetBounds().Contains(r) && outer.IsConvex() &&
+           outer.Contains(r.Left(), r.Top()) &&
+           outer.Contains(r.Right(), r.Top()) &&
+           outer.Contains(r.Left(), r.Bottom()) &&
+           outer.Contains(r.Right(), r.Bottom());
+  };
+  for (const auto& sibling : group.clip_siblings_) {
+    auto part = sibling.CopyWithMatrix(matrix);
+    // Nonempty contours can union to an empty silhouette (e.g. two lines).
+    // Skity PathOp rejects an empty operand; restart with the next sibling.
+    if (combined.IsEmpty()) {
+      combined = std::move(part);
+      intact = &sibling;
+      continue;
+    }
+    if (intact) {
+      // Preserve native curve rasterization when the union adds nothing, in
+      // either order. A convex path contains the whole bounds if it contains
+      // all four corners; checking just its bounds would also fill holes.
+      if (contains(combined, part))
+        continue;
+      if (contains(part, combined)) {
+        combined = std::move(part);
+        intact = &sibling;
+        continue;
+      }
+      intact = nullptr;
+    }
+    ::skity::Path result;
+    if (::skity::PathOp::Execute(combined, part, ::skity::PathOp::Op::kUnion,
+                                 &result))
+      combined = std::move(result);
+  }
+  if (intact) {
+    canvas_->ClipPath(*intact, ::skity::Canvas::ClipOp::kIntersect);
+    return;
+  }
+  // Install a device-space clip, not a second transformation of the union.
+  canvas_->ResetMatrix();
+  canvas_->ClipPath(combined, ::skity::Canvas::ClipOp::kIntersect);
+  canvas_->SetMatrix(matrix);
 }
 
 void SrSkityCanvas::ClipPath(canvas::Path* path, SrSVGFillRule clip_rule) {

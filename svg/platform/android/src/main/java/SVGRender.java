@@ -786,6 +786,13 @@ public class SVGRender {
     }
   }
 
+  // Path.op may encode its union as EVEN_ODD. Replacing its fill type here
+  // would fill holes even though each input silhouette was correct.
+  public void clipUnion(Path path) {
+    if (mPictureCanvas != null && path != null)
+      mPictureCanvas.clipPath(path);
+  }
+
   public void clipRect(float left, float top, float right, float bottom) {
     if (mPictureCanvas != null) {
       mPictureCanvas.clipRect(left, top, right, bottom);

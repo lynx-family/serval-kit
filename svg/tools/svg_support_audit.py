@@ -105,11 +105,11 @@ PUBLIC_TEXT_REPLACEMENTS = OrderedDict(
             "Skity can execute color matrices only inside supported linear filter chains.",
         ),
         (
-            "Use renders the referenced node directly from the ID map instead of delegating to platform DrawUse().",
+            "SrSVGUse::InstanceTransform includes the instance translation before clipping and expansion of the referenced node.",
             "",
         ),
         (
-            "Clip paths are converted to canvas clip operations through SrSVGNode::OnPrepareToRender().",
+            "SrSVGNode::OnPrepareToRender applies the clip in local coordinates. Group clips apply once unless a child explicitly requests inheritance.",
             "clipPath is supported through the renderer's clip pipeline.",
         ),
         (
@@ -121,7 +121,7 @@ PUBLIC_TEXT_REPLACEMENTS = OrderedDict(
             "CSS transform inside style has special handling on the root svg element.",
         ),
         (
-            "The root node sets the view box transform and then renders child containers.",
+            "The host sizes the root. SrSVGSVG::ResolveMapping shares nested viewport transforms between rendering and parent geometry queries.",
             "The root svg element applies viewBox and then renders its children.",
         ),
         (
@@ -175,8 +175,8 @@ GRAPHIC_ATTRS = [
 ]
 
 MARKER_ATTRS = ["marker", "marker-start", "marker-mid", "marker-end"]
-SHAPE_ATTRS = ordered_merge(GRAPHIC_ATTRS, ["fill-rule", "vector-effect"], MARKER_ATTRS)
-GROUP_ATTRS = ordered_merge(GRAPHIC_ATTRS, MARKER_ATTRS)
+SHAPE_ATTRS = ordered_merge(GRAPHIC_ATTRS, ["fill-rule", "clip-rule", "vector-effect"], MARKER_ATTRS)
+GROUP_ATTRS = ordered_merge(GRAPHIC_ATTRS, ["clip-rule"], MARKER_ATTRS)
 # Keep the CSS surface distinct from XML attributes such as id, href and
 # viewBox. The parity test compares this inventory with the native dispatcher.
 INLINE_PROPERTIES = (set(GRAPHIC_ATTRS) - {"id", "style"}) | set(MARKER_ATTRS) | set("""
@@ -324,7 +324,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                 ),
                 parsed_but_not_rendered_attributes=OrderedDict(),
                 notes=[
-                    "The root node sets the view box transform and then renders child containers.",
+                    "The host sizes the root. SrSVGSVG::ResolveMapping shares nested viewport transforms between rendering and parent geometry queries.",
                     "CSS transform inside style is handled specially on the root svg node.",
                 ],
                 source_files=[
@@ -622,6 +622,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                         "x",
                         "y",
                         "fill",
+                        "clip-rule",
                         "stroke",
                         "stroke-width",
                         "stroke-dasharray",
@@ -658,7 +659,7 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     ]
                 ),
                 notes=[
-                    "Use renders the referenced node directly from the ID map instead of delegating to platform DrawUse().",
+                    "SrSVGUse::InstanceTransform includes the instance translation before clipping and expansion of the referenced node.",
                 ],
                 source_files=[
                     "svg/src/parser/SrSVGDOM.cc",
@@ -1016,7 +1017,8 @@ TAG_SPECS: "OrderedDict[str, TagSpec]" = OrderedDict(
                     ]
                 ),
                 notes=[
-                    "Clip paths are converted to canvas clip operations through SrSVGNode::OnPrepareToRender().",
+                    "SrSVGNode::OnPrepareToRender applies the clip in local coordinates. Group clips apply once unless a child explicitly requests inheritance.",
+                    "Children inherit clip-rule unless they override it. Each silhouette is filled before the siblings are unioned; fill-rule controls ordinary painting, not clipping.",
                 ],
                 source_files=[
                     "svg/src/parser/SrSVGDOM.cc",

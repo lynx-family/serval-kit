@@ -562,6 +562,12 @@ struct KeyedSegment {
   size_t from_index{0};
   size_t to_index{0};
   double local_progress{0.0};
+
+  // Compatible paths have identical commands. Otherwise the starting
+  // commands remain in effect until the segment reaches its endpoint.
+  size_t PathIndex() const {
+    return local_progress < 1 ? from_index : to_index;
+  }
 };
 
 // An empty list describes evenly spaced keys. Compute them on demand so a
@@ -610,6 +616,16 @@ KeyedSegment ResolveKeyedSegment(const SrSVGAnimationSample& state,
   if (calc_mode == "spline")
     local = ApplyKeySpline(local, key_splines, first);
   return {first, first + 1, local};
+}
+
+KeyedSegment ResolvePathSegment(const SrSVGAnimationSample& state, size_t count,
+                                const std::vector<double>& key_times,
+                                const std::vector<double>& key_splines,
+                                std::string_view mode) {
+  // Paths have no numeric distance metric, so paced keys are equidistant.
+  if (mode == "paced")
+    return ResolveKeyedSegment(state, count, {}, {}, mode);
+  return ResolveKeyedSegment(state, count, key_times, key_splines, mode);
 }
 
 KeyedSegment ResolveValueSegment(const SrSVGAnimationSample& state,
@@ -1263,8 +1279,8 @@ const SrPathData* SrSVGAnimation::MakePathDataValue(
     return nullptr;
   }
 
-  const KeyedSegment segment = ResolveValueSegment(
-      state, candidates, key_times_, key_splines_, EffectiveCalcMode());
+  const KeyedSegment segment = ResolvePathSegment(
+      state, candidates.size(), key_times_, key_splines_, EffectiveCalcMode());
   const std::string& from = candidates[segment.from_index];
   const std::string& to = candidates[segment.to_index];
   if (sampled_path && ValueSource() == Source::kTo && segment.from_index == 0) {
@@ -1279,11 +1295,8 @@ const SrPathData* SrSVGAnimation::MakePathDataValue(
   }
   const SrPathData* path_data =
       InterpolateCachedPathData(from, to, segment.local_progress);
-  if (!path_data && fallback_value) {
-    *fallback_value = segment.local_progress < 1.0
-                          ? candidates[segment.from_index]
-                          : candidates[segment.to_index];
-  }
+  if (!path_data && fallback_value)
+    *fallback_value = candidates[segment.PathIndex()];
   return path_data;
 }
 
@@ -1373,20 +1386,13 @@ bool SrSVGAnimation::ValidUpdate(const Changes& changes, bool valid_target,
   const auto source = PrepareSource();
   if (!valid_target || !source.valid)
     return false;
-  // An explicit key edit must fit a bound static path. Missing references
-  // and animated geometry may acquire matching vertices on a later frame.
+  // Check the final binding and geometry declarations in this batch.
+  // Unresolved references can acquire geometry in a subsequent edit.
   if (source.mode == Source::kMotionReference &&
       (changes.count("keyTimes") || changes.count("calcMode") ||
-       changes.count("keyPoints"))) {
-    const auto* path = MotionPathTarget(ids, path_href_);
-    if (path && path->path_data() && !MatchesMotionKeys(path->path_data()) &&
-        std::none_of(path->animations_.begin(), path->animations_.end(),
-                     [](const auto* track) {
-                       return track->TargetAttributeName() == "d" &&
-                              track->ValueSource() != Source::kNone;
-                     }))
-      return false;
-  }
+       changes.count("keyPoints")) &&
+      MotionPathEnd(ids) == 0)
+    return false;
   if (TargetAttributeName().empty())
     return true;
   // PrepareSource validates the effective values. Check newly assigned
@@ -1410,7 +1416,7 @@ void SrSVGAnimation::Commit(SrSVGAnimation&& candidate) {
   static_cast<SrSVGAnimationDeclarations&>(*this) = std::move(candidate);
   ResetCaches();
   target_tag_ = candidate.target_tag_;
-  source_ = candidate.source_;
+  source_ = std::move(candidate.source_);
 }
 
 bool SrSVGAnimation::ParseAttribute(const char* name, const char* value,
@@ -1699,9 +1705,10 @@ bool SrSVGAnimation::Evaluate(double seconds, const IDMapper* id_mapper,
 // inherited properties and currentColor are resolved separately per instance.
 SrSVGAnimation::PreparedSource SrSVGAnimation::PrepareSource() const {
   if (source_)
-    return *source_;
+    return source_->prepared;
   SrSVGParseError error{};
-  const auto source = ResolveSource(&error);
+  std::vector<uint32_t> vertices;
+  const auto source = ResolveSource(&error, vertices);
   PreparedSource result{source.value_or(Source::kNone), source.has_value()};
   if (error.code == SR_PARSE_OOM)
     return result;  // Retry transient geometry allocation failures.
@@ -1735,12 +1742,12 @@ SrSVGAnimation::PreparedSource SrSVGAnimation::PrepareSource() const {
         observe(by_);
     }
   }
-  source_ = result;
+  source_ = SourceCache{result, std::move(vertices)};
   return result;
 }
 
 std::optional<SrSVGAnimation::Source> SrSVGAnimation::ResolveSource(
-    SrSVGParseError* error) const {
+    SrSVGParseError* error, std::vector<uint32_t>& path_vertices) const {
   const auto name = TargetAttributeName();
   if (name.empty())
     return Source::kNone;
@@ -1751,30 +1758,41 @@ std::optional<SrSVGAnimation::Source> SrSVGAnimation::ResolveSource(
        name != "gradientTransform" && name != "patternTransform") ||
       !HasValidKeys())
     return std::nullopt;
+  auto path_count = [&](const std::string& value) {
+    SrPathData* path = nullptr;
+    const auto count = SrSVGParsePath(value.data(), value.size(), &path, error)
+                           ? MotionVertexCount(path)
+                           : 0u;
+    release_serval_path(path);
+    return count;
+  };
   if (Tag() == SrSVGTag::kAnimateMotion) {
     if (!path_href_.empty())
       return Source::kMotionReference;
     if (!path_.empty()) {
-      SrPathData* path = nullptr;
-      const bool valid =
-          SrSVGParsePath(path_.data(), path_.size(), &path, error) &&
-          MatchesMotionKeys(path);
-      release_serval_path(path);
-      if (!valid)
+      if (!MatchesMotionKeys(path_count(path_)))
         return std::nullopt;
       return Source::kPath;
     }
   }
+  // Only effective endpoints contribute topology. Count them during the
+  // existing validation parse, once even when many mpaths share this path.
+  auto valid = [&](const std::string& value) {
+    if (name != "d")
+      return ValidEndpoint(value, false, error);
+    path_vertices.push_back(path_count(value));
+    return path_vertices.back() != 0;
+  };
   if (Tag() == SrSVGTag::kSet) {
     if (to_.empty() && values_.empty())
       return Source::kNone;
-    if (!ValidEndpoint(to_.empty() ? values_.back() : to_, false, error))
+    if (!valid(to_.empty() ? values_.back() : to_))
       return std::nullopt;
     return to_.empty() ? Source::kValues : Source::kTo;
   }
   if (!values_.empty()) {
     for (const auto& v : values_) {
-      if (!ValidEndpoint(v, false, error))
+      if (!valid(v))
         return std::nullopt;
     }
     return Source::kValues;
@@ -1782,10 +1800,10 @@ std::optional<SrSVGAnimation::Source> SrSVGAnimation::ResolveSource(
   // Select the effective mode once. Superseded declarations remain editable
   // but do not affect validation, composition, timing or interpolation.
   const bool has_from = !from_.empty();
-  if (has_from && !ValidEndpoint(from_, false, error))
+  if (has_from && !valid(from_))
     return std::nullopt;
   if (!to_.empty()) {
-    if (!ValidEndpoint(to_, false, error))
+    if (!valid(to_))
       return std::nullopt;
     return has_from ? Source::kFromTo : Source::kTo;
   }
@@ -1827,10 +1845,61 @@ uint32_t SrSVGAnimation::MotionVertexCount(const SrPathData* path) {
   return count;
 }
 
-bool SrSVGAnimation::MatchesMotionKeys(const SrPathData* path) const {
-  return path &&
-         (EffectiveCalcMode() != "discrete" || !key_points_.empty() ||
-          key_times_.empty() || key_times_.size() == MotionVertexCount(path));
+bool SrSVGAnimation::IsToOnlyPath() const {
+  return Tag() != SrSVGTag::kSet && ValueSource() == Source::kTo;
+}
+
+uint32_t SrSVGAnimation::PathKeyVertices(size_t key) const {
+  if (IsToOnlyPath())
+    return key == 0 ? 0 : source_->path_vertices.front();
+  return source_->path_vertices[key];
+}
+
+uint32_t SrSVGAnimation::PathKeyAt(const SrSVGAnimationSample& state) const {
+  const size_t count = IsToOnlyPath() ? 2 : source_->path_vertices.size();
+  return PathKeyVertices(ResolvePathSegment(state, count, key_times_,
+                                            key_splines_, EffectiveCalcMode())
+                             .PathIndex());
+}
+
+bool SrSVGAnimation::RequiresMotionVertices() const {
+  return EffectiveCalcMode() == "discrete" && key_points_.empty() &&
+         !key_times_.empty();
+}
+
+// Next change of vertex count *inside* the current play interval. Its end
+// (including a frozen final key at 1) is a separate interval boundary.
+double SrSVGAnimation::NextPathKey(const SrSVGAnimationSample& state) const {
+  const size_t count = IsToOnlyPath() ? 2 : source_->path_vertices.size();
+  if (state.frozen || !std::isfinite(dur_) || count < 2)
+    return kIndefinite;
+  const auto mode = EffectiveCalcMode();
+  const std::vector<double> empty;
+  const KeyTimes keys{mode == "paced" ? empty : key_times_, count,
+                      mode == "discrete"};
+  const auto first = keys.IndexAt(state);
+  const auto current = PathKeyAt(state);
+  size_t i = first;
+  double repeat = static_cast<double>(state.repeat_index);
+  for (size_t n = 0; n < count; ++n) {
+    if (++i == count) {
+      i = 0;
+      ++repeat;
+    }
+    const double key = keys.At(i);
+    if (key >= 1 || (i + 1 < count && keys.At(i + 1) == key) ||
+        PathKeyVertices(i) == current)
+      continue;
+    const double time = ClockSum(state.begin, (repeat + key) * dur_);
+    if (time > state.time)
+      return time;
+  }
+  return kIndefinite;
+}
+
+bool SrSVGAnimation::MatchesMotionKeys(size_t vertices) const {
+  return vertices &&
+         (!RequiresMotionVertices() || key_times_.size() == vertices);
 }
 
 bool SrSVGAnimation::HasValidKeys() const {
@@ -1929,7 +1998,7 @@ bool SrSVGAnimation::EvaluateValue(double seconds, const IDMapper* id_mapper,
         const auto& points = motion_path_cache_.points;
         const KeyTimes keys{key_times_, points.size(), true};
         // A referenced path may have been edited since validation.
-        if (!key_times_.empty() && key_times_.size() != keys.count)
+        if (!MatchesMotionKeys(keys.count))
           return false;
         result->point = points[keys.IndexAt(position)];
         result->angle = 0;
@@ -2162,27 +2231,120 @@ double SrSVGAnimation::LastChangeSeconds(const IDMapper* id_mapper) const {
   const auto intervals = ResolveIntervals(id_mapper, kIndefinite);
   if (source != Source::kMotionReference)
     return intervals.last_change;
-  auto* path = MotionPathTarget(id_mapper, path_href_);
-  if (!path)
-    return 0;
-  if (MatchesMotionKeys(path->path_data()))
-    return intervals.last_change;
+  return std::min(intervals.last_change, MotionPathEnd(id_mapper).value_or(0));
+}
 
-  // A frozen path can outlive the animation that produced it. A geometry
-  // track can also supply a matching set of discrete vertices later.
-  double available_until = 0;
-  for (const auto* track : path->animations_) {
-    if (track->TargetAttributeName() == "d" &&
-        track->ValueSource() != Source::kNone)
-      available_until = std::max(
-          available_until,
-          track->ResolveIntervals(id_mapper, kIndefinite).available_until);
+bool SrSVGAnimation::VisibleMotionKeys(
+    const std::vector<SrSVGAnimation*>& tracks, const IDMapper* ids,
+    uint32_t base, double begin, double end) const {
+  // Between accepted starts/ends only a topology key can change the answer.
+  // Reuse frame composition order; a replacing layer discards lower events.
+  constexpr size_t kMaxMixedPeriodSteps = 1024;
+  double time = begin;
+  for (size_t steps = 0; time < end; ++steps) {
+    auto vertices = base;
+    // A quick inventory for this window, not sufficient to authorize an edit.
+    // The active layers don't change, so scan their endpoint lists only once.
+    bool possible = steps || MatchesMotionKeys(base);
+    double next = kIndefinite, period = 0;
+    ForEachSample(
+        tracks, time, ids,
+        [](const auto* track) {
+          return track->TargetAttributeName() == "d" ? 0 : -1;
+        },
+        [&](const SrSVGAnimationSample& state) {
+          const auto* track = state.track;
+          const auto key = track->PathKeyAt(state);
+          const auto change = track->NextPathKey(state);
+          if (!track->IsToOnlyPath() || (key && std::isinf(change))) {
+            next = kIndefinite;
+            period = 0;
+            possible = steps != 0;
+          }
+          const auto& counts = track->source_->path_vertices;
+          if (key || !vertices)
+            vertices = key ? key : counts.front();
+          possible |= MatchesMotionKeys(vertices);
+          if (!std::isfinite(change))
+            return;
+          if (!possible)
+            possible = std::find(counts.begin(), counts.end(),
+                                 key_times_.size()) != counts.end();
+          if (!period)
+            period = track->dur_;
+          else if (period != track->dur_)
+            period = kIndefinite;
+          next = std::min(next, change);
+        });
+    if (MatchesMotionKeys(vertices))
+      return true;
+    if (!possible || next >= end)
+      return false;
+    // With one simple duration, later repeats cannot introduce new topology.
+    if (std::isfinite(period) && next >= ClockSum(begin, period))
+      return false;
+    // Different-period to-only layers may realign arbitrarily far in the
+    // future. Don't walk an unbounded timeline or reject a potentially valid
+    // edit; frame sampling still checks the actual vertex count.
+    if (!std::isfinite(period) && steps >= kMaxMixedPeriodSteps)
+      return true;
+    time = next;
   }
-  return std::min(available_until, intervals.last_change);
+  return false;
+}
+
+std::optional<double> SrSVGAnimation::MotionPathEnd(const IDMapper* ids) const {
+  const auto* path = MotionPathTarget(ids, path_href_);
+  if (!path)
+    return std::nullopt;
+  const bool keyed = RequiresMotionVertices();
+  if (path->path_data() && !keyed)
+    return kIndefinite;
+  const auto vertices = MotionVertexCount(path->path_data());
+  bool possible = MatchesMotionKeys(vertices);
+  double available = 0;
+  std::vector<double> boundaries;
+  for (const auto* track : path->animations_) {
+    if (track->TargetAttributeName() != "d" ||
+        track->ValueSource() == Source::kNone)
+      continue;
+    const auto intervals = track->ResolveIntervals(
+        ids, kIndefinite, nullptr, keyed ? &boundaries : nullptr);
+    if (intervals.available_until <= 0)
+      continue;
+    available = std::max(available, intervals.available_until);
+    const auto& counts = track->source_->path_vertices;
+    possible |= std::any_of(counts.begin(), counts.end(),
+                            [&](auto n) { return MatchesMotionKeys(n); });
+  }
+  if (!available && !path->path_data())
+    return std::nullopt;  // Unbound geometry remains editable.
+  if (!possible)
+    return 0;
+  if (!keyed)
+    return available;
+  if (!available)
+    return kIndefinite;
+  // Partition at both geometry and motion interval boundaries: matching
+  // geometry in a gap between restarts cannot authorize the edit. A frozen
+  // motion still samples its referenced path after its play duration.
+  ResolveIntervals(ids, kIndefinite, nullptr, &boundaries);
+  boundaries.push_back(0);
+  SortAndUniqueTimes(&boundaries);
+  double end = kIndefinite;
+  for (auto it = boundaries.rbegin(); it != boundaries.rend(); ++it) {
+    SrSVGAnimationSample motion;
+    if (ActiveStateAt(*it, ids, &motion) &&
+        VisibleMotionKeys(path->animations_, ids, vertices, *it, end))
+      return end;
+    end = *it;
+  }
+  return 0;
 }
 
 SrSVGAnimation::Intervals SrSVGAnimation::ResolveIntervals(
-    const IDMapper* id_mapper, double until, const Syncbase* sync) const {
+    const IDMapper* id_mapper, double until, const Syncbase* sync,
+    std::vector<double>* boundaries) const {
   Intervals result;
   const double repeating = RepeatingDuration();
   if (repeating <= 0)
@@ -2200,6 +2362,13 @@ SrSVGAnimation::Intervals SrSVGAnimation::ResolveIntervals(
     if (result.play_duration <= 0)
       return;
     const double end = std::min(active_end, next_begin);
+    if (boundaries) {
+      if (result.begin >= 0)
+        boundaries->push_back(result.begin);
+      const double play_end = std::min(result.play_end, next_begin);
+      if (play_end >= 0 && std::isfinite(play_end))
+        boundaries->push_back(play_end);
+    }
     if (sync) {
       const double time =
           sync->spec.type == BeginType::kSyncBegin ? result.begin : end;

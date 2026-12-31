@@ -56,10 +56,11 @@ class TestPath : public canvas::Path {
   void Transform(const float (&)[6]) override {}
   std::unique_ptr<canvas::Path> CreateTransformCopy(
       const float (&)[6]) const override {
-    return std::make_unique<TestPath>(bounds_);
+    return std::make_unique<TestPath>(*this);
   }
   void AddPath(canvas::Path*) override {}
-  void SetFillType(SrSVGFillRule) override {}
+  void SetFillType(SrSVGFillRule rule) override { fill_rule = rule; }
+  SrSVGFillRule fill_rule = SR_SVG_FILL;
 
  private:
   SrSVGBox bounds_;
@@ -1067,8 +1068,8 @@ TEST(SVGDOMUpdates, UseEffectInheritanceDoesNotLeakBetweenInstances) {
     Effects canvas;
     dom->Render(&canvas);
     ASSERT_EQ(2u, canvas.clip_counts.size());
-    EXPECT_EQ(clip, canvas.clip_counts[0] > 0);
-    EXPECT_EQ(mask, canvas.mask_counts[0] > 0);
+    EXPECT_EQ(clip ? 1u : 0u, canvas.clip_counts[0]);
+    EXPECT_EQ(mask ? 1u : 0u, canvas.mask_counts[0]);
     EXPECT_EQ(canvas.clip_counts[0], canvas.clip_counts[1]);
     EXPECT_EQ(canvas.mask_counts[0], canvas.mask_counts[1]);
   };
@@ -1729,6 +1730,29 @@ TEST(SVGDOMUpdates, ResourceKeywordsAreValidatedBeforeReplacingABinding) {
   check("matrix", "type", "saturate");
   check("blend", "mode", "multiply");
   check("op", "operator", "arithmetic");
+}
+
+TEST(SVGDOMUpdates, TransformBoxComesFromCssOrHostProperties) {
+  auto dom = Parse(R"svg(
+    <rect id="r" x="10" width="30" height="20" transform="scale(2)"
+      transform-origin="center" transform-box="fill-box"/>
+    <rect x="10" width="30" height="20" transform="scale(2)"
+      transform-origin="center" style="transform-box:fill-box"
+      transform-box="view-box"/>)svg");
+  ASSERT_TRUE(dom);
+  auto check = [&](float x) {
+    RecordingCanvas canvas;
+    dom->Render(&canvas);
+    ASSERT_EQ(2u, canvas.draws.size());
+    EXPECT_FLOAT_EQ(x, canvas.draws[0].matrix[4]);
+    EXPECT_FLOAT_EQ(-25, canvas.draws[1].matrix[4]);
+  };
+  check(-100);
+  auto* rect = dom->GetElementById("r");
+  ASSERT_TRUE(dom->SetAttribute(rect, "transform-box", "fill-box"));
+  check(-25);
+  ASSERT_TRUE(dom->RemoveAttribute(rect, "transform-box"));
+  check(-100);
 }
 
 TEST(SVGDOMUpdates, InvalidTransformBoxNeverBecomesARestorationValue) {
@@ -3217,6 +3241,278 @@ TEST(SVGDOMUpdates, MotionReferenceValidatesKeysAgainstFinalStaticPath) {
   EXPECT_FLOAT_EQ(60, canvas.draws.back().matrix[4]);
 }
 
+TEST(SVGDOMUpdates, ImpossibleMotionKeysPreserveTheWorkingTrack) {
+  for (const char* geometry :
+       {R"(<set attributeName="d" to="M10 0 H110"/>)",
+        R"(<set attributeName="d" to="M10 0 H110" dur="1s" fill="freeze"/>)",
+        R"(<animate attributeName="d" from="M10 0 H70" to="M10 0 H110"
+                       dur="1s" fill="freeze"/>)",
+        R"(<animate attributeName="d" values="M10 0 H70;M10 0 M10 0 H110"
+                       dur="1s" repeatCount="indefinite"/>)",
+        R"(<set attributeName="d" to="M10 0 H40 H80" begin="indefinite"/>)"}) {
+    SCOPED_TRACE(geometry);
+    auto dom = Parse(std::string(R"(<defs><path id="p" d="M10 0 H70">)") +
+                     geometry + R"(</path></defs><circle r="5">
+        <animateMotion id="m" calcMode="discrete" keyTimes="0;.5"
+            dur="2s" repeatCount="indefinite"><mpath href="#p"/>
+        </animateMotion></circle>)");
+    ASSERT_TRUE(dom);
+    auto* motion = dom->GetElementById("m");
+    EXPECT_FALSE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+    EXPECT_FALSE(dom->SetAnimationAttributes(
+        motion, {{"keyTimes", "0;.4;.8"}, {"dur", "8s"}}));
+    RecordingCanvas canvas;
+    dom->RenderAtTime(&canvas, 1);
+    ASSERT_EQ(1u, canvas.draws.size());
+    EXPECT_GE(canvas.draws[0].matrix[4], 70);
+    // Explicit distances have their own timing, independent of vertex count.
+    EXPECT_TRUE(dom->SetAnimationAttributes(
+        motion, {{"keyTimes", "0;.4;.8"}, {"keyPoints", "0;.5;1"}}));
+  }
+}
+
+TEST(SVGDOMUpdates, FrozenGeometrySuspendsAndReactivatesDiscreteMotion) {
+  renderer::SrSVGPlaybackState playback;
+  auto dom = Parse(R"(<defs><path id="p" d="M10 0 H70">
+    <set id="s" attributeName="d" to="M10 0 H110" dur="1s" fill="freeze"/>
+    </path></defs><circle r="5"><animateMotion id="m" calcMode="discrete"
+    keyTimes="0;.4;.8" dur="2s" repeatCount="indefinite">
+    <mpath href="#p"/></animateMotion></circle>)");
+  ASSERT_TRUE(dom);
+  dom->AttachPlaybackState(playback);
+  playback.StartAtTimeSeconds(0);
+  auto check = [&](double end, float x) {
+    EXPECT_DOUBLE_EQ(end, dom->AnimationTimelineEndSeconds());
+    EXPECT_EQ(end > playback.CurrentSeconds(), playback.NeedsAnimationFrame());
+    RecordingCanvas canvas;
+    dom->RenderAtTime(&canvas, 101);
+    ASSERT_EQ(1u, canvas.draws.size());
+    EXPECT_FLOAT_EQ(x, canvas.draws.back().matrix[4]);
+  };
+  constexpr auto forever = std::numeric_limits<double>::infinity();
+  check(1, 0);
+  playback.OnFrameTimeSeconds(100);
+  EXPECT_FALSE(playback.NeedsAnimationFrame());
+  auto* path = dom->GetElementById("p");
+  auto* set = dom->GetElementById("s");
+  ASSERT_TRUE(dom->SetAttribute(path, "d", "M10 0 H35 H70"));
+  check(1, 0);  // The matching base is still masked by the frozen set.
+  ASSERT_TRUE(dom->SetAttribute(set, "to", "M10 0 H55 H110"));
+  check(forever, 55);
+  ASSERT_TRUE(dom->SetAttribute(set, "to", "M10 0 H110"));
+  check(1, 0);
+  ASSERT_TRUE(dom->RemoveAttribute(set, "fill"));
+  check(forever, 35);
+  ASSERT_TRUE(dom->RemoveAttribute(path, "d"));
+  check(1, 0);
+  ASSERT_TRUE(dom->SetAttribute(set, "to", "M10 0 H55 H110"));
+  check(1, 0);  // The compatible interval ends at one second.
+  ASSERT_TRUE(dom->SetAttribute(set, "fill", "freeze"));
+  check(forever, 55);
+}
+
+TEST(SVGDOMUpdates, AHiddenMotionBaseCannotAuthorizeConflictingKeys) {
+  auto dom = Parse(R"(<defs><path id="p" d="M10 0 H30 H100">
+    <set id="s" attributeName="d" to="M10 0 H70" dur="1s" fill="freeze"/>
+    </path></defs><circle r="5"><animateMotion id="m" calcMode="discrete"
+    keyTimes="0;.5" dur="2s" repeatCount="indefinite">
+    <mpath href="#p"/></animateMotion></circle>)");
+  ASSERT_TRUE(dom);
+  auto* motion = dom->GetElementById("m");
+  auto* set = dom->GetElementById("s");
+  EXPECT_FALSE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+  auto batch = dom->BeginUpdate();
+  ASSERT_TRUE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+  ASSERT_TRUE(dom->RemoveAttribute(set, "fill"));
+  ASSERT_TRUE(batch.Commit());
+  EXPECT_TRUE(std::isinf(dom->AnimationTimelineEndSeconds()));
+  RecordingCanvas canvas;
+  dom->RenderAtTime(&canvas, .5);
+  dom->RenderAtTime(&canvas, 1);
+  ASSERT_EQ(2u, canvas.draws.size());
+  EXPECT_FLOAT_EQ(0, canvas.draws[0].matrix[4]);
+  EXPECT_FLOAT_EQ(30, canvas.draws[1].matrix[4]);
+}
+
+TEST(SVGDOMUpdates, OnlyVisibleMotionPathLayersAuthorizeKeys) {
+  auto dom = Parse(R"(<defs><path id="p" d="M10 0 H60">
+    <set attributeName="d" to="M10 0 H40 H60" dur="1s"/>
+    <set id="cover" attributeName="d" to="M100 0 H130" begin="0s"/>
+    </path></defs><circle r="5"><animateMotion id="m" calcMode="discrete"
+    keyTimes="0;.5" dur="2s" repeatCount="indefinite">
+    <mpath href="#p"/></animateMotion></circle>)");
+  ASSERT_TRUE(dom);
+  auto* motion = dom->GetElementById("m");
+  auto* cover = dom->GetElementById("cover");
+  auto check = [&](double t, float x) {
+    RecordingCanvas canvas;
+    dom->RenderAtTime(&canvas, t);
+    ASSERT_EQ(1u, canvas.draws.size());
+    EXPECT_FLOAT_EQ(x, canvas.draws[0].matrix[4]);
+  };
+  EXPECT_FALSE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+  EXPECT_FALSE(dom->SetAnimationAttributes(
+      motion, {{"keyTimes", "0;.4;.8"}, {"dur", "8s"}}));
+  EXPECT_TRUE(std::isinf(dom->AnimationTimelineEndSeconds()));
+  check(.25, 100);
+  check(1.25, 130);
+  // The lower set is visible for half a second, not just at the
+  // start or in the settled state. Removing the cover at t=1 is too late.
+  ASSERT_TRUE(dom->SetAttribute(cover, "dur", "1s"));
+  EXPECT_FALSE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+  ASSERT_TRUE(dom->SetAttribute(cover, "dur", ".5s"));
+  EXPECT_TRUE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+  check(.9, 40);
+  check(1, 0);
+  EXPECT_DOUBLE_EQ(1, dom->AnimationTimelineEndSeconds());
+}
+
+TEST(SVGDOMUpdates, MotionKeysNeedGeometryDuringAnEffectiveMotionInterval) {
+  auto dom = Parse(R"(<defs><path id="p" d="M30 0 H70">
+    <set id="g" attributeName="d" to="M90 0 H120 H150" begin="2s" dur="1s"/>
+    </path></defs><circle r="3"><animateMotion id="m" dur="1s" begin="0s;3s"
+    calcMode="discrete" keyTimes="0;.5"><mpath href="#p"/></animateMotion></circle>)");
+  ASSERT_TRUE(dom);
+  auto* m = dom->GetElementById("m");
+  auto* g = dom->GetElementById("g");
+  auto check = [&](double t, float x) {
+    RecordingCanvas canvas;
+    dom->RenderAtTime(&canvas, t);
+    ASSERT_EQ(1u, canvas.draws.size());
+    EXPECT_FLOAT_EQ(x, canvas.draws[0].matrix[4]);
+  };
+  // The only three-key path begins after the first run and disappears
+  // exactly when the second one starts. Neither run may be replaced.
+  EXPECT_FALSE(dom->SetAttribute(m, "keyTimes", "0;.4;.8"));
+  EXPECT_FALSE(dom->SetAnimationAttributes(
+      m, {{"keyTimes", "0;.4;.8"}, {"begin", "0s"}}));
+  check(.25, 30);
+  check(.75, 70);
+  check(3.75, 70);
+  // A frozen motion samples the new geometry even in the restart gap.
+  ASSERT_TRUE(dom->SetAnimationAttributes(
+      m, {{"keyTimes", "0;.4;.8"}, {"fill", "freeze"}}));
+  check(2.5, 150);
+  ASSERT_TRUE(dom->RemoveAttribute(m, "fill"));
+  ASSERT_TRUE(dom->SetAttribute(m, "keyTimes", "0;.5"));
+  // The start boundary is inclusive: the second run now matches.
+  ASSERT_TRUE(dom->SetAttribute(g, "begin", "3s"));
+  ASSERT_TRUE(dom->SetAttribute(m, "keyTimes", "0;.4;.8"));
+  check(3, 90);
+  check(3.5, 120);
+}
+
+TEST(SVGDOMUpdates, MotionKeyEditsUseStagedSyncbaseTimes) {
+  auto dom = Parse(R"(<defs><path id="p" d="M30 0 H70">
+    <set id="s" attributeName="d" to="M90 0 H120 H150" begin="m.end"/>
+    </path></defs><circle r="3"><animateMotion id="m" dur="1s"
+    calcMode="discrete" keyTimes="0;.5"><mpath href="#p"/></animateMotion></circle>)");
+  ASSERT_TRUE(dom);
+  auto* m = dom->GetElementById("m");
+  // Extending the motion moves the set with it; the two still never overlap.
+  EXPECT_FALSE(
+      dom->SetAnimationAttributes(m, {{"dur", "3s"}, {"keyTimes", "0;.4;.8"}}));
+  EXPECT_EQ(m, dom->GetElementById("m"));
+  EXPECT_DOUBLE_EQ(1, dom->AnimationTimelineEndSeconds());
+  ASSERT_TRUE(
+      dom->SetAttribute(dom->GetElementById("s"), "begin", "m.end-.5s"));
+  ASSERT_TRUE(
+      dom->SetAnimationAttributes(m, {{"dur", "3s"}, {"keyTimes", "0;.4;.8"}}));
+  RecordingCanvas canvas;
+  dom->RenderAtTime(&canvas, 2.75);
+  ASSERT_EQ(1u, canvas.draws.size());
+  EXPECT_FLOAT_EQ(150, canvas.draws[0].matrix[4]);
+}
+
+TEST(SVGDOMUpdates, MotionPathKeysMustBeReachedBeforeReplacement) {
+  auto dom = Parse(R"(<defs><path id="p" d="M10 0 H60">
+    <animate attributeName="d" values="M10 0 H60;M10 0 H40 H60"
+      calcMode="discrete" dur="1s" repeatCount="indefinite"/>
+    <set id="cover" attributeName="d" to="M100 0 H130" begin=".5s"/>
+    </path></defs><circle r="5"><animateMotion id="m" calcMode="discrete"
+    keyTimes="0;.5" dur="1s" repeatCount="indefinite">
+    <mpath href="#p"/></animateMotion></circle>)");
+  ASSERT_TRUE(dom);
+  auto* motion = dom->GetElementById("m");
+  EXPECT_FALSE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+  ASSERT_TRUE(dom->SetAttribute(dom->GetElementById("cover"), "begin", ".6s"));
+  EXPECT_TRUE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+  RecordingCanvas canvas;
+  dom->RenderAtTime(&canvas, .55);
+  ASSERT_EQ(1u, canvas.draws.size());
+  EXPECT_FLOAT_EQ(40, canvas.draws[0].matrix[4]);
+}
+
+TEST(SVGDOMUpdates, RepeatedToOnlyPathCannotExposeSimultaneouslyReplacedKey) {
+  auto dom = Parse(R"(<defs><path id="p" d="M10 0 H60">
+    <animate attributeName="d" values="M10 0 H60;M10 0 H40 H60"
+      calcMode="discrete" dur="1s" repeatCount="indefinite"/>
+    <animate id="cover" attributeName="d" to="M100 0 H130" calcMode="discrete"
+      dur="1s" repeatCount="indefinite"/>
+    </path></defs><circle r="5"><animateMotion id="m" calcMode="discrete"
+    keyTimes="0;.5" dur="1s" repeatCount="indefinite">
+    <mpath href="#p"/></animateMotion></circle>)");
+  ASSERT_TRUE(dom);
+  auto* motion = dom->GetElementById("m");
+  EXPECT_FALSE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+  ASSERT_TRUE(
+      dom->SetAttribute(dom->GetElementById("cover"), "keyTimes", "0;.75"));
+  EXPECT_TRUE(dom->SetAttribute(motion, "keyTimes", "0;.4;.8"));
+  RecordingCanvas canvas;
+  dom->RenderAtTime(&canvas, 2.5);
+  ASSERT_EQ(1u, canvas.draws.size());
+  EXPECT_FLOAT_EQ(40, canvas.draws[0].matrix[4]);
+}
+
+TEST(SVGDOMUpdates, ToOnlyPathUsesTheLowerTopologyUntilItsEndpoint) {
+  auto dom = Parse(R"(<defs><path id="p" d="M10 0 H35 H80">
+    <animate id="a" attributeName="d" to="M10 0 H70" dur="2s"
+             repeatCount=".5" fill="freeze"/>
+    </path></defs><circle r="5"><animateMotion calcMode="discrete"
+    keyTimes="0;.4;.8" dur="2s" repeatCount="indefinite">
+    <mpath href="#p"/></animateMotion></circle>)");
+  ASSERT_TRUE(dom);
+  EXPECT_TRUE(std::isinf(dom->AnimationTimelineEndSeconds()));
+  RecordingCanvas canvas;
+  dom->RenderAtTime(&canvas, 3);
+  ASSERT_TRUE(dom->RemoveAttribute(dom->GetElementById("a"), "repeatCount"));
+  EXPECT_DOUBLE_EQ(2, dom->AnimationTimelineEndSeconds());
+  dom->RenderAtTime(&canvas, 3);
+  ASSERT_EQ(2u, canvas.draws.size());
+  EXPECT_FLOAT_EQ(35, canvas.draws[0].matrix[4]);
+  EXPECT_FLOAT_EQ(0, canvas.draws[1].matrix[4]);
+}
+
+TEST(SVGDOMUpdates, MotionUsesTheFinalSampleOfLayeredPathAnimations) {
+  auto dom = Parse(R"(<defs><path id="p" d="M0 0 H100">
+    <animate id="a" attributeName="d" calcMode="discrete" dur="2s"
+      values="M10 0 H45 H90;M10 0 H100" fill="freeze"/>
+    <set id="s" attributeName="d" begin=".5s" to="M0 0 H25 H100"
+         dur="1s" fill="freeze"/>
+    </path></defs><circle r="5"><animateMotion calcMode="discrete"
+      keyTimes="0;.2;.8" dur="2s" repeatCount="indefinite">
+      <mpath href="#p"/></animateMotion></circle>)");
+  ASSERT_TRUE(dom);
+  auto check = [&](bool active, float x) {
+    EXPECT_DOUBLE_EQ(active ? std::numeric_limits<double>::infinity() : 2,
+                     dom->AnimationTimelineEndSeconds());
+    RecordingCanvas canvas;
+    dom->RenderAtTime(&canvas, 3);
+    ASSERT_EQ(1u, canvas.draws.size());
+    EXPECT_FLOAT_EQ(x, canvas.draws[0].matrix[4]);
+  };
+  check(true, 25);
+  ASSERT_TRUE(dom->RemoveChild(dom->GetElementById("s")));
+  check(false, 0);
+  ASSERT_TRUE(
+      dom->SetAttribute(dom->GetElementById("a"), "repeatCount", ".25"));
+  EXPECT_TRUE(std::isinf(dom->AnimationTimelineEndSeconds()));
+  RecordingCanvas canvas;
+  dom->RenderAtTime(&canvas, 3);
+  ASSERT_EQ(1u, canvas.draws.size());
+  EXPECT_FLOAT_EQ(45, canvas.draws[0].matrix[4]);
+}
+
 TEST(SVGDOMUpdates, MotionReferenceAllowsAnimatedPathWithDifferentKeyCount) {
   auto dom = Parse(R"(<defs><path id="p" d="M0 0 H100"/>
       <path id="old" d="M10 0 H50"/>
@@ -4071,6 +4367,60 @@ TEST(SVGDOMUpdates, OnlyTheRootInitializesTheCanvasViewport) {
   dom->RenderAtTime(&canvas, 1);
   EXPECT_EQ(2, canvas.clears);
   EXPECT_EQ(2u, canvas.draws.size());
+}
+
+TEST(SVGDOMUpdates, NestedTransformMovesTheClipBeforeViewBoxScaling) {
+  auto dom = Parse(R"svg(<svg id="inner" width="80" height="40"
+      viewBox="0 0 40 20" transform="translate(10 0)">
+      <rect width="100%" height="100%"/>
+      <animateTransform attributeName="transform" type="translate"
+                        from="0 0" to="100 0" dur="2s"/>
+      <animateMotion path="M0 0 H20" dur="2s"/>
+    </svg><rect width="3" height="4"/>)svg");
+  ASSERT_TRUE(dom);
+  struct Canvas : RecordingCanvas {
+    std::vector<std::array<float, 6>> clip_matrices;
+    void ClipPath(canvas::Path* path, SrSVGFillRule rule) override {
+      clip_matrices.push_back(matrix);
+      RecordingCanvas::ClipPath(path, rule);
+    }
+  } canvas;
+  auto check = [&](float x, bool sibling) {
+    ASSERT_EQ(1u, canvas.clip_matrices.size());
+    EXPECT_FLOAT_EQ(1, canvas.clip_matrices.front()[0]);
+    EXPECT_FLOAT_EQ(x, canvas.clip_matrices.front()[4]);
+    ASSERT_EQ(sibling ? 2u : 1u, canvas.draws.size());
+    EXPECT_FLOAT_EQ(2, canvas.draws[0].matrix[0]);
+    EXPECT_FLOAT_EQ(x, canvas.draws[0].matrix[4]);
+    if (sibling) {
+      EXPECT_FLOAT_EQ(1, canvas.draws[1].matrix[0]);
+      EXPECT_FLOAT_EQ(0, canvas.draws[1].matrix[4]);
+    }
+    EXPECT_TRUE(canvas.stack.empty());
+    EXPECT_FLOAT_EQ(0, canvas.matrix[4]);
+    canvas.clip_matrices.clear();
+    canvas.draws.clear();
+  };
+  dom->Render(&canvas);
+  check(10, true);
+  auto* inner = dom->GetElementById("inner");
+  ASSERT_TRUE(dom->SetAttribute(inner, "transform", "translate(100 0)"));
+  dom->RenderAtTime(&canvas, 1);
+  check(60, true);
+  dom->Render(&canvas);
+  check(100, true);
+  SrSVGRenderContext context{};
+  context.view_port = {0, 0, 200, 100};
+  context.view_box = {1, 2, 3, 4};
+  auto* root = dom->Root()->AsContainer();
+  ASSERT_TRUE(root->RenderChildAt(&canvas, context, 0));
+  check(100, false);
+  ASSERT_TRUE(root->RenderChildPathAt(&canvas, context, {0, 0}));
+  check(100, false);
+  EXPECT_FLOAT_EQ(3, context.view_box.width);
+  ASSERT_TRUE(dom->RemoveAttribute(inner, "transform"));
+  dom->Render(&canvas);
+  check(0, true);
 }
 
 TEST(SVGDOMUpdates, SharedAnimatedClipKeepsItsDefinitionViewport) {
@@ -7049,15 +7399,84 @@ TEST(SVGDOMUpdates, RemovingUseStrokeOverride) {
   EXPECT_EQ(canvas.draws[0].stroke_dash_array, (std::vector<float>{4, 2}));
 }
 
-TEST(SVGDOMUpdates, ClipRuleSuccess) {
-  auto dom = Parse(R"(<clipPath id="clip"/>)");
+TEST(SVGDOMUpdates, ClipRuleAppliesToEachChildBeforeUnion) {
+  struct Paths : TestPathFactory {
+    std::vector<SrSVGFillRule> rules;
+    void Op(canvas::Path*, canvas::Path* child, canvas::OP op) override {
+      ASSERT_EQ(op, canvas::OP::UNION);
+      rules.push_back(static_cast<TestPath*>(child)->fill_rule);
+    }
+  };
+  struct Canvas : RecordingCanvas {
+    Paths paths;
+    canvas::PathFactory* PathFactory() override { return &paths; }
+  } canvas;
+  auto dom = Parse(R"svg(<defs>
+    <path id="ring" d="M0 0H100V100H0Z M20 20H80V80H20Z"/>
+    <clipPath id="clip" clip-rule="evenodd">
+      <use href="#ring"/>
+      <path id="override" style="clip-rule:nonzero" fill-rule="evenodd"
+          d="M40 40H90V90H40Z M50 50H70V70H50Z"/>
+      <set attributeName="clip-rule" to="nonzero" dur="1s"/>
+    </clipPath></defs><rect width="100" height="100" clip-path="url(#clip)"/>)svg");
+  ASSERT_TRUE(dom);
+  auto* clip = dom->GetElementById("clip");
+  auto check = [&](double time, SrSVGFillRule first, SrSVGFillRule second) {
+    canvas.paths.rules.clear();
+    dom->RenderAtTime(&canvas, time);
+    EXPECT_EQ(canvas.paths.rules, (std::vector<SrSVGFillRule>{first, second}));
+  };
+  check(.5, SR_SVG_FILL, SR_SVG_FILL);
+  check(1, SR_SVG_EO_FILL, SR_SVG_FILL);
+  auto* shape = dom->GetElementById("override");
+  ASSERT_FALSE(dom->SetAttribute(shape, "clip-rule", "unknown"));
+  check(1, SR_SVG_EO_FILL, SR_SVG_FILL);
+  ASSERT_TRUE(dom->SetAttribute(shape, "clip-rule", "inherit"));
+  check(1, SR_SVG_EO_FILL, SR_SVG_EO_FILL);
+  ASSERT_TRUE(
+      dom->SetAttribute(dom->GetElementById("ring"), "clip-rule", "nonzero"));
+  check(1, SR_SVG_FILL, SR_SVG_EO_FILL);
+  ASSERT_TRUE(dom->RemoveAttribute(dom->GetElementById("ring"), "clip-rule"));
+  ASSERT_TRUE(dom->RemoveAttribute(shape, "clip-rule"));
+  ASSERT_TRUE(dom->RemoveAttribute(clip, "clip-rule"));
+  check(1, SR_SVG_FILL, SR_SVG_FILL);
+  ASSERT_TRUE(dom->SetAttribute(clip, "clip-rule", "evenodd"));
+  check(1, SR_SVG_EO_FILL, SR_SVG_EO_FILL);
+}
+
+TEST(SVGDOMUpdates, InvalidClipRulePreservesTheBaseAcrossAnimation) {
+  auto dom = Parse(R"svg(<defs>
+    <clipPath id="clip" clip-rule="invalid"><rect width="50" height="20"/>
+      <set id="rule" attributeName="clip-rule" to="nonzero" dur="1s"/>
+    </clipPath></defs><rect width="100" height="20" clip-path="url(#clip)"/>)svg");
   ASSERT_TRUE(dom);
   auto* clip =
       static_cast<element::SrSVGClipPath*>(dom->GetElementById("clip"));
-  EXPECT_TRUE(dom->SetAttribute(clip, "clip-rule", "evenodd"));
+  ASSERT_TRUE(clip);
+  EXPECT_EQ(clip->clip_rule(), SR_SVG_FILL);
+  ASSERT_TRUE(dom->SetAttribute(clip, "clip-rule", "evenodd"));
+  EXPECT_FALSE(dom->SetAttribute(clip, "clip-rule", "invalid"));
+  EXPECT_FALSE(dom->SetAttribute(dom->GetElementById("rule"), "to", "bad"));
+  struct Paths : TestPathFactory {
+    std::vector<SrSVGFillRule> rules;
+    void Op(canvas::Path*, canvas::Path* child, canvas::OP) override {
+      rules.push_back(static_cast<TestPath*>(child)->fill_rule);
+    }
+  };
+  struct Canvas : RecordingCanvas {
+    Paths paths;
+    canvas::PathFactory* PathFactory() override { return &paths; }
+  } canvas;
+  dom->Render(&canvas);
+  dom->RenderAtTime(&canvas, .5);
+  dom->RenderAtTime(&canvas, 1);
   EXPECT_EQ(clip->clip_rule(), SR_SVG_EO_FILL);
   ASSERT_TRUE(dom->RemoveAttribute(clip, "clip-rule"));
+  dom->Render(&canvas);
   EXPECT_EQ(clip->clip_rule(), SR_SVG_FILL);
+  EXPECT_EQ(canvas.paths.rules,
+            (std::vector<SrSVGFillRule>{SR_SVG_EO_FILL, SR_SVG_FILL,
+                                        SR_SVG_EO_FILL, SR_SVG_FILL}));
 }
 
 TEST(MarkerGeometry, PolylineBisectorAndZeroSegments) {

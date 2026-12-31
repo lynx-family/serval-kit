@@ -1275,9 +1275,29 @@ bool SrSVGDOM::ApplyTrackChanges(Track* track, const Track::Changes& changes) {
     return false;
   auto* target = ResolveAnimationTarget(&candidate, id_mapper_);
   candidate.BindTarget(target);
-  if (!candidate.ValidUpdate(changes, !target || AnimationList(target),
-                             id_mapper_))
-    return false;
+  {
+    // A referenced path's timing may itself depend on this motion's begin
+    // or end. Resolve that syncbase against the staged declarations without
+    // committing the edit (or copying the entire document's ID table).
+    struct RestoreBinding {
+      Node** slot = nullptr;
+      Node* original = nullptr;
+      ~RestoreBinding() {
+        if (slot)
+          *slot = original;
+      }
+    } binding;
+    if (track->Tag() == Tag::kAnimateMotion && id_mapper_) {
+      auto it = id_mapper_->find(track->Id());
+      if (it != id_mapper_->end() && it->second == track) {
+        binding.slot = &it->second;
+        binding.original = std::exchange(it->second, &candidate);
+      }
+    }
+    if (!candidate.ValidUpdate(changes, !target || AnimationList(target),
+                               id_mapper_))
+      return false;
+  }
   const bool rebind = candidate.HasTargetHref() != track->HasTargetHref() ||
                       candidate.TargetHref() != track->TargetHref();
   if (rebind)
